@@ -314,6 +314,13 @@ The service uses two separate Postgres instances (or two databases on the same i
 | `WALLET_POSTGRES_USER`     | `heka`      | Wallet database user.     |
 | `WALLET_POSTGRES_PASSWORD` | `heka1`     | Wallet database password. |
 
+All wallets live in one Askar store, in the database `<AGENT_LABEL>-wallet-id` (`Heka-wallet-id` by default): the agent's own wallet, and one profile per tenant wallet (user, organization and role wallets). A new wallet adds a profile to that database, not a database of its own.
+
+Privileges of `WALLET_POSTGRES_USER`:
+
+- **First start:** Askar creates the store database itself, so the user needs `CREATEDB` (or superuser). Don't create the database beforehand: an empty database is not provisioned, and the service fails to open it.
+- **Afterwards:** the user works only in that database, which it owns. `CREATEDB` is no longer needed and can be revoked.
+
 ### Authentication (OIDC)
 
 API requests must carry a Bearer token issued by an OpenID Connect provider — Keycloak, Auth0, or any provider that publishes a discovery document and a JWKS. The service verifies the signature against the provider's JWKS, checks `iss`, `aud` and expiry, and then reads its four contract claims through configurable claim paths. Tokens signed with a shared secret (HMAC) are not accepted.
