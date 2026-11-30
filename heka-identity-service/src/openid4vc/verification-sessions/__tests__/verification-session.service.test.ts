@@ -156,6 +156,7 @@ describe('OpenId4VcVerificationSessionService', () => {
           presentations: [
             {
               jwt: { header: { typ: 'JWT' } },
+              claimFormat: 'jwt_vp',
               presentation: {
                 verifiableCredential: [
                   {
@@ -289,7 +290,12 @@ describe('OpenId4VcVerificationSessionService', () => {
       const result = await getVerified({
         presentationExchange: {
           presentations: [
-            sdJwtPresentation('did:key:z6MkIssuer', 'https://example.com/GitHubContributor', { login: 'octocat' }),
+            sdJwtPresentation('did:key:z6MkIssuer', 'https://example.com/GitHubContributor', {
+              login: 'octocat',
+              // Differ from the payload, so that the test shows which one is read
+              iss: 'did:key:z6MkNotTheSigner',
+              vct: 'https://example.com/Lookalike',
+            }),
           ],
         },
       })
@@ -298,6 +304,22 @@ describe('OpenId4VcVerificationSessionService', () => {
         { format: 'dc+sd-jwt', issuer: 'did:key:z6MkIssuer', vct: 'https://example.com/GitHubContributor' },
       ])
       expect(result.sharedAttributes).toEqual({ login: 'octocat' })
+    })
+
+    test('a W3C JWT VP without a typ header', async () => {
+      const presentation = {
+        ...jwtVcPresentation([
+          { issuerId: 'did:key:z6MkIssuerA', type: ['VerifiableCredential', 'Membership'], claims: { member: 'yes' } },
+        ]),
+        jwt: { header: {} },
+      }
+
+      const result = await getVerified({ presentationExchange: { presentations: [presentation] } })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'jwt_vc', issuer: 'did:key:z6MkIssuerA', types: ['VerifiableCredential', 'Membership'] },
+      ])
+      expect(result.sharedAttributes).toEqual({ member: 'yes' })
     })
 
     test('a W3C JWT VP with two credentials: one entry per credential, with issuer and types', async () => {

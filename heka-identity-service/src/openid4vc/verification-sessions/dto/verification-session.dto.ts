@@ -116,7 +116,8 @@ export class OpenId4VcVerificationSessionRecordDto {
 
   @ApiPropertyOptional({
     description:
-      'The presented credentials, in the order of the response. Check their issuer and type before trusting ' +
+      'The presented SD-JWT VC, W3C JWT (VC Data Model 1.1) and mdoc credentials, in the order of the response; ' +
+      'other formats are left out. Check their issuer and type before trusting ' +
       '`sharedAttributes`: the service verifies the presentation, not whether its issuer is trusted.',
     type: [PresentedCredentialDto],
   })
