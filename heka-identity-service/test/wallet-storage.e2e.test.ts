@@ -78,9 +78,13 @@ describe('E2E wallet storage', () => {
       expect(response.status).toBe(200)
     }
     // ...which stores and reads data
-    expect((await request(app).post('/dids').auth(tokens[0], { type: 'bearer' })).status).toBe(201)
+    const created = await request(app).post('/dids').auth(tokens[0], { type: 'bearer' })
+    expect(created.status).toBe(201)
     const ownDids = await request(app).get('/dids').query({ own: true }).auth(tokens[0], { type: 'bearer' })
-    expect(ownDids.body).toHaveLength(1)
+    expect(ownDids.body).toEqual([expect.objectContaining({ id: (created.body as { id: string }).id })])
+    // ...of its own: another user's wallet doesn't see it
+    const otherDids = await request(app).get('/dids').query({ own: true }).auth(tokens[1], { type: 'bearer' })
+    expect(otherDids.body).toEqual([])
 
     expect(await databaseNames()).toEqual(databasesBefore)
 
