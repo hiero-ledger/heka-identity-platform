@@ -104,7 +104,9 @@ is validated against the calling page (anti-phishing).
 ```
 
 On success the verification session reaches `ResponseVerified` and the response includes the disclosed
-`sharedAttributes`, so the result can be shown without a follow-up `GET`.
+`sharedAttributes` and the `presentedCredentials` (format, issuer and type of each; check them before trusting the
+attributes, see [Verification results](api.md#verification-results)), so the result can be shown without a
+follow-up `GET`.
 
 ## Trying it out in the Web UI
 

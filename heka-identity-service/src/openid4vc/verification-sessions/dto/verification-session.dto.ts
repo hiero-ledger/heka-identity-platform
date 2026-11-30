@@ -11,6 +11,41 @@ import { OpenId4VcSiopAuthorizationResponsePayload } from './authorization-respo
  */
 export type RecordId = string
 
+export class PresentedCredentialDto {
+  @ApiPropertyOptional({ description: 'The id of the DCQL credential query; absent for Presentation Exchange.' })
+  @IsOptional()
+  @IsString()
+  public credentialQueryId?: string
+
+  @ApiProperty({ description: 'The claim format of the credential, e.g. dc+sd-jwt, jwt_vc or mso_mdoc.' })
+  @IsString()
+  public format!: string
+
+  @ApiPropertyOptional({
+    description:
+      'The issuer: `iss` of an SD-JWT VC, the issuer id of a W3C credential. Absent for mdoc, whose issuer is an ' +
+      'X.509 certificate that is checked against the trusted certificates.',
+  })
+  @IsOptional()
+  @IsString()
+  public issuer?: string
+
+  @ApiPropertyOptional({ description: 'The `vct` of an SD-JWT VC.' })
+  @IsOptional()
+  @IsString()
+  public vct?: string
+
+  @ApiPropertyOptional({ description: 'The `type` of a W3C credential.', type: [String] })
+  @IsOptional()
+  @IsString({ each: true })
+  public types?: string[]
+
+  @ApiPropertyOptional({ description: 'The `docType` of an mdoc.' })
+  @IsOptional()
+  @IsString()
+  public docType?: string
+}
+
 export class OpenId4VcVerificationSessionRecordDto {
   @ApiProperty()
   @IsString()
@@ -79,6 +114,15 @@ export class OpenId4VcVerificationSessionRecordDto {
   @IsOptional()
   public sharedAttributes?: Record<string, unknown>
 
+  @ApiPropertyOptional({
+    description:
+      'The presented credentials, in the order of the response. Check their issuer and type before trusting ' +
+      '`sharedAttributes`: the service verifies the presentation, not whether its issuer is trusted.',
+    type: [PresentedCredentialDto],
+  })
+  @IsOptional()
+  public presentedCredentials?: PresentedCredentialDto[]
+
   public constructor(params: OpenId4VcVerificationSessionRecordDto) {
     this.id = params.id
     this.createdAt = params.createdAt
@@ -91,17 +135,19 @@ export class OpenId4VcVerificationSessionRecordDto {
     this.authorizationRequestUri = params.authorizationRequestUri
     this.authorizationResponsePayload = params.authorizationResponsePayload
     this.sharedAttributes = params.sharedAttributes
+    this.presentedCredentials = params.presentedCredentials
   }
 
   public static fromOpenId4VcVerificationSessionRecord(
     record: OpenId4VcVerificationSessionRecord,
-    sharedAttributes?: Record<string, unknown>,
+    presentation?: Pick<OpenId4VcVerificationSessionRecordDto, 'sharedAttributes' | 'presentedCredentials'>,
   ): OpenId4VcVerificationSessionRecordDto {
     return new OpenId4VcVerificationSessionRecordDto({
       ...record,
       publicVerifierId: record.verifierId,
       authorizationResponsePayload: record.authorizationResponsePayload,
-      sharedAttributes,
+      sharedAttributes: presentation?.sharedAttributes,
+      presentedCredentials: presentation?.presentedCredentials,
     })
   }
 }

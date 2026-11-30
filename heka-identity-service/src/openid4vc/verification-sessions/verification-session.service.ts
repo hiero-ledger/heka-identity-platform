@@ -1,7 +1,14 @@
 import type { W3cJwtVerifiablePresentation } from '@credo-ts/core'
 import type { OpenId4VcJwtIssuerDid } from '@credo-ts/openid4vc'
 
-import { ClaimFormat, MdocDeviceResponse, SdJwtVc, VerifiablePresentation, W3cCredentialSubject } from '@credo-ts/core'
+import {
+  asArray,
+  ClaimFormat,
+  MdocDeviceResponse,
+  SdJwtVc,
+  VerifiablePresentation,
+  W3cCredentialSubject,
+} from '@credo-ts/core'
 import { OpenId4VcVerificationSessionRepository, OpenId4VcVerificationSessionState } from '@credo-ts/openid4vc'
 import { Injectable, InternalServerErrorException, UnprocessableEntityException } from '@nestjs/common'
 
@@ -13,7 +20,13 @@ import {
   OpenId4VcVerificationSessionCreateRequestResponse,
   GetVerificationSessionByQueryDto,
   OpenId4VcVerificationSessionRecordDto,
+  PresentedCredentialDto,
 } from './dto'
+
+type VerifiedPresentationResult = Pick<
+  OpenId4VcVerificationSessionRecordDto,
+  'sharedAttributes' | 'presentedCredentials'
+>
 
 @Injectable()
 export class OpenId4VcVerificationSessionService {
@@ -107,38 +120,51 @@ export class OpenId4VcVerificationSessionService {
       verificationSessionId,
     )
 
-    let sharedAttributes: Record<string, unknown> | undefined = undefined
+    let presentation: VerifiedPresentationResult | undefined = undefined
 
     if (verificationSessionRecord.state === OpenId4VcVerificationSessionState.ResponseVerified) {
-      sharedAttributes = await this.getSharedAttributes(tenantAgent, verificationSessionId)
+      presentation = await this.getPresentationResult(tenantAgent, verificationSessionId)
     }
 
     return OpenId4VcVerificationSessionRecordDto.fromOpenId4VcVerificationSessionRecord(
       verificationSessionRecord,
-      sharedAttributes,
+      presentation,
     )
   }
 
   /**
-   * Resolve the disclosed attributes of a verified authorization response, supporting
-   * both Presentation Exchange and DCQL presentations across SD-JWT, JWT VC and mdoc.
+   * Resolve the disclosed attributes (of the first presentation) and the presented credentials of a verified
+   * authorization response, supporting both Presentation Exchange and DCQL presentations across SD-JWT, JWT VC
+   * and mdoc.
    */
-  private async getSharedAttributes(
+  private async getPresentationResult(
     tenantAgent: TenantAgent,
     verificationSessionId: string,
-  ): Promise<Record<string, unknown> | undefined> {
+  ): Promise<VerifiedPresentationResult> {
     const verifiedAuthorizationResponse =
       await tenantAgent.openid4vc.verifier.getVerifiedAuthorizationResponse(verificationSessionId)
 
     if (verifiedAuthorizationResponse.presentationExchange?.presentations?.length) {
-      const presentation = verifiedAuthorizationResponse.presentationExchange.presentations[0]
-      return OpenId4VcVerificationSessionService.extractAttributesFromPresentation(presentation)
-    } else if (verifiedAuthorizationResponse.dcql?.presentations) {
-      const presentationEntries = Object.values(verifiedAuthorizationResponse.dcql.presentations)[0]
-      if (presentationEntries.length) {
-        return OpenId4VcVerificationSessionService.extractAttributesFromPresentation(presentationEntries[0])
+      const { presentations } = verifiedAuthorizationResponse.presentationExchange
+      return {
+        sharedAttributes: OpenId4VcVerificationSessionService.extractAttributesFromPresentation(presentations[0]),
+        presentedCredentials: presentations.flatMap((presentation) =>
+          OpenId4VcVerificationSessionService.describePresentedCredentials(presentation),
+        ),
       }
-      return undefined
+    } else if (verifiedAuthorizationResponse.dcql?.presentations) {
+      const { presentations } = verifiedAuthorizationResponse.dcql
+      const presentationEntries = Object.values(presentations)[0]
+      return {
+        sharedAttributes: presentationEntries.length
+          ? OpenId4VcVerificationSessionService.extractAttributesFromPresentation(presentationEntries[0])
+          : undefined,
+        presentedCredentials: Object.entries(presentations).flatMap(([credentialQueryId, queryPresentations]) =>
+          queryPresentations.flatMap((presentation) =>
+            OpenId4VcVerificationSessionService.describePresentedCredentials(presentation, credentialQueryId),
+          ),
+        ),
+      }
     } else {
       throw new InternalServerErrorException('Presentation is missing')
     }
@@ -161,14 +187,14 @@ export class OpenId4VcVerificationSessionService {
       origin,
     })
 
-    let sharedAttributes: Record<string, unknown> | undefined = undefined
+    let presentation: VerifiedPresentationResult | undefined = undefined
     if (verificationSession.state === OpenId4VcVerificationSessionState.ResponseVerified) {
-      sharedAttributes = await this.getSharedAttributes(tenantAgent, verificationSessionId)
+      presentation = await this.getPresentationResult(tenantAgent, verificationSessionId)
     }
 
     return OpenId4VcVerificationSessionRecordDto.fromOpenId4VcVerificationSessionRecord(
       verificationSession,
-      sharedAttributes,
+      presentation,
     )
   }
 
@@ -199,6 +225,33 @@ export class OpenId4VcVerificationSessionService {
       }
     }
     return undefined
+  }
+
+  /** One entry per credential in the presentation; formats other than these three are left out */
+  private static describePresentedCredentials(
+    presentation: VerifiablePresentation,
+    credentialQueryId?: string,
+  ): PresentedCredentialDto[] {
+    if (OpenId4VcVerificationSessionService.isSdJwtPresentation(presentation)) {
+      // From the signed payload, which Credo verified the signature against, not from the disclosures
+      const { iss, vct } = presentation.payload
+      return [{ credentialQueryId, format: presentation.claimFormat, issuer: iss, vct }]
+    } else if (OpenId4VcVerificationSessionService.isJwtVcJsonPresentation(presentation)) {
+      return asArray(presentation.presentation.verifiableCredential).map((credential) => ({
+        credentialQueryId,
+        format: credential.claimFormat,
+        issuer: credential.issuerId,
+        types: credential.type,
+      }))
+    } else if (OpenId4VcVerificationSessionService.isMdocPresentation(presentation)) {
+      // No issuer: an mdoc is signed with an X.509 certificate, which Credo checks against its trusted certificates
+      return Object.keys(presentation.issuerClaims).map((docType) => ({
+        credentialQueryId,
+        format: presentation.claimFormat,
+        docType,
+      }))
+    }
+    return []
   }
 
   private static isSdJwtPresentation(presentation: VerifiablePresentation): presentation is SdJwtVc {

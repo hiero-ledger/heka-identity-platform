@@ -157,7 +157,7 @@ describe('Token status list (SD-JWT VC revocation)', () => {
 
   /**
    * Present the stored SD-JWT VC to a Heka verifier (in a wallet of its own) over OID4VP (DCQL) and return the
-   * session's final state.
+   * session's final state and presented credentials.
    */
   async function presentToVerifier() {
     const authToken = await createAuthToken(uuid(), Role.User)
@@ -203,17 +203,19 @@ describe('Token status list (SD-JWT VC revocation)', () => {
     })
 
     let state: string | undefined
+    let presentedCredentials: unknown
     await waitUntil(
       async () => {
         const session = await request(app)
           .get(`/openid4vc/verification-session/${sessionId}`)
           .auth(authToken, { type: 'bearer' })
         state = session.body.state as string
+        presentedCredentials = session.body.presentedCredentials
         return state === 'ResponseVerified' || state === 'Error'
       },
       { message: 'Verification session did not finish' },
     )
-    return { serverStatus: accepted.serverResponse?.status, state }
+    return { serverStatus: accepted.serverResponse?.status, state, presentedCredentials }
   }
 
   test('an SD-JWT VC references a signed token status list; revocation invalidates it', async () => {
@@ -285,7 +287,12 @@ describe('Token status list (SD-JWT VC revocation)', () => {
 
     // AC5: a Credo verifier fetches the list and accepts the credential, and a Heka verifier accepts a presentation
     expect((await agent.sdJwtVc.verify({ compactSdJwtVc: credential.compact })).isValid).toBe(true)
-    expect(await presentToVerifier()).toEqual({ serverStatus: 200, state: 'ResponseVerified' })
+    const presented = await presentToVerifier()
+    expect(presented).toMatchObject({ serverStatus: 200, state: 'ResponseVerified' })
+    // The verifier learns who issued the credential, so it can tell it from a lookalike issued by another wallet
+    expect(presented.presentedCredentials).toEqual([
+      { credentialQueryId: 'credential_1', format: 'dc+sd-jwt', issuer: issuerDid, vct: VCT },
+    ])
 
     expect((await getSession(issuerAuthToken, sessionId)).body).toMatchObject({ revocable: true, revoked: false })
 

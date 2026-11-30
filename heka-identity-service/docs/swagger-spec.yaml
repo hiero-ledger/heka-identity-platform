@@ -4075,6 +4075,35 @@ components:
             type: string
       required:
         - publicVerifierId
+    PresentedCredentialDto:
+      type: object
+      properties:
+        credentialQueryId:
+          type: string
+          description: The id of the DCQL credential query; absent for Presentation
+            Exchange.
+        format:
+          type: string
+          description: The claim format of the credential, e.g. dc+sd-jwt, jwt_vc or
+            mso_mdoc.
+        issuer:
+          type: string
+          description: "The issuer: `iss` of an SD-JWT VC, the issuer id of a W3C
+            credential. Absent for mdoc, whose issuer is an X.509 certificate
+            that is checked against the trusted certificates."
+        vct:
+          type: string
+          description: The `vct` of an SD-JWT VC.
+        types:
+          description: The `type` of a W3C credential.
+          type: array
+          items:
+            type: string
+        docType:
+          type: string
+          description: The `docType` of an mdoc.
+      required:
+        - format
     OpenId4VcVerificationSessionRecordDto:
       type: object
       properties:
@@ -4102,6 +4131,14 @@ components:
           type: object
         sharedAttributes:
           type: object
+        presentedCredentials:
+          description: "The presented credentials, in the order of the response. Check
+            their issuer and type before trusting `sharedAttributes`: the
+            service verifies the presentation, not whether its issuer is
+            trusted."
+          type: array
+          items:
+            $ref: "#/components/schemas/PresentedCredentialDto"
       required:
         - id
         - createdAt
