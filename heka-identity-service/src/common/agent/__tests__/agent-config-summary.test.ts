@@ -11,6 +11,7 @@ import { Agent } from '../agent.provider'
 
 const AGENT_ENV_KEYS = [
   'AGENT_LABEL',
+  'AGENT_WALLET_KEY',
   'INDY_ENDORSER_SEED',
   'INDY_BESU_ENDORSER_PRIVATE_KEY',
   'INDY_BESU_NODE_ADDRESS',
@@ -25,8 +26,9 @@ const AGENT_ENV_KEYS = [
 ]
 
 const SENTINELS = {
-  // The Askar store id and key are derived from the label, so the label must not be logged either
+  // The Askar store id, and the key without AGENT_WALLET_KEY, are derived from the label, so it must not be logged either
   AGENT_LABEL: 'SentinelAgent',
+  AGENT_WALLET_KEY: 'wallet-store-key-SENTINEL',
   INDY_ENDORSER_SEED: 'seed-SENTINEL-0000000000000000001',
   INDY_BESU_ENDORSER_PRIVATE_KEY: 'besu-key-SENTINEL',
   HEDERA_OPERATOR_KEY: 'hedera-key-SENTINEL',
@@ -41,6 +43,7 @@ const DEFAULT_MDL_ISSUER_KEY_D = (JSON.parse(INSECURE_DEFAULTS.MDL_ISSUER_PRIVAT
 
 const sentinelEnv = () => {
   process.env.AGENT_LABEL = SENTINELS.AGENT_LABEL
+  process.env.AGENT_WALLET_KEY = SENTINELS.AGENT_WALLET_KEY
   process.env.INDY_ENDORSER_SEED = SENTINELS.INDY_ENDORSER_SEED
   process.env.INDY_BESU_ENDORSER_PRIVATE_KEY = SENTINELS.INDY_BESU_ENDORSER_PRIVATE_KEY
   process.env.HEDERA_OPERATOR_KEY = SENTINELS.HEDERA_OPERATOR_KEY
@@ -82,6 +85,7 @@ describe('summarizeAgentConfig', () => {
   it('keeps the operational fields and drops every configured secret', () => {
     sentinelEnv()
     const config = AgentConfig()
+    expect(config.askarStoreConfig.key).toBe(SENTINELS.AGENT_WALLET_KEY)
 
     const summary = summarizeAgentConfig(config)
 
@@ -115,6 +119,7 @@ describe('summarizeAgentConfig', () => {
       INSECURE_DEFAULTS.HEDERA_OPERATOR_KEY,
       DEFAULT_MDL_ISSUER_KEY_D,
       INSECURE_DEFAULTS.WALLET_POSTGRES_PASSWORD,
+      INSECURE_DEFAULTS.AGENT_WALLET_KEY,
     ])
   })
 

@@ -6,8 +6,9 @@ import AgentConfig from 'config/agent'
  * The non-secret part of the agent config that is logged at startup.
  *
  * This is an allow-list: a field reaches the log only when it is added here and in {@link summarizeAgentConfig}.
- * Never add seeds, private keys, the Askar store key or database credentials. Also leave out the Askar store id
- * and `AGENT_LABEL`: the store key is derived from the label (`${label}-wallet-key`), so either one reveals it.
+ * Never add seeds, private keys, the Askar store key (`AGENT_WALLET_KEY`) or database credentials. Also leave out the
+ * Askar store id and `AGENT_LABEL`: without `AGENT_WALLET_KEY` the store key is derived from the label
+ * (`${label}-wallet-key`), so either one reveals it.
  */
 export interface AgentConfigSummary {
   httpPort: number

@@ -13,6 +13,7 @@ import mikroOrmConfig from 'config/mikro-orm'
 const secureEnv: Record<string, string> = {
   MIKRO_ORM_PASSWORD: 'app-db-password',
   WALLET_POSTGRES_PASSWORD: 'wallet-db-password',
+  AGENT_WALLET_KEY: 'wallet-store-key',
   INDY_ENDORSER_SEED: '00000000000000000000000000custom',
   INDY_BESU_ENDORSER_PRIVATE_KEY: '0000000000000000000000000000000000000000000000000000000000000001',
   HEDERA_OPERATOR_KEY: '302e020100300506032b657004220420custom',
@@ -46,7 +47,7 @@ describe('insecure defaults', () => {
       expect(findInsecureDefaults(secureEnv)).toEqual([])
     })
 
-    it.each(['MIKRO_ORM_PASSWORD', 'WALLET_POSTGRES_PASSWORD', 'MDL_ISSUER_PRIVATE_KEY'] as const)(
+    it.each(['MIKRO_ORM_PASSWORD', 'WALLET_POSTGRES_PASSWORD', 'AGENT_WALLET_KEY', 'MDL_ISSUER_PRIVATE_KEY'] as const)(
       'always flags %s when unset, empty or equal to the known default',
       (name) => {
         const withoutVar = { ...secureEnv }
@@ -78,6 +79,32 @@ describe('insecure defaults', () => {
     ])('flags the default Indy-Besu endorser key written %s', (_label, value) => {
       const env = { ...secureEnv, DID_METHODS: 'indybesu', INDY_BESU_ENDORSER_PRIVATE_KEY: value }
       expect(findInsecureDefaults(env)).toEqual(['INDY_BESU_ENDORSER_PRIVATE_KEY'])
+    })
+
+    describe('wallet store key derived from the label', () => {
+      it.each([
+        ['the default label', undefined],
+        ['a custom label', 'Custom'],
+      ])('flags the key derived from %s', (_label, agentLabel) => {
+        const env: Record<string, string> = { ...secureEnv, AGENT_WALLET_KEY: `${agentLabel ?? 'Heka'}-wallet-key` }
+        if (agentLabel !== undefined) env.AGENT_LABEL = agentLabel
+        expect(findInsecureDefaults(env)).toEqual(['AGENT_WALLET_KEY'])
+      })
+
+      it('flags the default label key under a custom label, and the empty label key', () => {
+        const withCustomLabel = { ...secureEnv, AGENT_LABEL: 'Custom' }
+        expect(findInsecureDefaults({ ...withCustomLabel, AGENT_WALLET_KEY: 'Heka-wallet-key' })).toEqual([
+          'AGENT_WALLET_KEY',
+        ])
+        // `agent.ts` reads the label with `??`, so an empty label derives `-wallet-key`
+        expect(findInsecureDefaults({ ...secureEnv, AGENT_LABEL: '', AGENT_WALLET_KEY: '-wallet-key' })).toEqual([
+          'AGENT_WALLET_KEY',
+        ])
+      })
+
+      it('does not flag a configured key under a custom label', () => {
+        expect(findInsecureDefaults({ ...secureEnv, AGENT_LABEL: 'Custom' })).toEqual([])
+      })
     })
 
     describe('mDL issuer key compared by its private key material', () => {
@@ -116,6 +143,7 @@ describe('insecure defaults', () => {
       expect(findInsecureDefaults({})).toEqual([
         'MIKRO_ORM_PASSWORD',
         'WALLET_POSTGRES_PASSWORD',
+        'AGENT_WALLET_KEY',
         'MDL_ISSUER_PRIVATE_KEY',
         'INDY_ENDORSER_SEED',
         'HEDERA_OPERATOR_KEY',
@@ -175,6 +203,34 @@ describe('insecure defaults', () => {
 
       expect(() => assertSecureConfiguration(env)).toThrow(/MIKRO_ORM_PASSWORD, WALLET_POSTGRES_PASSWORD/)
       expect(warnSpy).not.toHaveBeenCalled()
+    })
+
+    describe('wallet store key', () => {
+      it.each([
+        ['unset', {}],
+        ['empty', { AGENT_WALLET_KEY: '' }],
+        ['Heka-wallet-key', { AGENT_WALLET_KEY: 'Heka-wallet-key' }],
+        ['<custom label>-wallet-key', { AGENT_LABEL: 'Custom', AGENT_WALLET_KEY: 'Custom-wallet-key' }],
+      ])('is refused in production and only warned about in development when %s', (_label, wallet) => {
+        const env: Record<string, unknown> = { ...secureEnv, ...wallet }
+        if (!('AGENT_WALLET_KEY' in wallet)) delete env.AGENT_WALLET_KEY
+
+        expect(() => assertSecureConfiguration({ ...env, NODE_ENV: 'production' })).toThrow(
+          /Insecure configuration: AGENT_WALLET_KEY is unset/,
+        )
+        expect(warnSpy).not.toHaveBeenCalled()
+
+        expect(() => assertSecureConfiguration({ ...env, NODE_ENV: 'development' })).not.toThrow()
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/Insecure configuration: AGENT_WALLET_KEY is unset/))
+      })
+
+      it('accepts a configured key in production, also under a custom label', () => {
+        expect(() => assertSecureConfiguration({ ...secureEnv, NODE_ENV: 'production' })).not.toThrow()
+        expect(() =>
+          assertSecureConfiguration({ ...secureEnv, AGENT_LABEL: 'Custom', NODE_ENV: 'production' }),
+        ).not.toThrow()
+        expect(warnSpy).not.toHaveBeenCalled()
+      })
     })
 
     it.each([undefined, '', '  ', 'development', 'test', 'Development', ' TEST '])(

@@ -29,6 +29,7 @@ services:
     environment:
       MIKRO_ORM_HOST: postgres
       WALLET_POSTGRES_HOST: postgres
+      AGENT_WALLET_KEY: ${IDENTITY_SERVICE_AGENT_WALLET_KEY:-}
       EXPRESS_PORT: '3000'
       EXPRESS_ENABLE_CORS: 'true'
       EXPRESS_CORS_OPTIONS: '{"origin":["http://localhost:8000","http://localhost:5173"],"credentials":true}'
