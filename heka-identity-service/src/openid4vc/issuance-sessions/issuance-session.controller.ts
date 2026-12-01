@@ -80,7 +80,7 @@ export class OpenId4VcIssuanceSessionController {
     @ReqTenantAgent() tenantAgent: TenantAgent,
     @Query() query: GetIssuanceSessionByQueryDto,
   ): Promise<OpenId4VcIssuanceSessionRecordDto[]> {
-    // Bind only non-secret filters: the pre-authorized code, offer URI and c_nonce must not reach the log
+    // Bind only non-secret filters: the pre-authorized code and offer URI must not reach the log
     const logger = this.logger.child('getIssuanceSessionsByQuery', {
       publicIssuerId: query.publicIssuerId,
       state: query.state,

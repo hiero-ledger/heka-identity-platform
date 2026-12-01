@@ -43,11 +43,11 @@ There is no single "issued credentials" endpoint. A client lists finished issuan
 
 With the role model enforced (`ROLE_MODEL_ENABLED=true`), only the Admin, OrgAdmin, OrgManager and Issuer roles may revoke; other roles get `403`. `GET /user` returns `canRevokeCredentials` for the caller (always `true` while the role model is not enforced), so a client can hide revocation from users who may not use it.
 
-| Endpoint | Success | Errors |
-|---|---|---|
-| `POST /credentials/:id/revoke` | `200`, the credential's bit is set in the AnonCreds revocation status list on the ledger, and the holder is sent a DIDComm revocation notification (best effort, see below) | `404` unknown record; `400` the record was not issued by this wallet (holder record), or the credential has no revocation registry entry; `409` already revoked; `500` the ledger update failed |
-| `POST /openid4vc/issuance-session/:id/revoke` (SD-JWT VC) | `200`, every token status list entry of the session (one per credential of a batch) is set to invalid and the list is re-signed; verifiers reject the credential from then on | `404` unknown session, or its status list is gone; `409` already revoked |
-| `POST /openid4vc/issuance-session/:id/revoke` (other formats) | `200`, the bit of the session's first credential is set in the issuer-side W3C status list | `404` unknown session; `400` the session has no credentials metadata or its first credential has no status list entry (mDoc, SD-JWT VC issued before token status lists) |
+| Endpoint                                                      | Success                                                                                                                                                                       | Errors                                                                                                                                                                                          |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /credentials/:id/revoke`                                | `200`, the credential's bit is set in the AnonCreds revocation status list on the ledger, and the holder is sent a DIDComm revocation notification (best effort, see below)   | `404` unknown record; `400` the record was not issued by this wallet (holder record), or the credential has no revocation registry entry; `409` already revoked; `500` the ledger update failed |
+| `POST /openid4vc/issuance-session/:id/revoke` (SD-JWT VC)     | `200`, every token status list entry of the session (one per credential of a batch) is set to invalid and the list is re-signed; verifiers reject the credential from then on | `404` unknown session, or its status list is gone; `409` already revoked                                                                                                                        |
+| `POST /openid4vc/issuance-session/:id/revoke` (other formats) | `200`, the bit of the session's first credential is set in the issuer-side W3C status list                                                                                    | `404` unknown session; `400` the session has no credentials metadata or its first credential has no status list entry (mDoc, SD-JWT VC issued before token status lists)                        |
 
 After a successful `POST /credentials/:id/revoke`, the service sends a [revocation notification v2](https://github.com/hyperledger/aries-rfcs/tree/main/features/0721-revocation-notification-v2) (`revocation_format: anoncreds`, `credential_id: <revocationRegistryDefinitionId>::<credentialRevocationId>`) over the credential's DIDComm connection, so a Credo-based wallet such as Heka Wallet marks its copy as revoked. This works for `anoncreds-indy` credentials only: for `anoncreds-w3c`, Credo's holder keeps the revocation ids in record metadata rather than in the tags it searches, so it can't match the notification and ignores it. This is best effort: the ledger update is already done, so if the record has no connection (connectionless issuance) nothing is sent, and if sending fails (connection removed, holder unreachable) the service logs a warning with the record and registry ids and still returns `200`. Verifiers rely on the ledger, not on the notification.
 
@@ -125,13 +125,15 @@ Many API methods initiate asynchronous processes. The Identity Service emits not
 
 Webhook URLs are treated as untrusted egress: they must use `https:` and resolve to a globally routable address, and a URL that violates the policy is rejected with `400 Bad Request` on `PATCH /user`. See [Notification webhooks](setup.md#notification-webhooks) for the full policy and the `WEBHOOK_*` settings that relax it for local development.
 
-Three notification event types are emitted:
+Five kinds of notification are emitted:
 
 ### 1. Connection State Change
 
 - `id`: the unique identifier of the connection record
-- `type`: `ConnectionStateChanged` (Credo event type)
-- `state`: `start` / `invitation` / `abandoned` / `completed`
+- `type` (Credo event type):
+  - `ConnectionStateChanged`: the connection changed state;
+  - `ConnectionDidRotated`: either party rotated its DID (DID Rotate protocol), or the other party hung up. `details.did` and `details.theirDid` are the DIDs after the change (`theirDid` is absent after a hang-up); the previous DIDs are not sent.
+- `state`: `start` / `invitation-sent` / `invitation-received` / `request-sent` / `request-received` / `response-sent` / `response-received` / `abandoned` / `completed`
 - `details` (data from connection record):
 
   ```json
@@ -150,8 +152,8 @@ Three notification event types are emitted:
 ### 2. Credential State Change
 
 - `id`: the unique identifier of the credential record
-- `type`: `CredentialStateChanged` / `RevocationNotificationReceived` (Credo event type)
-- `state`: `offer-sent` / `credential-issued` / `declined` / `done`
+- `type`: `DidCommCredentialStateChanged`, or `DidCommRevocationNotificationReceived` when this wallet holds the credential and receives a revocation notification for it (Credo event type)
+- `state`: `proposal-sent` / `proposal-received` / `offer-sent` / `offer-received` / `declined` / `request-sent` / `request-received` / `credential-issued` / `credential-received` / `done` / `abandoned`
 - `details` (data from credential record):
 
   ```json
@@ -171,8 +173,8 @@ Three notification event types are emitted:
 ### 3. Proof State Change
 
 - `id`: the unique identifier of the proof record
-- `type`: `ProofStateChanged` (Credo event type)
-- `state`: `request-sent` / `presentation-received` / `declined` / `done`
+- `type`: `DidCommProofStateChanged` (Credo event type)
+- `state`: `proposal-sent` / `proposal-received` / `request-sent` / `request-received` / `presentation-sent` / `presentation-received` / `declined` / `abandoned` / `done`
 - `details` (data from proof record):
 
   ```json
@@ -181,6 +183,56 @@ Three notification event types are emitted:
     "threadId": "string",
     "isVerified": true,
     "errorMessage": "string"
+  }
+  ```
+
+### 4. OpenID4VC Issuance Session State Change
+
+- `type`: `OpenId4VcIssuer.IssuanceSessionStateChanged` (Credo event type)
+- `previousState`: the state before the change, `null` for a new session
+- `issuanceSession`: the session as `GET /openid4vc/issuance-session/:id` returns it, without `revocable` / `revoked`. Like the GET routes, it never carries `userPin`, the transaction code: only the offer response does. `state` is `OfferCreated` / `OfferUriRetrieved` / `AuthorizationInitiated` / `AuthorizationGranted` / `AccessTokenRequested` / `AccessTokenCreated` / `CredentialRequestReceived` / `CredentialsPartiallyIssued` / `Completed` / `Error`; a session in `Error` carries the reason in `errorMessage`.
+
+  ```json
+  {
+    "type": "OpenId4VcIssuer.IssuanceSessionStateChanged",
+    "previousState": "AccessTokenCreated",
+    "issuanceSession": {
+      "id": "string",
+      "createdAt": "2026-11-26T10:00:00.000Z",
+      "updatedAt": "2026-11-26T10:01:00.000Z",
+      "type": "OpenId4VcIssuanceSessionRecord",
+      "publicIssuerId": "string",
+      "state": "Error",
+      "preAuthorizedCode": "string",
+      "expiresAt": "2026-11-26T10:10:00.000Z",
+      "issuanceMetadata": {},
+      "credentialOfferPayload": {},
+      "credentialOfferUri": "string",
+      "errorMessage": "string"
+    }
+  }
+  ```
+
+### 5. OpenID4VC Verification Session State Change
+
+- `type`: `OpenId4VcVerifier.VerificationSessionStateChanged` (Credo event type)
+- `previousState`: the state before the change, `null` for a new session
+- `verificationSession`: the session as `GET /openid4vc/verification-session/:id` returns it, without the presentation: `authorizationResponsePayload` and `sharedAttributes` come only from the GET route. `state` is `RequestCreated` / `RequestUriRetrieved` / `ResponseVerified` / `Error`; a session in `Error` carries the reason in `errorMessage`.
+
+  ```json
+  {
+    "type": "OpenId4VcVerifier.VerificationSessionStateChanged",
+    "previousState": "RequestUriRetrieved",
+    "verificationSession": {
+      "id": "string",
+      "createdAt": "2026-11-26T10:00:00.000Z",
+      "updatedAt": "2026-11-26T10:01:00.000Z",
+      "type": "OpenId4VcVerificationSessionRecord",
+      "publicVerifierId": "string",
+      "state": "ResponseVerified",
+      "authorizationRequestJwt": "string",
+      "authorizationRequestUri": "string"
+    }
   }
   ```
 

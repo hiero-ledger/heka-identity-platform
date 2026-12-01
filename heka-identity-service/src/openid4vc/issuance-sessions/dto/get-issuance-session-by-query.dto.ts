@@ -6,11 +6,6 @@ export class GetIssuanceSessionByQueryDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  public cNonce?: string
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
   public publicIssuerId?: string
 
   @ApiPropertyOptional()

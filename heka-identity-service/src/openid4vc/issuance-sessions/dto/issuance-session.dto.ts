@@ -47,18 +47,6 @@ export class OpenId4VcIssuanceSessionRecordDto {
   public state!: OpenId4VcIssuanceSessionState
 
   /**
-   * cNonce that should be used in the credential request by the holder.
-   */
-  @ApiPropertyOptional()
-  public cNonce?: string
-
-  /**
-   * The time at which the cNonce expires.
-   */
-  @ApiPropertyOptional({ type: Date })
-  public cNonceExpiresAt?: Date
-
-  /**
    * Pre authorized code used for the issuance session. Only used when a pre-authorized credential
    * offer is created.
    */
@@ -66,10 +54,17 @@ export class OpenId4VcIssuanceSessionRecordDto {
   public preAuthorizedCode?: string
 
   /**
-   * Optional user pin that needs to be provided by the user in the access token request.
+   * Optional user pin that needs to be provided by the user in the access token request. Only the offer response
+   * carries it: with the offer URI it is enough to redeem the offer.
    */
   @ApiPropertyOptional()
   public userPin?: string
+
+  /**
+   * The time after which the offer can no longer be redeemed.
+   */
+  @ApiPropertyOptional({ type: Date })
+  public expiresAt?: Date
 
   /**
    * User-defined metadata that will be provided to the credential request to credential mapper
@@ -127,10 +122,12 @@ export class OpenId4VcIssuanceSessionRecordDto {
   ) {
     this.credentialOfferPayload = params.credentialOfferPayload
     this.preAuthorizedCode = params.preAuthorizedCode
+    this.expiresAt = params.expiresAt
     this.publicIssuerId = params.publicIssuerId
     this.state = params.state
     this.type = params.type
     this.credentialOfferUri = params.credentialOfferUri
+    this.errorMessage = params.errorMessage
     this.id = params.id
     this.issuanceMetadata = params.issuanceMetadata
     this.createdAt = params.createdAt
