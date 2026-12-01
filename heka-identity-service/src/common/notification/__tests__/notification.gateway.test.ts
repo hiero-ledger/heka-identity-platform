@@ -1,7 +1,6 @@
 import { IncomingMessage } from 'http'
 
 import { createMock } from '@golevelup/ts-vitest'
-import { EntityManager, MikroORM } from '@mikro-orm/core'
 import { UnauthorizedException } from '@nestjs/common'
 import WebSocket from 'ws'
 
@@ -15,6 +14,8 @@ import {
   TOKEN_EXPIRED_CLOSE_CODE,
   UNAUTHORIZED_CLOSE_CODE,
 } from '../notification.gateway'
+
+import { makeOrm } from './orm'
 
 interface FakeSocket {
   readyState: number
@@ -65,13 +66,6 @@ describe('NotificationGateway', () => {
     return socket
   }
 
-  // @CreateRequestContext checks `orm instanceof MikroORM` and forks its EntityManager per call
-  const makeOrm = (): MikroORM => {
-    const em = Object.assign(Object.create(EntityManager.prototype) as EntityManager, { name: 'default' })
-    Object.assign(em, { fork: () => em })
-    return Object.assign(Object.create(MikroORM.prototype) as MikroORM, { em })
-  }
-
   beforeEach(() => {
     authService = createMock<AuthService>()
     gateway = new NotificationGateway(authService, makeOrm(), createMock<Logger>())
@@ -92,6 +86,35 @@ describe('NotificationGateway', () => {
       url: '/notifications?preAuthorizedCode=******&cNonce=******&lang=en',
     })
     expect(JSON.stringify(child.mock.calls)).not.toMatch(/PRE-SNTL|NONCE-SNTL/)
+  })
+
+  test.each([
+    [
+      'a DIDComm record',
+      { id: 'cred-1', type: 'DidCommCredentialStateChanged', details: { secret: 'SNTL' } },
+      'cred-1',
+    ],
+    [
+      'an issuance session',
+      {
+        type: 'OpenId4VcIssuer.IssuanceSessionStateChanged',
+        issuanceSession: { id: 'is-1', preAuthorizedCode: 'SNTL' },
+      },
+      'is-1',
+    ],
+    [
+      'a verification session',
+      { type: 'OpenId4VcVerifier.VerificationSessionStateChanged', verificationSession: { id: 'vs-1', nonce: 'SNTL' } },
+      'vs-1',
+    ],
+  ])('binds the type and record id of %s on send, not the record', (_, message, id) => {
+    const child = vi.fn(() => createMock<Logger>())
+    gateway = new NotificationGateway(authService, makeOrm(), createMock<Logger>({ child }))
+
+    gateway.send('11', message as unknown as NotificationDto)
+
+    expect(child).toHaveBeenCalledWith('send', { userId: '11', notification: { type: message.type, id } })
+    expect(JSON.stringify(child.mock.calls)).not.toContain('SNTL')
   })
 
   afterEach(() => {

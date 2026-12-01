@@ -6,9 +6,10 @@ import { Link } from './Link';
 
 interface CopyLinkProps {
   value?: string;
+  text?: string;
 }
 
-export const CopyLink = ({ value }: CopyLinkProps) => {
+export const CopyLink = ({ value, text }: CopyLinkProps) => {
   const { t } = useTranslation();
 
   const onCopy = useCallback(() => {
@@ -18,7 +19,7 @@ export const CopyLink = ({ value }: CopyLinkProps) => {
 
   return (
     <Link
-      text={t('Common.titles.copyLink')}
+      text={text ?? t('Common.titles.copyLink')}
       onClick={onCopy}
     />
   );

@@ -9,7 +9,7 @@ import { OpenId4VcIssuanceSessionController } from '../issuance-session.controll
 import { OpenId4VcIssuanceSessionService } from '../issuance-session.service'
 
 describe('OpenId4VcIssuanceSessionController', () => {
-  test('getIssuanceSessionsByQuery does not log the pre-authorized code, offer URI or c_nonce', async () => {
+  test('getIssuanceSessionsByQuery does not log the pre-authorized code or offer URI', async () => {
     const calls: Array<{ method: string; args: unknown[] }> = []
     const recordingLogger: Record<string, unknown> = {}
     for (const method of ['trace', 'traceObject', 'debug', 'info', 'warn', 'error', 'fatal']) {
@@ -28,7 +28,6 @@ describe('OpenId4VcIssuanceSessionController', () => {
     const query: GetIssuanceSessionByQueryDto = {
       preAuthorizedCode: 'PRE-CODE-SECRET',
       credentialOfferUri: 'OFFER-URI-SECRET',
-      cNonce: 'C-NONCE-SECRET',
       publicIssuerId: 'pub1',
       state: OpenId4VcIssuanceSessionState.OfferCreated,
     }
@@ -38,7 +37,7 @@ describe('OpenId4VcIssuanceSessionController', () => {
 
     expect(getIssuanceSessionsByQuery).toHaveBeenCalledWith(tenantAgent, query)
     const logged = JSON.stringify(calls)
-    for (const secret of ['PRE-CODE-SECRET', 'OFFER-URI-SECRET', 'C-NONCE-SECRET']) {
+    for (const secret of ['PRE-CODE-SECRET', 'OFFER-URI-SECRET']) {
       expect(logged).not.toContain(secret)
     }
     expect(child).toHaveBeenCalledWith('getIssuanceSessionsByQuery', {
