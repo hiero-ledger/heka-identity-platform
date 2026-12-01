@@ -22,10 +22,19 @@ import {
   ContributorGpgChallenge,
   ContributorOnboardingStatus,
   ContributorSchema,
+  OnboardingStep,
 } from '../types/contributor';
 
 const initial = (): ContributorSchema =>
   contributorReducer(undefined, { type: 'init' });
+
+const linkedBinding: ContributorBinding = {
+  githubAccountId: '583231',
+  githubUsername: 'octocat',
+  walletId: 'wallet-1',
+  linkedAt: '2025-12-31T00:00:00.000Z',
+  updatedAt: '2025-12-31T00:00:00.000Z',
+};
 
 const binding: ContributorBinding = {
   githubAccountId: '583231',
@@ -58,7 +67,7 @@ const verifyArgs = { challengeId: 'challenge-1', signature: 'sig' };
 describe('contributorSlice', () => {
   test('starts at the first step with nothing linked', () => {
     expect(initial()).toEqual({
-      currentStep: 0,
+      currentStep: OnboardingStep.LinkGithub,
       completedSteps: [],
       githubLinked: false,
       githubUsername: null,
@@ -77,7 +86,7 @@ describe('contributorSlice', () => {
       getContributorOnboardingStatus.fulfilled(status({}), 'r'),
     );
 
-    expect(state.currentStep).toBe(0);
+    expect(state.currentStep).toBe(OnboardingStep.LinkGithub);
     expect(state.completedSteps).toEqual([]);
     expect(state.githubLinked).toBe(false);
   });
@@ -88,19 +97,19 @@ describe('contributorSlice', () => {
       getContributorOnboardingStatus.fulfilled(
         status({
           verificationStatus: 'GitHubConnected',
-          github: { accountId: '583231', username: 'octocat' },
+          binding: linkedBinding,
         }),
         'r',
       ),
     );
 
     expect(state).toMatchObject({
-      currentStep: 1,
-      completedSteps: [0],
+      currentStep: OnboardingStep.RequestChallenge,
+      completedSteps: [OnboardingStep.LinkGithub],
       githubLinked: true,
       githubAccountId: '583231',
       githubUsername: 'octocat',
-      binding: null,
+      binding: linkedBinding,
     });
   });
 
@@ -114,8 +123,12 @@ describe('contributorSlice', () => {
     );
 
     expect(state).toMatchObject({
-      currentStep: 3,
-      completedSteps: [0, 1, 2],
+      currentStep: OnboardingStep.ReceiveCredential,
+      completedSteps: [
+        OnboardingStep.LinkGithub,
+        OnboardingStep.RequestChallenge,
+        OnboardingStep.Sign,
+      ],
       githubLinked: true,
       githubAccountId: '583231',
       githubUsername: 'octocat',
@@ -138,8 +151,8 @@ describe('contributorSlice', () => {
     expect(state).toMatchObject({
       isLoading: false,
       activeChallenge: challenge,
-      currentStep: 2,
-      completedSteps: [1],
+      currentStep: OnboardingStep.Sign,
+      completedSteps: [OnboardingStep.RequestChallenge],
     });
   });
 
@@ -152,7 +165,7 @@ describe('contributorSlice', () => {
     const state = contributorReducer(
       {
         ...initial(),
-        currentStep: 2,
+        currentStep: OnboardingStep.Sign,
         activeChallenge: challenge,
         binding: linked,
       },
@@ -164,8 +177,8 @@ describe('contributorSlice', () => {
     );
 
     expect(state).toMatchObject({
-      currentStep: 3,
-      completedSteps: [2],
+      currentStep: OnboardingStep.ReceiveCredential,
+      completedSteps: [OnboardingStep.Sign],
       binding: linked,
       error: null,
     });
@@ -173,7 +186,11 @@ describe('contributorSlice', () => {
 
   test('a rejected signature keeps the sign step and records the reason', () => {
     const state = contributorReducer(
-      { ...initial(), currentStep: 2, activeChallenge: challenge },
+      {
+        ...initial(),
+        currentStep: OnboardingStep.Sign,
+        activeChallenge: challenge,
+      },
       verifyContributorGpgChallenge.fulfilled(
         { verified: false, message: 'Signature does not match' },
         'r',
@@ -181,7 +198,7 @@ describe('contributorSlice', () => {
       ),
     );
 
-    expect(state.currentStep).toBe(2);
+    expect(state.currentStep).toBe(OnboardingStep.Sign);
     expect(state.error).toBe('Signature does not match');
   });
 
@@ -258,23 +275,26 @@ describe('contributorSlice', () => {
 
   test('clearError and setCurrentStep', () => {
     let state = contributorReducer(
-      { ...initial(), currentStep: 2, error: 'old' },
+      { ...initial(), currentStep: OnboardingStep.Sign, error: 'old' },
       contributorActions.clearError(),
     );
     expect(state.error).toBeNull();
 
-    state = contributorReducer(state, contributorActions.setCurrentStep(1));
-    expect(state.currentStep).toBe(1);
+    state = contributorReducer(
+      state,
+      contributorActions.setCurrentStep(OnboardingStep.RequestChallenge),
+    );
+    expect(state.currentStep).toBe(OnboardingStep.RequestChallenge);
   });
 
   test('a completed step clears the error of an earlier failure', () => {
     const state = contributorReducer(
       {
         ...initial(),
-        currentStep: 3,
+        currentStep: OnboardingStep.ReceiveCredential,
         error: 'Failed to fetch onboarding status',
       },
-      contributorActions.markStepCompleted(3),
+      contributorActions.markStepCompleted(OnboardingStep.ReceiveCredential),
     );
 
     expect(state.error).toBeNull();
@@ -284,8 +304,13 @@ describe('contributorSlice', () => {
     const state = contributorReducer(
       {
         ...initial(),
-        currentStep: 3,
-        completedSteps: [0, 1, 2, 3],
+        currentStep: OnboardingStep.ReceiveCredential,
+        completedSteps: [
+          OnboardingStep.LinkGithub,
+          OnboardingStep.RequestChallenge,
+          OnboardingStep.Sign,
+          OnboardingStep.ReceiveCredential,
+        ],
         githubLinked: true,
         githubUsername: 'octocat',
         githubAccountId: '583231',
@@ -301,12 +326,28 @@ describe('contributorSlice', () => {
 
   test('markStepCompleted adds a step once', () => {
     let state = contributorReducer(
-      { ...initial(), currentStep: 3, completedSteps: [0, 1, 2] },
-      contributorActions.markStepCompleted(3),
+      {
+        ...initial(),
+        currentStep: OnboardingStep.ReceiveCredential,
+        completedSteps: [
+          OnboardingStep.LinkGithub,
+          OnboardingStep.RequestChallenge,
+          OnboardingStep.Sign,
+        ],
+      },
+      contributorActions.markStepCompleted(OnboardingStep.ReceiveCredential),
     );
-    state = contributorReducer(state, contributorActions.markStepCompleted(3));
+    state = contributorReducer(
+      state,
+      contributorActions.markStepCompleted(OnboardingStep.ReceiveCredential),
+    );
 
-    expect(state.completedSteps).toEqual([0, 1, 2, 3]);
+    expect(state.completedSteps).toEqual([
+      OnboardingStep.LinkGithub,
+      OnboardingStep.RequestChallenge,
+      OnboardingStep.Sign,
+      OnboardingStep.ReceiveCredential,
+    ]);
   });
 });
 
@@ -315,8 +356,11 @@ describe('contributor selectors', () => {
     const state = createTestStore({
       contributor: {
         ...initial(),
-        currentStep: 2,
-        completedSteps: [0, 1],
+        currentStep: OnboardingStep.Sign,
+        completedSteps: [
+          OnboardingStep.LinkGithub,
+          OnboardingStep.RequestChallenge,
+        ],
         githubLinked: true,
         githubUsername: 'octocat',
         activeChallenge: challenge,
@@ -326,8 +370,11 @@ describe('contributor selectors', () => {
       },
     }).getState();
 
-    expect(getContributorStep(state)).toBe(2);
-    expect(getContributorCompletedSteps(state)).toEqual([0, 1]);
+    expect(getContributorStep(state)).toBe(OnboardingStep.Sign);
+    expect(getContributorCompletedSteps(state)).toEqual([
+      OnboardingStep.LinkGithub,
+      OnboardingStep.RequestChallenge,
+    ]);
     expect(getContributorGithubLinked(state)).toBe(true);
     expect(getContributorGithubUsername(state)).toBe('octocat');
     expect(getContributorActiveChallenge(state)).toEqual(challenge);

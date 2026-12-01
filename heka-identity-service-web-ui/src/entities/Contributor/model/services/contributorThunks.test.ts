@@ -92,7 +92,13 @@ describe('contributor thunks', () => {
     const { api, store } = setup();
     const status: ContributorOnboardingStatus = {
       verificationStatus: 'GitHubConnected',
-      github: { accountId: '583231', username: 'octocat' },
+      binding: {
+        githubAccountId: '583231',
+        githubUsername: 'octocat',
+        walletId: 'wallet-1',
+        linkedAt: '2025-12-31T00:00:00.000Z',
+        updatedAt: '2025-12-31T00:00:00.000Z',
+      },
       auditEvents: [],
     };
     api.get.mockResolvedValue({ data: status });
@@ -253,28 +259,5 @@ describe('requestContributorCredentialOffer', () => {
     );
     expect(result).toEqual(offer);
     expect(toast.error).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    [
-      'not an OID4VCI offer URI',
-      { ...offer, credentialOffer: 'https://example.com/offer' },
-    ],
-    ['without a transaction code', { ...offer, txCode: '' }],
-    ['without an expiry', { ...offer, expiresAt: '' }],
-    ['with an unreadable expiry', { ...offer, expiresAt: 'soon' }],
-    ['without an issuance session', { ...offer, issuanceSessionId: '' }],
-    ['empty', undefined],
-  ])('rejects an answer %s', async (_, data) => {
-    const { api, store } = setup();
-    api.post.mockResolvedValue({ data });
-
-    const action = await store.dispatch(requestContributorCredentialOffer());
-
-    const message =
-      'The identity service returned an incomplete credential offer.';
-    expect(action.meta.requestStatus).toBe('rejected');
-    expect(action.payload).toBe(message);
-    expect(toast.error).toHaveBeenCalledWith(message);
   });
 });

@@ -2,14 +2,6 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 
 import { ContributorAuditEventType } from '../contributor-audit-event.entity'
 
-export class GithubIdentityDto {
-  @ApiProperty({ description: 'GitHub numeric account id, as a string', example: '583231' })
-  public accountId!: string
-
-  @ApiProperty({ description: 'GitHub login at link time', example: 'octocat' })
-  public username!: string
-}
-
 /** Binding fields returned to the user who owns the binding. */
 export class ContributorBindingDto {
   @ApiProperty({ example: '583231' })
@@ -61,9 +53,6 @@ export class ContributorAuditEventDto {
 }
 
 export class ContributorOnboardingStatusDto {
-  @ApiPropertyOptional({ type: GithubIdentityDto })
-  public github?: GithubIdentityDto
-
   @ApiPropertyOptional({ type: ContributorBindingDto })
   public binding?: ContributorBindingDto
 

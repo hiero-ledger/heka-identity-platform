@@ -9,26 +9,26 @@ const CARD = '#1a1118'
 
 export const WalletStatus: React.FC<Props> = ({ credentialCount }) => {
   return (
-    <div style={s.card}>
-      <div style={s.statusRow}>
-        <div style={s.dotWrap}>
-          <div style={s.dotPulse} />
-          <div style={s.dot} />
+    <div style={styles.card}>
+      <div style={styles.statusRow}>
+        <div style={styles.dotWrap}>
+          <div style={styles.dotPulse} />
+          <div style={styles.dot} />
         </div>
-        <span style={s.statusLabel}>Wallet Ready</span>
-        <div style={s.badge}>
+        <span style={styles.statusLabel}>Wallet Ready</span>
+        <div style={styles.badge}>
           {credentialCount} credential{credentialCount !== 1 ? 's' : ''}
         </div>
       </div>
-      <div style={s.sep} />
-      <p style={s.note}>
+      <div style={styles.sep} />
+      <p style={styles.note}>
         Holder keys stay in the wallet page. They are created non-extractable and are not available to this popup.
       </p>
     </div>
   )
 }
 
-const s: Record<string, React.CSSProperties> = {
+const styles: Record<string, React.CSSProperties> = {
   card: {
     background: CARD,
     border: '1px solid rgba(198,19,106,0.2)',
@@ -37,7 +37,7 @@ const s: Record<string, React.CSSProperties> = {
     marginBottom: 12,
     position: 'relative',
     overflow: 'hidden',
-    /* subtle top gradient strip */
+    /* subtle highlight line along the top edge */
     boxShadow: `inset 0 1px 0 rgba(232,61,111,0.18), 0 4px 16px rgba(0,0,0,0.3)`,
   },
   statusRow: {

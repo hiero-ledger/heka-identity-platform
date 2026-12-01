@@ -222,10 +222,6 @@ export class GpgChallengeService {
       }
     }
 
-    challenge.verifiedAt = verifiedAt
-    challenge.gpgFingerprint = verification.gpgFingerprint
-    await this.em.flush()
-
     return {
       verified: true,
       gpgFingerprint: verification.gpgFingerprint,

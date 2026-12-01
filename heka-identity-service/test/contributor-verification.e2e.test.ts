@@ -534,7 +534,7 @@ describe('E2E contributor verification (stubbed GitHub)', () => {
     const conflict = responses.find((r) => r.status === 409)?.body as { message: string }
     expect(conflict.message).toMatch(/at the same time/)
     const winner = responses.find((r) => r.status === 200)?.body as { githubUsername: string }
-    expect((await status(erin)).body).toMatchObject({ github: { username: winner.githubUsername } })
+    expect((await status(erin)).body).toMatchObject({ binding: { githubUsername: winner.githubUsername } })
   })
 
   test('re-linking an existing binding to two GitHub accounts at once: one wins, the other 409', async () => {
@@ -552,7 +552,7 @@ describe('E2E contributor verification (stubbed GitHub)', () => {
     const conflict = responses.find((r) => r.status === 409)?.body as { message: string }
     expect(conflict.message).toMatch(/at the same time/)
     const winner = responses.find((r) => r.status === 200)?.body as { githubUsername: string }
-    expect((await status(grace)).body).toMatchObject({ github: { username: winner.githubUsername } })
+    expect((await status(grace)).body).toMatchObject({ binding: { githubUsername: winner.githubUsername } })
     const events = (await status(grace)).body.auditEvents as Array<{ eventType: string; githubUsername: string }>
     expect(events.filter(({ eventType }) => eventType === 'BindingUpdated').map((e) => e.githubUsername)).toEqual([
       winner.githubUsername,

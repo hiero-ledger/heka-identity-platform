@@ -1,7 +1,6 @@
 import { IncomingMessage } from 'http'
 
 import { createMock } from '@golevelup/ts-vitest'
-import { EntityManager, MikroORM } from '@mikro-orm/core'
 import { UnauthorizedException } from '@nestjs/common'
 import WebSocket from 'ws'
 
@@ -15,6 +14,8 @@ import {
   TOKEN_EXPIRED_CLOSE_CODE,
   UNAUTHORIZED_CLOSE_CODE,
 } from '../notification.gateway'
+
+import { makeOrm } from './orm'
 
 interface FakeSocket {
   readyState: number
@@ -63,13 +64,6 @@ describe('NotificationGateway', () => {
     const socket = makeSocket()
     await gateway.handleConnection(socket as unknown as WebSocket, request)
     return socket
-  }
-
-  // @CreateRequestContext checks `orm instanceof MikroORM` and forks its EntityManager per call
-  const makeOrm = (): MikroORM => {
-    const em = Object.assign(Object.create(EntityManager.prototype) as EntityManager, { name: 'default' })
-    Object.assign(em, { fork: () => em })
-    return Object.assign(Object.create(MikroORM.prototype) as MikroORM, { em })
   }
 
   beforeEach(() => {

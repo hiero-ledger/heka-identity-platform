@@ -10,13 +10,13 @@ Two scripts load the built extension in Chrome for Testing. Neither is part of C
   5. with `HEKA_REQUEST_URI`, the page hands over that presentation request, the wallet presents the credential, and the page gets `PRESENT_STATUS` `done`;
   6. a later, different offer goes to the same wallet window and replaces the first one there, shown as opened from the page's origin.
 
-  It serves its own page (`heka-page.html`) on `http://127.0.0.1:8000`, where the development build injects the bridge without connecting the site, so port 8000 must be free.
+  It serves its own page (`heka-page.html`) on `http://127.0.0.1:8000`, or the port in `HEKA_PAGE_PORT`, where the development build injects the bridge without connecting the site, so that port must be free.
 - **`web-ui.mjs`**, the Heka web UI and a running identity service:
   1. the contributor's credential step: the offer with its QR code, transaction code and expiry; the wallet button; the wallet's review (the issuer's origin, the self-declared name, the site it was opened from); the transaction code; `RECEIVE_STATUS` `done`; the step completed;
   2. the stored credential: `vct` "GitHub Contributor", `iss` the organization's DID, a `status.status_list` entry, the GitHub claims as disclosures; the offer's state `Completed`;
   3. with `HEKA_VERIFIER_TOKEN`: a DCQL request for that credential from the verifier, the public `/present` page signed out, the wallet button, the wallet's review, `PRESENT_STATUS` `done` on the page, and the verification session `ResponseVerified`.
 
-  It drives the web UI's dev server, which must run on port 8000 (`yarn start` in `heka-identity-service-web-ui`) against the identity service. The contributor's page is reached from the home page and the menu, as after a sign-in: opened directly, the onboarding page doesn't load the contributor's status.
+  It drives the web UI's dev server (`yarn start` in `heka-identity-service-web-ui`, on port 8000, or at `HEKA_WEB_UI_URL`) against the identity service. The contributor's page is reached from the home page and the menu, as after a sign-in: opened directly, the onboarding page doesn't load the contributor's status.
 
 The messages are those of [the bridge protocol](../docs/bridge-protocol.md). `lib.mjs` holds what both scripts share.
 
@@ -32,11 +32,13 @@ yarn install        # also downloads Chrome for Testing into ~/.cache/puppeteer
 yarn receive        # or: yarn web-ui
 ```
 
+The page either script drives must be on the port the development build injects the bridge into: 8000, or the wallet's `HEKA_DEV_BRIDGE_PORT` at build time. For port 8001: `HEKA_DEV_BRIDGE_PORT=8001 yarn build:dev`, then `HEKA_PAGE_PORT=8001 yarn receive` or `HEKA_WEB_UI_URL=http://localhost:8001 yarn web-ui`.
+
 ### `receive.mjs`
 
 The offer comes from one of:
 
-- **A local identity service** (`HEKA_IDENTITY_URL`, default `http://localhost:3000`), started with `CONTRIBUTOR_VERIFICATION_ENABLED=true` and its contributor credential issuer set up (`heka-identity-service/docs/runbooks/issuer-setup.md`). Set `HEKA_TOKEN` to the access token of a user whose GitHub link and GPG verification are done; the harness calls `POST /v2/contributor-credential/offer` for that user.
+- **A local identity service** (`HEKA_IDENTITY_URL`, default `http://localhost:3000`), started with `CONTRIBUTOR_VERIFICATION_ENABLED=true` and its contributor credential issuer set up (`heka-identity-service/docs/contributor-onboarding.md#the-issuer`). Set `HEKA_TOKEN` to the access token of a user whose GitHub link and GPG verification are done; the harness calls `POST /v2/contributor-credential/offer` for that user.
 - **Any OID4VCI offer:** `HEKA_OFFER_URI`, `HEKA_TX_CODE` and, optionally, `HEKA_OFFER_EXPIRES_AT`.
 
 Without either, the harness checks only steps 1, 2 and 6, with offers for issuers that do not exist; the wallet holds each one until its issuer is allowed.
@@ -64,4 +66,4 @@ Without either, the harness checks only steps 1, 2 and 6, with offers for issuer
 | `HEKA_E2E_TIMEOUT_MS` | `60000` | per wait |
 | `HEKA_E2E_SCREENSHOTS` | unset | a directory for screenshots of the main steps (`web-ui.mjs`) and of every page after a failure |
 
-An HTTPS issuer or verifier needs host access to its origin, which Chrome asks for with a prompt the harness cannot answer; use a local `http://` identity service with a development build. Connecting a site from the popup has the same limit: the development build's bridge on port 8000 needs no connection.
+An HTTPS issuer or verifier needs host access to its origin, which Chrome asks for with a prompt the harness cannot answer; use a local `http://` identity service with a development build. Connecting a site from the popup has the same limit: the development build's bridge on its port needs no connection.

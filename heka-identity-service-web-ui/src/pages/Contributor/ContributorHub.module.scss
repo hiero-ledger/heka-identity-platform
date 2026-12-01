@@ -1,6 +1,6 @@
 @use "sass:color";
 
-// ── Design tokens (Hiero brand) ──────────────────────────────────────────
+// Design tokens (Hiero brand)
 $pink: #c6136a;
 $pink-dark: #9e0f56;
 $pink-tint: #fdf0f5;
@@ -20,7 +20,7 @@ $gradient: linear-gradient(135deg, #ff8a3d 0%, #ef3e7f 55%, #8b5cf6 100%);
   gap: 40px;
 }
 
-/* ── Hero panel ─────────────────────────────────────────────────────────── */
+/* Hero panel */
 .heroPanel {
   position: relative;
   overflow: hidden;
@@ -94,7 +94,7 @@ $gradient: linear-gradient(135deg, #ff8a3d 0%, #ef3e7f 55%, #8b5cf6 100%);
   margin: 0 auto;
 }
 
-/* ── Steps ──────────────────────────────────────────────────────────────── */
+/* Steps */
 .sectionLabel {
   font-size: 12px;
   font-weight: 700;
@@ -173,7 +173,7 @@ $gradient: linear-gradient(135deg, #ff8a3d 0%, #ef3e7f 55%, #8b5cf6 100%);
   margin: 0;
 }
 
-/* ── Wallet notice ──────────────────────────────────────────────────────── */
+/* Wallet notice */
 .walletNotice {
   display: flex;
   gap: 16px;
@@ -221,7 +221,7 @@ $gradient: linear-gradient(135deg, #ff8a3d 0%, #ef3e7f 55%, #8b5cf6 100%);
   &:hover { border-color: $pink; }
 }
 
-/* ── CTA button ─────────────────────────────────────────────────────────── */
+/* CTA button */
 .startBtn {
   display: flex;
   align-items: center;
@@ -253,7 +253,7 @@ $gradient: linear-gradient(135deg, #ff8a3d 0%, #ef3e7f 55%, #8b5cf6 100%);
   transition: transform 0.15s ease;
 }
 
-/* ── Responsive ─────────────────────────────────────────────────────────── */
+/* Responsive */
 @media (width <= 480px) {
   .container {
     padding: 40px 16px 56px;

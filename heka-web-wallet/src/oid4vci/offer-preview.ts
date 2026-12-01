@@ -12,7 +12,11 @@ export interface OfferPreview {
   issuerUrl: string
   /** The issuer's display name from its own metadata: self-declared, so never shown as the issuer. */
   issuerName: string | null
-  credentials: Array<CredentialDisplay & { name: string; type: string }>
+  /**
+   * `name` is the display name, else the type (the vct, else the configuration id); `showType` is
+   * false when the name already is the type.
+   */
+  credentials: Array<CredentialDisplay & { name: string; type: string; showType: boolean }>
   txCode: TransactionCodeRequirement | null
 }
 
@@ -40,7 +44,8 @@ export function describeCredentialOffer(resolved: unknown): OfferPreview {
     const configuration = asRecord(configurations[id])
     const type = typeof configuration?.vct === 'string' ? configuration.vct : id
     const display = readCredentialDisplay(configuration)
-    return { ...display, name: display?.name ?? type, type }
+    const name = display?.name ?? type
+    return { ...display, name, type, showType: type !== name }
   })
 
   const grant = asRecord(asRecord(payload?.grants)?.[PRE_AUTHORIZED_GRANT])

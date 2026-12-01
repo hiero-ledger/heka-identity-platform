@@ -23,8 +23,11 @@ import {
 } from './lib.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-// The development build injects the bridge here without connecting the site.
-const HEKA_PAGE_PORT = 8000
+// The wallet's HEKA_DEV_BRIDGE_PORT: the development build injects the bridge there without connecting the site.
+const HEKA_PAGE_PORT = Number(process.env.HEKA_PAGE_PORT || 8000)
+if (!Number.isInteger(HEKA_PAGE_PORT) || HEKA_PAGE_PORT < 1 || HEKA_PAGE_PORT > 65535) {
+  throw new Error(`HEKA_PAGE_PORT is not a port number: "${process.env.HEKA_PAGE_PORT}"`)
+}
 // Offers for issuers that do not exist: they are only handed over, never redeemed.
 const placeholderOffer = (issuer) =>
   'openid-credential-offer://?credential_offer=' +

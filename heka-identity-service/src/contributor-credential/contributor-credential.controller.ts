@@ -38,7 +38,7 @@ const OFFER_STATE_RATE_LIMIT = 60
 @ApiUnauthorizedResponse({ description: 'Missing or invalid Heka token.' })
 @ApiTooManyRequestsResponse({ description: 'More than 10 requests per minute to this route by this user.' })
 @UseGuards(JwtAuthGuard, RoleGuard, ContributorThrottlerGuard)
-/** Any authenticated Heka role. Issuance still requires that caller's own verified binding. */
+/** Issuance requires the caller's own verified binding. */
 @AnyRole()
 @Controller({ path: 'contributor-credential', version: ['2'] })
 export class ContributorCredentialController {

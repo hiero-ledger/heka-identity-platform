@@ -15,7 +15,6 @@ export interface CredentialSummary {
   issuer: string
   /** The issuer's display name from its metadata, kept at receive. */
   issuerName?: string
-  /** The credential's `iat`. */
   issuedAt?: string
   display?: CredentialDisplay
 }

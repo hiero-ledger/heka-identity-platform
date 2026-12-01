@@ -28,7 +28,6 @@ export class ContributorAuditEvent extends Identified {
   @Property({ nullable: true, type: 'string' })
   public githubUsername?: string
 
-  @Index()
   @Property({ nullable: true, type: 'string' })
   public walletId?: string
 

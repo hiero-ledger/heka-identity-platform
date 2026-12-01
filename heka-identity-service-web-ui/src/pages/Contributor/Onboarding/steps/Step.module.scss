@@ -1,6 +1,6 @@
 @use "sass:color";
 
-// ── Design tokens — same as ContributorHub / ContributorOnboarding ───────
+// Design tokens — same as ContributorHub / ContributorOnboarding
 $pink: #c6136a;
 $pink-tint: #fdf0f5;
 $black: #141115;
@@ -38,7 +38,7 @@ $red-tint: #fef2f2;
   }
 }
 
-/* ── Step icon ──────────────────────────────────────────────────────────── */
+/* Step icon */
 .stepIcon {
   width: 72px;
   height: 72px;
@@ -58,7 +58,7 @@ $red-tint: #fef2f2;
   }
 }
 
-/* ── Typography ─────────────────────────────────────────────────────────── */
+/* Typography */
 .stepHeading {
   font-size: 22px;
   font-weight: 700;
@@ -76,7 +76,7 @@ $red-tint: #fef2f2;
   margin: 0 auto;
 }
 
-/* ── Info list ──────────────────────────────────────────────────────────── */
+/* Info list */
 .infoList {
   list-style: none;
   display: flex;
@@ -103,7 +103,7 @@ $red-tint: #fef2f2;
   margin-top: 1px;
 }
 
-/* ── Buttons ────────────────────────────────────────────────────────────── */
+/* Buttons */
 %primary-btn {
   display: flex;
   align-items: center;
@@ -160,7 +160,7 @@ $red-tint: #fef2f2;
   &:hover { background: rgba($pink, 0.15); }
 }
 
-/* ── GitHub connected badge ─────────────────────────────────────────────── */
+/* GitHub connected badge */
 .connectedBadge {
   display: flex;
   align-items: center;
@@ -186,7 +186,7 @@ $red-tint: #fef2f2;
   flex-shrink: 0;
 }
 
-/* ── Nonce card (kept dark — reads as a code/terminal panel) ──────────────── */
+/* Nonce card (kept dark — reads as a code/terminal panel) */
 .nonceCard {
   background: $black;
   border: 1px solid rgb(255 255 255 / 8%);
@@ -226,7 +226,7 @@ $red-tint: #fef2f2;
   line-height: 1.5;
 }
 
-/* ── Command card ───────────────────────────────────────────────────────── */
+/* Command card */
 .commandCard {
   background: $black;
   border: 1px solid rgb(255 255 255 / 8%);
@@ -261,7 +261,7 @@ $red-tint: #fef2f2;
   line-height: 1.5;
 }
 
-/* ── Help box ───────────────────────────────────────────────────────────── */
+/* Help box */
 .helpBox {
   background: $amber-tint;
   border: 1px solid rgba($amber, 0.2);
@@ -279,7 +279,7 @@ $red-tint: #fef2f2;
   }
 }
 
-/* ── Signature textarea ─────────────────────────────────────────────────── */
+/* Signature textarea */
 .signatureGroup {
   display: flex;
   flex-direction: column;
@@ -315,7 +315,7 @@ $red-tint: #fef2f2;
   &::placeholder { color: $gray-400; }
 }
 
-/* ── Error hints ────────────────────────────────────────────────────────── */
+/* Error hints */
 .errorHints {
   background: $red-tint;
   border: 1px solid rgba($red, 0.18);
@@ -352,7 +352,7 @@ $red-tint: #fef2f2;
 
 .retryBtn { margin-top: 12px; }
 
-/* ── Success banner ─────────────────────────────────────────────────────── */
+/* Success banner */
 .successBanner {
   display: flex;
   align-items: center;
@@ -381,7 +381,7 @@ $red-tint: #fef2f2;
   margin-top: 3px;
 }
 
-/* ── Binding card ───────────────────────────────────────────────────────── */
+/* Binding card */
 .bindingCard {
   background: $white;
   border: 1px solid $gray-200;
@@ -428,7 +428,7 @@ $red-tint: #fef2f2;
   padding-top: var(--space-xs);
 }
 
-/* ── Wallet section ─────────────────────────────────────────────────────── */
+/* Wallet section */
 .walletSection {
   display: flex;
   flex-direction: column;
@@ -470,7 +470,7 @@ $red-tint: #fef2f2;
   gap: var(--space-xl);
 }
 
-/* ── Status boxes ───────────────────────────────────────────────────────── */
+/* Status boxes */
 .successBox {
   display: flex; align-items: flex-start; gap: 10px;
   background: $green-tint; border: 1px solid rgba($green, 0.2);
@@ -490,7 +490,7 @@ $red-tint: #fef2f2;
   line-height: 1.6;
 }
 
-/* ── Misc ───────────────────────────────────────────────────────────────── */
+/* Misc */
 .privacyNote {
   font-size: 12px;
   color: $gray-400;

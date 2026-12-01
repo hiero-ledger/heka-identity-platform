@@ -27,28 +27,28 @@ export const ReceiveCredential: React.FC<Props> = ({ initialOfferUri, onReceived
   const isDisabled = !offerUri.trim()
 
   return (
-    <div style={s.container}>
-      <div style={s.headingRow}>
-        <div style={s.headingIcon}>↓</div>
+    <div style={styles.container}>
+      <div style={styles.headingRow}>
+        <div style={styles.headingIcon}>↓</div>
         <div>
-          <h2 style={s.heading}>Receive Credential</h2>
-          <p style={s.subheading}>OID4VCI · Pre-authorized code flow</p>
+          <h2 style={styles.heading}>Receive Credential</h2>
+          <p style={styles.subheading}>OID4VCI · Pre-authorized code flow</p>
         </div>
       </div>
 
-      <p style={s.description}>
-        Paste the <code style={s.code}>openid-credential-offer://</code> URI from Heka. The wallet page receives it.
-        This popup never loads the credential agent.
+      <p style={styles.description}>
+        Paste the <code style={styles.code}>openid-credential-offer://</code> URI from Heka. The wallet page receives
+        it. This popup never loads the credential agent.
       </p>
 
-      <div style={s.inputGroup}>
-        <label style={s.label} htmlFor="offer-uri">
+      <div style={styles.inputGroup}>
+        <label style={styles.label} htmlFor="offer-uri">
           Credential Offer URI
         </label>
-        <div style={s.textareaWrap}>
+        <div style={styles.textareaWrap}>
           <textarea
             id="offer-uri"
-            style={s.textarea}
+            style={styles.textarea}
             value={offerUri}
             onChange={(e) => {
               setOfferUri(e.target.value)
@@ -63,20 +63,24 @@ export const ReceiveCredential: React.FC<Props> = ({ initialOfferUri, onReceived
       </div>
 
       {state.status === 'error' && (
-        <div style={s.errBox}>
+        <div style={styles.errBox}>
           <span style={{ fontSize: 16, flexShrink: 0 }}>⚠️</span>
           <div>
-            <p style={s.errTitle}>{state.error}</p>
+            <p style={styles.errTitle}>{state.error}</p>
           </div>
         </div>
       )}
 
-      <button style={{ ...s.btn, ...(isDisabled ? s.btnDisabled : {}) }} onClick={handleReceive} disabled={isDisabled}>
+      <button
+        style={{ ...styles.btn, ...(isDisabled ? styles.btnDisabled : {}) }}
+        onClick={handleReceive}
+        disabled={isDisabled}
+      >
         <span style={{ fontSize: 15 }}>↓</span>
         Open in wallet
       </button>
 
-      <div style={s.privacyNote}>
+      <div style={styles.privacyNote}>
         <span style={{ fontSize: 12 }}>🔒</span>
         <span>Your private key never leaves this browser.</span>
       </div>
@@ -84,7 +88,7 @@ export const ReceiveCredential: React.FC<Props> = ({ initialOfferUri, onReceived
   )
 }
 
-const s: Record<string, React.CSSProperties> = {
+const styles: Record<string, React.CSSProperties> = {
   container: { display: 'flex', flexDirection: 'column', gap: 14 },
 
   headingRow: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: 2 },

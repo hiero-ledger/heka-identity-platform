@@ -97,7 +97,6 @@ export function presentationOrigins(resolved: unknown): StepOrigins {
   return stepOrigins([payload?.response_uri])
 }
 
-/** The origins the wallet cannot contact yet. */
 export async function missingHostAccess(origins: string[]): Promise<string[]> {
   if (!chrome.permissions?.contains) return origins
   const granted = await Promise.all(

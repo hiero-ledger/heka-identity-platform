@@ -11,7 +11,7 @@ import { verifyContributorGpgChallenge } from '../services/verifyContributorGpgC
 import { ContributorSchema, OnboardingStep } from '../types/contributor';
 
 const initialState: ContributorSchema = {
-  currentStep: 0,
+  currentStep: OnboardingStep.LinkGithub,
   completedSteps: [],
   githubLinked: false,
   githubUsername: null,
@@ -83,29 +83,32 @@ export const contributorSlice = buildSlice({
 
         state.isLoading = false;
         state.githubLinked = isGithubLinked;
-        state.githubAccountId =
-          action.payload.github?.accountId ??
-          action.payload.binding?.githubAccountId ??
-          null;
-        state.githubUsername =
-          action.payload.github?.username ??
-          action.payload.binding?.githubUsername ??
-          null;
+        state.githubAccountId = action.payload.binding?.githubAccountId ?? null;
+        state.githubUsername = action.payload.binding?.githubUsername ?? null;
         state.binding = action.payload.binding ?? null;
-        if (isGithubLinked && !state.completedSteps.includes(0)) {
-          state.completedSteps.push(0);
+        if (
+          isGithubLinked &&
+          !state.completedSteps.includes(OnboardingStep.LinkGithub)
+        ) {
+          state.completedSteps.push(OnboardingStep.LinkGithub);
         }
-        if (isGithubLinked && state.currentStep === 0) {
-          state.currentStep = 1;
+        if (isGithubLinked && state.currentStep === OnboardingStep.LinkGithub) {
+          state.currentStep = OnboardingStep.RequestChallenge;
         }
-        if (isGpgVerified && !state.completedSteps.includes(1)) {
-          state.completedSteps.push(1);
+        if (
+          isGpgVerified &&
+          !state.completedSteps.includes(OnboardingStep.RequestChallenge)
+        ) {
+          state.completedSteps.push(OnboardingStep.RequestChallenge);
         }
-        if (isGpgVerified && !state.completedSteps.includes(2)) {
-          state.completedSteps.push(2);
+        if (
+          isGpgVerified &&
+          !state.completedSteps.includes(OnboardingStep.Sign)
+        ) {
+          state.completedSteps.push(OnboardingStep.Sign);
         }
         if (isGpgVerified) {
-          state.currentStep = 3;
+          state.currentStep = OnboardingStep.ReceiveCredential;
         }
       })
       .addCase(getContributorOnboardingStatus.rejected, (state, action) => {
@@ -122,10 +125,10 @@ export const contributorSlice = buildSlice({
       .addCase(requestContributorGpgChallenge.fulfilled, (state, action) => {
         state.isLoading = false;
         state.activeChallenge = action.payload;
-        if (!state.completedSteps.includes(1)) {
-          state.completedSteps.push(1);
+        if (!state.completedSteps.includes(OnboardingStep.RequestChallenge)) {
+          state.completedSteps.push(OnboardingStep.RequestChallenge);
         }
-        state.currentStep = 2;
+        state.currentStep = OnboardingStep.Sign;
       })
       .addCase(requestContributorGpgChallenge.rejected, (state, action) => {
         state.isLoading = false;
@@ -141,10 +144,10 @@ export const contributorSlice = buildSlice({
         state.isLoading = false;
         state.verificationResult = action.payload;
         if (action.payload.verified) {
-          if (!state.completedSteps.includes(2)) {
-            state.completedSteps.push(2);
+          if (!state.completedSteps.includes(OnboardingStep.Sign)) {
+            state.completedSteps.push(OnboardingStep.Sign);
           }
-          state.currentStep = 3;
+          state.currentStep = OnboardingStep.ReceiveCredential;
         } else {
           state.error =
             action.payload.message ?? 'GPG signature verification failed';

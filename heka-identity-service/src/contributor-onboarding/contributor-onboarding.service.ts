@@ -53,8 +53,8 @@ interface AuditInput {
 
 /**
  * GitHub account linking and the contributor binding.
- * A binding belongs to the OIDC subject (`AuthInfo.userId`); its wallet and tenant are refreshed on
- * link and verification, so a role or organization change keeps it.
+ * A binding belongs to the OIDC subject (`AuthInfo.userId`); its wallet is refreshed on link and
+ * verification, so a role or organization change keeps it.
  */
 @Injectable()
 export class ContributorOnboardingService {
@@ -74,7 +74,6 @@ export class ContributorOnboardingService {
     )
 
     return {
-      github: binding ? { accountId: binding.githubAccountId, username: binding.githubUsername } : undefined,
       binding: binding ? toContributorBindingView(binding) : undefined,
       verificationStatus: binding?.verifiedAt ? 'GpgVerified' : binding ? 'GitHubConnected' : 'NotConnected',
       auditEvents: auditEvents.map(toContributorAuditEventView),
@@ -183,7 +182,6 @@ export class ContributorOnboardingService {
     }
 
     const fields = {
-      tenantId: authInfo.tenantId,
       walletId: authInfo.walletId,
       githubAccountId: githubUser.id,
       githubUsername: githubUser.login,
@@ -283,7 +281,7 @@ export class ContributorOnboardingService {
   /**
    * Stamps the user's binding with the verified key, if it still points at the GitHub account the
    * challenge was issued for (checked by the update itself, so a concurrent re-link wins). The wallet
-   * and tenant are refreshed to those of the verifying request.
+   * is refreshed to that of the verifying request.
    */
   public async recordProofAccepted(input: {
     userId: string
@@ -311,7 +309,6 @@ export class ContributorOnboardingService {
       {
         gpgFingerprint: input.gpgFingerprint,
         verifiedAt: input.verifiedAt,
-        tenantId: input.tenantId,
         walletId: input.walletId,
         updatedAt: new Date(),
       },

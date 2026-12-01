@@ -33,6 +33,8 @@ yarn build
 | `yarn build:dev` | Development: localhost and `127.0.0.1` allowed at install, the bridge already on the web UI's dev server (`http://localhost:8000`, `http://127.0.0.1:8000`), `http://` issuers and verifiers accepted (such as a local identity service), source maps |
 | `yarn dev` | The development build, rebuilt on every change |
 
+The development build's bridge port is `HEKA_DEV_BRIDGE_PORT`, 8000 by default: `HEKA_DEV_BRIDGE_PORT=8001 yarn build:dev` injects the bridge on `http://localhost:8001` and `http://127.0.0.1:8001` instead.
+
 Load `dist/` in Chrome at `chrome://extensions` with Developer Mode, then Load unpacked. Chrome does not support `protocol_handlers`, so an `openid-credential-offer:` link does not open this extension.
 
 To use the wallet from a web page, such as the Heka web UI, open the page, then the wallet's popup, and press **Connect this site**. Chrome asks for access to that site; the page then sends offers and presentation requests to the content script. The service worker stores each one and opens `wallet.html`, or hands it to the wallet window that is already open, so one Credo agent serves consecutive requests. A newer offer or presentation request replaces the one under review. The wallet asks for access to each issuer or verifier origin from the Review, Accept or Present click that needs it. To import an offer that did not come from a page, paste the URI on the popup Receive tab. That opens the same approval screen. The popup itself does not run Credo.

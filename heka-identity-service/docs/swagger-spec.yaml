@@ -1388,11 +1388,6 @@ paths:
     get:
       operationId: OpenId4VcIssuanceSessionController_getIssuanceSessionsByQuery
       parameters:
-        - name: cNonce
-          required: false
-          in: query
-          schema:
-            type: string
         - name: publicIssuerId
           required: false
           in: query
@@ -4197,11 +4192,6 @@ components:
           type: string
         state:
           type: string
-        cNonce:
-          type: string
-        cNonceExpiresAt:
-          format: date-time
-          type: string
         preAuthorizedCode:
           type: string
         userPin:
@@ -4657,20 +4647,6 @@ components:
         - access_token
         - token_type
         - expires_in
-    GithubIdentityDto:
-      type: object
-      properties:
-        accountId:
-          type: string
-          description: GitHub numeric account id, as a string
-          example: "583231"
-        username:
-          type: string
-          description: GitHub login at link time
-          example: octocat
-      required:
-        - accountId
-        - username
     ContributorBindingDto:
       type: object
       properties:
@@ -4735,8 +4711,6 @@ components:
     ContributorOnboardingStatusDto:
       type: object
       properties:
-        github:
-          $ref: "#/components/schemas/GithubIdentityDto"
         binding:
           $ref: "#/components/schemas/ContributorBindingDto"
         verificationStatus:

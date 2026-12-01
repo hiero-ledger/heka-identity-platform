@@ -6,7 +6,6 @@ import { handleError } from '@/shared/api/utils/error';
 
 import { ContributorCredentialOfferState } from '../types/contributor';
 
-/** Reads the state of the signed-in user's contributor credential offer */
 export const getContributorCredentialOfferState = createAsyncThunk<
   ContributorCredentialOfferState,
   string,

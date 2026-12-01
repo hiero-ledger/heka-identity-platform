@@ -25,7 +25,6 @@ const ANSWER_TIMEOUT_MS = 5000;
 interface WebWalletButtonProps {
   /** An `openid-credential-offer:` or `openid4vp:` URI; the button stays hidden for any other */
   uri: string;
-  /** The offer's expiry, passed on to the wallet */
   expiresAt?: string;
   /**
    * Receives the wallet's statuses of this item, and its refusal of the item or its silence as
@@ -34,7 +33,6 @@ interface WebWalletButtonProps {
   onStatus?: (status: WebWalletStatus) => void;
 }
 
-/** Hands an OpenID offer or request to the Heka Web Wallet; rendered only when the extension answers */
 export const WebWalletButton = ({
   uri,
   expiresAt,

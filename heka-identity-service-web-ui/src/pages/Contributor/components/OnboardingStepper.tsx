@@ -1,11 +1,13 @@
 import React from 'react';
 
-export interface OnboardingStep {
+import { OnboardingStep } from '@/entities/Contributor';
+
+export interface StepperItem {
   id: string;
   label: string;
 }
 
-export const ONBOARDING_STEPS: OnboardingStep[] = [
+export const ONBOARDING_STEPS: StepperItem[] = [
   { id: 'github-login', label: 'Link GitHub' },
   { id: 'gpg-challenge', label: 'GPG Challenge' },
   { id: 'sign', label: 'Sign & Submit' },
@@ -13,9 +15,9 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
 ];
 
 interface Props {
-  currentStep: number; // 0-indexed
-  completedSteps: number[];
-  errorStep?: number;
+  currentStep: OnboardingStep;
+  completedSteps: OnboardingStep[];
+  errorStep?: OnboardingStep;
 }
 
 export const OnboardingStepper: React.FC<Props> = ({

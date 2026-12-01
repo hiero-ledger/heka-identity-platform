@@ -6,7 +6,6 @@ import { Link } from './Link';
 
 interface CopyLinkProps {
   value?: string;
-  /** The link's label; "click this link to copy." by default */
   text?: string;
 }
 

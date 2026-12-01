@@ -61,7 +61,7 @@ The issuer origin is what the holder judges an offer by, not the page it was ope
 - **Sends to:** the origin of `response_uri`.
 - **Name:** `client_metadata.client_name`, "(self-declared, not verified)".
 - **Origin:** only for a request that carries the web origin it came from (the Digital Credentials API); a request opened from a URI has none.
-- **Opened from**, as for offers, and the claims each credential will disclose.
+- **Opened from**, as for offers, and the claims each credential will disclose: **Will share** for the claims the request asks for, **Always included** for those the credential discloses in every presentation.
 
 The verifier's id with its prefix, the **Sends to** origin and the self-declared name are what the holder judges a request by, not the page it was opened from.
 
@@ -84,7 +84,7 @@ Otherwise it fetches nothing. A credential is still received, without type metad
 | Permissions | `storage`, `scripting`, `activeTab` | the same |
 | Host access at install | none | `http://localhost/*`, `http://127.0.0.1/*` |
 | Optional host access | `https://*/*`, `http://localhost/*`, `http://127.0.0.1/*` | `https://*/*` |
-| Bridge without connecting | none | `http://localhost:8000`, `http://127.0.0.1:8000` (the web UI's dev server and the e2e harness) |
+| Bridge without connecting | none | `http://localhost:8000`, `http://127.0.0.1:8000` (the web UI's dev server and the e2e harness; another port with `HEKA_DEV_BRIDGE_PORT`) |
 | `http://` issuers and verifiers | refused by Credo | allowed |
 | Source maps | no | yes |
 

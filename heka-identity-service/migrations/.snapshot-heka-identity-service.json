@@ -2150,16 +2150,6 @@
           "keyName": "contributor_audit_event_user_id_index",
           "primary": false,
           "unique": false
-        },
-        {
-          "columnNames": [
-            "wallet_id"
-          ],
-          "composite": false,
-          "constraint": false,
-          "keyName": "contributor_audit_event_wallet_id_index",
-          "primary": false,
-          "unique": false
         }
       ],
       "checks": [
@@ -2263,23 +2253,6 @@
           "enumItems": [],
           "mappedType": "datetime"
         },
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "varchar(255)",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": 255,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "string"
-        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamptz(6)",
@@ -2359,16 +2332,6 @@
           "keyName": "contributor_binding_github_account_id_unique",
           "primary": false,
           "unique": true
-        },
-        {
-          "columnNames": [
-            "github_username"
-          ],
-          "composite": false,
-          "constraint": false,
-          "keyName": "contributor_binding_github_username_index",
-          "primary": false,
-          "unique": false
         },
         {
           "columnNames": [
@@ -2672,23 +2635,6 @@
           "enumItems": [],
           "mappedType": "string"
         },
-        "gpg_fingerprint": {
-          "name": "gpg_fingerprint",
-          "type": "varchar(255)",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": true,
-          "unique": false,
-          "length": 255,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "string"
-        },
         "id": {
           "name": "id",
           "type": "varchar(255)",
@@ -2757,23 +2703,6 @@
           "enumItems": [],
           "mappedType": "string"
         },
-        "verified_at": {
-          "name": "verified_at",
-          "type": "timestamptz(6)",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": true,
-          "unique": false,
-          "length": 6,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "datetime"
-        },
         "wallet_id": {
           "name": "wallet_id",
           "type": "varchar(255)",
@@ -2793,16 +2722,6 @@
         }
       },
       "indexes": [
-        {
-          "columnNames": [
-            "github_username"
-          ],
-          "composite": false,
-          "constraint": false,
-          "keyName": "gpg_challenge_github_username_index",
-          "primary": false,
-          "unique": false
-        },
         {
           "columnNames": [
             "id"

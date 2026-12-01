@@ -23,7 +23,6 @@ export interface CredentialOfferViewProps {
   connection?: ConnectionChoiceOptions;
 }
 
-/** A pending credential offer: QR code and copy link, or the Aries connection choice */
 export const CredentialOfferView = ({
   value,
   txCode,

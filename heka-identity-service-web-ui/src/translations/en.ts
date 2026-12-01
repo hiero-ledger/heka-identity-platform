@@ -29,6 +29,7 @@ export default {
       create: 'Create',
       showText: 'Show text',
       hideText: 'Hide text',
+      reload: 'Reload page',
     },
     imageAlts: {
       schemaLogo: 'Schema logo',
@@ -188,6 +189,7 @@ export default {
       done: 'Your wallet has answered the verifier.',
       notVouched:
         "Heka only passes this request on to your wallet and doesn't vouch for the verifier.",
+      tooLongForQR: 'This request is too long for a QR code:',
     },
     errors: {
       missing:

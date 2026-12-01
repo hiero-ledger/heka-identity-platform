@@ -70,7 +70,6 @@ export async function connectSite(origin: string, tabId?: number): Promise<{ inj
   return { injected }
 }
 
-/** Stops the bridge on `origin` and gives up the access to it. */
 export async function disconnectSite(origin: string): Promise<void> {
   const sites = await loadConnectedSites()
   await chrome.storage.local.set({ [CONNECTED_SITES_KEY]: sites.filter((site) => site !== origin) })

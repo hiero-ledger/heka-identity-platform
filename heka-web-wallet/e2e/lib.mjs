@@ -139,7 +139,6 @@ export async function dumpPages(browser) {
   }
 }
 
-/** Prints the result and exits with its status. */
 export function finish() {
   for (const message of pageErrors) console.log(`page error: ${message}`)
   const failed = results.filter((result) => !result.ok).length + pageErrors.length

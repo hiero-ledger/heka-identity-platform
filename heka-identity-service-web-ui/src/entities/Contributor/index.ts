@@ -27,5 +27,5 @@ export type {
   ContributorGpgChallenge,
   ContributorOnboardingStatus,
   ContributorSchema,
-  OnboardingStep,
 } from './model/types/contributor';
+export { OnboardingStep } from './model/types/contributor';

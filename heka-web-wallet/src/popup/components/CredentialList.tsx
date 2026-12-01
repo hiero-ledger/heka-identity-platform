@@ -21,26 +21,26 @@ const vctLabel = (vct: string) =>
 export const CredentialList: React.FC<Props> = ({ credentials }) => {
   if (credentials.length === 0) {
     return (
-      <div style={s.empty}>
-        <div style={s.emptyIconWrap}>
+      <div style={styles.empty}>
+        <div style={styles.emptyIconWrap}>
           <span style={{ fontSize: 28 }}>🗂️</span>
         </div>
-        <p style={s.emptyTitle}>No credentials yet</p>
-        <p style={s.emptyHint}>
+        <p style={styles.emptyTitle}>No credentials yet</p>
+        <p style={styles.emptyHint}>
           Accept a credential offer from an issuer, or paste one on the <strong style={{ color: PINK }}>Receive</strong>{' '}
           tab.
         </p>
-        <div style={s.emptyDivider} />
-        <p style={s.emptyTip}>Your private key never leaves this device.</p>
+        <div style={styles.emptyDivider} />
+        <p style={styles.emptyTip}>Your private key never leaves this device.</p>
       </div>
     )
   }
 
   return (
-    <div style={s.list}>
-      <div style={s.sectionHeader}>
-        <span style={s.sectionLabel}>Held Credentials</span>
-        <span style={s.sectionCount}>{credentials.length}</span>
+    <div style={styles.list}>
+      <div style={styles.sectionHeader}>
+        <span style={styles.sectionLabel}>Held Credentials</span>
+        <span style={styles.sectionCount}>{credentials.length}</span>
       </div>
       {credentials.map((cred) => (
         <CredentialCard key={cred.id} credential={cred} />
@@ -61,32 +61,40 @@ const CredentialCard: React.FC<{ credential: CredentialSummary }> = ({ credentia
     value.length > head + tail + 3 ? `${value.slice(0, head)}…${value.slice(-tail)}` : value
 
   return (
-    <div style={s.card}>
-      <div style={display?.backgroundColor ? { ...s.cardAccent, background: display.backgroundColor } : s.cardAccent} />
+    <div style={styles.card}>
+      <div
+        style={
+          display?.backgroundColor ? { ...styles.cardAccent, background: display.backgroundColor } : styles.cardAccent
+        }
+      />
 
-      <button type="button" style={s.cardHeader} onClick={() => setExpanded((p) => !p)} aria-expanded={expanded}>
+      <button type="button" style={styles.cardHeader} onClick={() => setExpanded((p) => !p)} aria-expanded={expanded}>
         <div
-          style={display?.backgroundColor ? { ...s.cardIconWrap, background: display.backgroundColor } : s.cardIconWrap}
+          style={
+            display?.backgroundColor
+              ? { ...styles.cardIconWrap, background: display.backgroundColor }
+              : styles.cardIconWrap
+          }
         >
           {logo ? (
-            <img src={logo.uri} alt={logo.altText ?? ''} style={s.cardLogo} />
+            <img src={logo.uri} alt={logo.altText ?? ''} style={styles.cardLogo} />
           ) : (
             <span style={{ fontSize: 18 }}>🪪</span>
           )}
         </div>
-        <div style={s.cardMeta}>
-          <span style={s.cardTitle}>{label}</span>
-          <span style={s.cardDate}>Issued {issuedDate}</span>
+        <div style={styles.cardMeta}>
+          <span style={styles.cardTitle}>{label}</span>
+          <span style={styles.cardDate}>Issued {issuedDate}</span>
         </div>
-        <div style={s.validBadge}>
-          <span style={s.validDot} />
+        <div style={styles.validBadge}>
+          <span style={styles.validDot} />
           Stored
         </div>
-        <span style={{ ...s.chevron, transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)' }}>›</span>
+        <span style={{ ...styles.chevron, transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)' }}>›</span>
       </button>
 
       {expanded && (
-        <div style={s.cardBody}>
+        <div style={styles.cardBody}>
           <InfoRow label="Type" value={truncate(credential.vct, 22, 10)} mono />
           {credential.issuerName && (
             <InfoRow label="Issuer" value={`${credential.issuerName} (self-declared, not verified)`} />
@@ -99,13 +107,13 @@ const CredentialCard: React.FC<{ credential: CredentialSummary }> = ({ credentia
 }
 
 const InfoRow: React.FC<{ label: string; value: string; mono?: boolean }> = ({ label, value, mono }) => (
-  <div style={ir.row}>
-    <span style={ir.label}>{label}</span>
-    <span style={{ ...ir.value, ...(mono ? ir.mono : {}) }}>{value}</span>
+  <div style={infoRowStyles.row}>
+    <span style={infoRowStyles.label}>{label}</span>
+    <span style={{ ...infoRowStyles.value, ...(mono ? infoRowStyles.mono : {}) }}>{value}</span>
   </div>
 )
 
-const ir: Record<string, React.CSSProperties> = {
+const infoRowStyles: Record<string, React.CSSProperties> = {
   row: {
     display: 'flex',
     justifyContent: 'space-between',
@@ -126,7 +134,7 @@ const ir: Record<string, React.CSSProperties> = {
   mono: { fontFamily: "'JetBrains Mono','Fira Code',monospace", color: PINK },
 }
 
-const s: Record<string, React.CSSProperties> = {
+const styles: Record<string, React.CSSProperties> = {
   list: { display: 'flex', flexDirection: 'column', gap: 10 },
   sectionHeader: {
     display: 'flex',

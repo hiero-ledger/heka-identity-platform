@@ -21,7 +21,7 @@ function notSetUp(what: string): never {
 
 /**
  * The organization issuer of the contributor credential, set up by an OrgAdmin through the normal UI
- * (docs/runbooks/issuer-setup.md). Nothing is written here: the setup is only checked.
+ * (docs/contributor-onboarding.md#the-issuer). Nothing is written here: the setup is only checked.
  */
 @Injectable()
 export class ContributorIssuerService implements OnApplicationBootstrap {

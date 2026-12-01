@@ -14,19 +14,22 @@ The web UI shows the offer as a QR code with the transaction code, for a mobile 
 
 ## The issuer
 
-The credential is issued by an organization: the wallet of `CONTRIBUTOR_ISSUER_ORG_ID`, signing with `CONTRIBUTOR_ISSUER_DID`. An OrgAdmin of that organization sets it up through the normal web UI, following the [issuer setup runbook](runbooks/issuer-setup.md):
+The credential is issued by an organization: the wallet of `CONTRIBUTOR_ISSUER_ORG_ID`, signing with `CONTRIBUTOR_ISSUER_DID`. An OrgAdmin of that organization sets it up through the normal web UI or the API:
 
 1. sign in once, which creates the organization's wallet;
-2. create a DID (`did:hedera`, `did:indybesu` or `did:key`) with its OpenID4VC issuer, for example with `POST /prepare-wallet`, and set `CONTRIBUTOR_ISSUER_DID` to it;
-3. set the issuer name and logo that wallets show (self-declared): preparing the wallet takes them from the OrgAdmin's profile, so set them on the web UI's Profile page (`PATCH /user`), or for this DID's issuer alone with `PUT /openid4vc/issuer/{issuerId}` and `"action": "replace"`;
-4. create a schema named `GitHub Contributor` with exactly the fields `githubAccountId`, `githubUsername`, `gpgFingerprint` and `verifiedAt`;
-5. register that schema for OpenID4VC `vc+sd-jwt` on the DID.
+2. create a DID (`did:hedera`, `did:indybesu` or `did:key`) with its OpenID4VC issuer, for example with `POST /prepare-wallet`;
+3. set `CONTRIBUTOR_ISSUER_ORG_ID` and `CONTRIBUTOR_ISSUER_DID` (that DID) and restart the service. With the feature enabled, the service refuses to start without them, so steps 1 and 2 run while it is still off;
+4. set the issuer name and logo that wallets show (self-declared): preparing the wallet takes them from the OrgAdmin's profile, so set them on the web UI's Profile page (`PATCH /user`), which rewrites the display of every issuer in the organization's wallet, or for this DID's issuer alone with `PUT /openid4vc/issuer/{issuerId}` (the issuer id is the DID) and `"action": "replace"` (without `action`, the display is emptied);
+5. create a schema named `GitHub Contributor` with exactly the fields `githubAccountId`, `githubUsername`, `gpgFingerprint` and `verifiedAt` (`POST /v2/schemas`);
+6. register that schema for OpenID4VC `vc+sd-jwt` on the DID (`POST /v2/schemas/{id}/registration` with `{"protocol": "OpenId4VC", "credentialFormat": "vc+sd-jwt", "network": "<method>", "did": "<DID>"}`).
 
-The service writes nothing into the organization. It checks the setup at startup (one warning naming what is missing, or one info line when it is ready) and again on every offer, so a completed setup takes effect without a restart. Until the setup is complete, the offer answers `503` with what is missing.
+The service writes nothing into the organization. It checks the setup at startup (one warning naming what is missing, or one info line when it is ready) and again on every offer, so steps 4 to 6 take effect without a restart. Until the setup is complete, the offer answers `503` with what is missing.
 
 The offer is the organization's own generic OpenID4VC offer, made in its wallet: the credential gets an IETF Token Status List entry and appears in the organization's issued credentials like any other.
 
 **Trust.** Whoever acts in the organization's wallet and may offer credentials (OrgAdmin and OrgManager; with the role model off, every member) can also issue a credential with these claims through the generic issuance routes, like any other credential of the organization. Choose its members accordingly. Nobody outside the organization can: the signing key is in the organization's wallet, and an Issuer of the organization has a wallet of its own.
+
+**Changing the issuer DID.** Create the new DID with its issuer and display, register the schema on it, set `CONTRIBUTOR_ISSUER_DID` to it and restart. Credentials signed by the old DID stay valid until their `exp`, so verifiers trust both DIDs until then. If the old key is compromised, revoke the credentials it signed before deactivating the old DID (`POST /dids/{did}/deactivate`): their status list is signed with that key.
 
 ## The credential
 
@@ -50,9 +53,11 @@ The credential is signed with the first key of the DID that is an `assertionMeth
 
 ## Revocation
 
-Operators revoke a contributor credential from the organization's issued credentials (the web UI's list, or `GET /openid4vc/issuance-session` and `POST /openid4vc/issuance-session/{id}/revoke`), like any other. The issuance session carries the credential's claims, so the credential of a GitHub account or a GPG key can be found by them.
+Operators revoke a contributor credential from the organization's issued credentials (the web UI's list, or `GET /openid4vc/issuance-session?publicIssuerId=<issuer DID>` and `POST /openid4vc/issuance-session/{id}/revoke`), like any other. Each session carries the credential's claims in `issuanceMetadata.credentials[0].payload`: match `gpgFingerprint` for a key, `githubAccountId` for an account. Verifiers reject a revoked credential once their copy of the status list expires (5 minutes).
 
-Unlinking GitHub, linking another account or verifying another key revokes nothing: an issued credential stays valid until its `exp` unless an operator revokes it. The service keeps a record of each contributor offer (`contributor_credential_issuance`: user, issuance session, GitHub account and key fingerprint); it stays after an unlink. Runbooks: [GPG key compromise](runbooks/gpg-key-compromise.md), [issuer DID rollover](runbooks/issuer-did-rollover.md).
+Unlinking GitHub, linking another account or verifying another key revokes nothing: an issued credential stays valid until its `exp` unless an operator revokes it. The service keeps a record of each contributor offer (`contributor_credential_issuance`: user, issuance session, GitHub account and key fingerprint); it stays after an unlink.
+
+After a key or account compromise, revoke the credentials that carry it. The contributor then removes the compromised key from GitHub and publishes a new one, signs a new challenge and requests a new credential; for a compromised account, they unlink it and link it again first (the binding follows GitHub's numeric account id).
 
 ## Limitations
 

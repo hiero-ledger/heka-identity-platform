@@ -106,66 +106,66 @@ export const WalletPage: React.FC = () => {
   const codeError = offerReview ? transactionCodeError(txCode, offerReview.preview.txCode) : null
 
   return (
-    <main style={page.main}>
-      <h1 style={page.title}>Heka Wallet</h1>
-      <p id="credo-status" data-init-ms={initMs ?? undefined} style={page.status}>
+    <main style={styles.main}>
+      <h1 style={styles.title}>Heka Wallet</h1>
+      <p id="credo-status" data-init-ms={initMs ?? undefined} style={styles.status}>
         {status.state === 'loading' && 'Starting the wallet…'}
         {status.state === 'ready' && 'Wallet ready'}
         {status.state === 'error' && status.message}
       </p>
       {notice && (
-        <p id="wallet-notice" style={page.notice}>
+        <p id="wallet-notice" style={styles.notice}>
           {notice}{' '}
-          <button type="button" style={page.dismiss} onClick={() => setNotice(null)}>
+          <button type="button" style={styles.dismiss} onClick={() => setNotice(null)}>
             Dismiss
           </button>
         </p>
       )}
       {flow.state !== 'idle' && (
-        <p id="wallet-flow" style={page.flow}>
+        <p id="wallet-flow" style={styles.flow}>
           {flow.state === 'working' && 'Working…'}
           {flow.state === 'done' && flow.message}
           {flow.state === 'error' && flow.message}
         </p>
       )}
       {flow.state === 'done' && flow.signedBy && flow.signedBy.length > 0 && (
-        <dl style={page.list}>
+        <dl style={styles.list}>
           <dt>Signed by</dt>
-          <dd style={page.mono}>{flow.signedBy.join(', ')}</dd>
+          <dd style={styles.mono}>{flow.signedBy.join(', ')}</dd>
         </dl>
       )}
       {offerAccess.length > 0 && heldOffer && !offerReview && (
-        <section style={page.card}>
-          <h2 style={page.cardTitle}>Allow access to the issuer</h2>
-          <p style={page.flow}>
+        <section style={styles.card}>
+          <h2 style={styles.cardTitle}>Allow access to the issuer</h2>
+          <p style={styles.flow}>
             Reading this offer contacts {offerAccess.join(', ')}. Allow the wallet to contact it, then review the offer.
             Nothing is stored until you accept.
           </p>
-          <dl style={page.list}>
+          <dl style={styles.list}>
             <dt>Opened from</dt>
             <dd>{openedFrom(heldOffer.from)}</dd>
           </dl>
-          <div style={page.actions}>
+          <div style={styles.actions}>
             <button
               type="button"
-              style={page.button}
+              style={styles.button}
               onClick={() => void pending.allowOfferAccess(heldOffer, offerAccess)}
             >
               Review offer
             </button>
-            <button type="button" style={page.secondary} onClick={() => void pending.declineOffer(heldOffer)}>
+            <button type="button" style={styles.secondary} onClick={() => void pending.declineOffer(heldOffer)}>
               Decline
             </button>
           </div>
         </section>
       )}
       {offerReview && flow.state !== 'done' && (
-        <section style={page.card}>
-          <h2 style={page.cardTitle}>Review credential offer</h2>
-          <p style={page.flow}>Nothing is stored until you accept.</p>
-          <dl style={page.list}>
+        <section style={styles.card}>
+          <h2 style={styles.cardTitle}>Review credential offer</h2>
+          <p style={styles.flow}>Nothing is stored until you accept.</p>
+          <dl style={styles.list}>
             <dt>Issuer</dt>
-            <dd style={page.strong}>{offerReview.preview.issuerOrigin}</dd>
+            <dd style={styles.strong}>{offerReview.preview.issuerOrigin}</dd>
             {offerReview.preview.issuerUrl !== offerReview.preview.issuerOrigin && (
               <>
                 <dt>Issuer URL</dt>
@@ -191,25 +191,29 @@ export const WalletPage: React.FC = () => {
                 <dt>Credential</dt>
                 <dd>
                   {credential.logo && isDisplayableLogo(credential.logo.uri) && (
-                    <img src={credential.logo.uri} alt={credential.logo.altText ?? ''} style={page.logo} />
+                    <img src={credential.logo.uri} alt={credential.logo.altText ?? ''} style={styles.logo} />
                   )}
                   <span
                     style={
                       credential.backgroundColor
-                        ? { ...page.chip, background: credential.backgroundColor, color: credential.textColor }
+                        ? { ...styles.chip, background: credential.backgroundColor, color: credential.textColor }
                         : undefined
                     }
                   >
                     {credential.name}
                   </span>
-                  <br />
-                  {credential.type}
+                  {credential.showType && (
+                    <>
+                      <br />
+                      {credential.type}
+                    </>
+                  )}
                 </dd>
               </React.Fragment>
             ))}
           </dl>
           {offerReview.preview.txCode && (
-            <label style={page.label}>
+            <label style={styles.label}>
               {offerReview.preview.txCode.description}
               <input
                 value={txCode}
@@ -217,14 +221,14 @@ export const WalletPage: React.FC = () => {
                 autoComplete="one-time-code"
                 maxLength={offerReview.preview.txCode.length}
                 onChange={(event) => setTxCode(event.target.value)}
-                style={page.input}
+                style={styles.input}
               />
             </label>
           )}
-          <div style={page.actions}>
+          <div style={styles.actions}>
             <button
               type="button"
-              style={page.button}
+              style={styles.button}
               onClick={() => void pending.acceptOffer(offerReview, txCode)}
               disabled={flow.state === 'working' || codeError !== null}
             >
@@ -232,7 +236,7 @@ export const WalletPage: React.FC = () => {
             </button>
             <button
               type="button"
-              style={page.secondary}
+              style={styles.secondary}
               onClick={() => void pending.declineOffer(offerReview)}
               disabled={flow.state === 'working'}
             >
@@ -242,36 +246,40 @@ export const WalletPage: React.FC = () => {
         </section>
       )}
       {requestAccess.length > 0 && heldRequest && !presentation && (
-        <section style={page.card}>
-          <h2 style={page.cardTitle}>Allow access to the verifier</h2>
-          <p style={page.flow}>
+        <section style={styles.card}>
+          <h2 style={styles.cardTitle}>Allow access to the verifier</h2>
+          <p style={styles.flow}>
             Reading this presentation request contacts {requestAccess.join(', ')}. Allow the wallet to contact it before
             reviewing the request.
           </p>
-          <dl style={page.list}>
+          <dl style={styles.list}>
             <dt>Opened from</dt>
             <dd>{openedFrom(heldRequest.from)}</dd>
           </dl>
-          <div style={page.actions}>
+          <div style={styles.actions}>
             <button
               type="button"
-              style={page.button}
+              style={styles.button}
               onClick={() => void pending.allowRequestAccess(heldRequest, requestAccess)}
             >
               Review request
             </button>
-            <button type="button" style={page.secondary} onClick={() => void pending.declinePresentation(heldRequest)}>
+            <button
+              type="button"
+              style={styles.secondary}
+              onClick={() => void pending.declinePresentation(heldRequest)}
+            >
               Decline
             </button>
           </div>
         </section>
       )}
       {presentation && flow.state !== 'done' && (
-        <section style={page.card}>
-          <h2 style={page.cardTitle}>Review presentation</h2>
-          <dl style={page.list}>
+        <section style={styles.card}>
+          <h2 style={styles.cardTitle}>Review presentation</h2>
+          <dl style={styles.list}>
             <dt>Verifier</dt>
-            <dd style={page.strong}>
+            <dd style={styles.strong}>
               {presentation.preview.verifier}
               {presentation.preview.clientIdPrefix &&
                 ` (${presentation.preview.clientIdPrefix}${presentation.preview.clientIdVerified ? '' : ', not verified'})`}
@@ -302,13 +310,19 @@ export const WalletPage: React.FC = () => {
                 <dd>{credential.name}</dd>
                 <dt>Will share</dt>
                 <dd>{credential.claims.length > 0 ? credential.claims.join(', ') : 'No claims selected'}</dd>
+                {credential.alwaysIncluded.length > 0 && (
+                  <>
+                    <dt>Always included</dt>
+                    <dd>{credential.alwaysIncluded.join(', ')}</dd>
+                  </>
+                )}
               </React.Fragment>
             ))}
           </dl>
-          <div style={page.actions}>
+          <div style={styles.actions}>
             <button
               type="button"
-              style={page.button}
+              style={styles.button}
               onClick={() => void pending.present(presentation)}
               disabled={flow.state === 'working'}
             >
@@ -316,7 +330,7 @@ export const WalletPage: React.FC = () => {
             </button>
             <button
               type="button"
-              style={page.secondary}
+              style={styles.secondary}
               onClick={() => void pending.declinePresentation(presentation)}
               disabled={flow.state === 'working'}
             >
@@ -326,18 +340,18 @@ export const WalletPage: React.FC = () => {
         </section>
       )}
       {heldOffer && !offerReview && offerAccess.length === 0 && flow.state === 'error' && (
-        <div style={page.actions}>
-          <button type="button" style={page.button} onClick={() => void pending.openOffer(heldOffer)}>
+        <div style={styles.actions}>
+          <button type="button" style={styles.button} onClick={() => void pending.openOffer(heldOffer)}>
             Retry offer
           </button>
         </div>
       )}
       {heldRequest && !presentation && requestAccess.length === 0 && flow.state === 'error' && (
-        <div style={page.actions}>
-          <button type="button" style={page.button} onClick={() => void pending.openPresentation(heldRequest)}>
+        <div style={styles.actions}>
+          <button type="button" style={styles.button} onClick={() => void pending.openPresentation(heldRequest)}>
             Retry presentation
           </button>
-          <button type="button" style={page.secondary} onClick={() => void pending.declinePresentation(heldRequest)}>
+          <button type="button" style={styles.secondary} onClick={() => void pending.declinePresentation(heldRequest)}>
             Decline
           </button>
         </div>
@@ -346,7 +360,7 @@ export const WalletPage: React.FC = () => {
   )
 }
 
-const page: Record<string, React.CSSProperties> = {
+const styles: Record<string, React.CSSProperties> = {
   main: {
     fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif",
     padding: 32,

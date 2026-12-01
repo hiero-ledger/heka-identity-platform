@@ -50,21 +50,21 @@ export const SiteConnection: React.FC = () => {
   }
 
   return (
-    <div style={s.card}>
-      <div style={s.row}>
-        <span style={s.origin}>{site.origin}</span>
+    <div style={styles.card}>
+      <div style={styles.row}>
+        <span style={styles.origin}>{site.origin}</span>
         {site.connection === 'none' && (
-          <button type="button" style={s.button} onClick={() => void onConnect()}>
+          <button type="button" style={styles.button} onClick={() => void onConnect()}>
             Connect this site
           </button>
         )}
         {site.connection === 'connected' && (
-          <button type="button" style={s.secondary} onClick={() => void onDisconnect()}>
+          <button type="button" style={styles.secondary} onClick={() => void onDisconnect()}>
             Disconnect
           </button>
         )}
       </div>
-      <p style={s.note}>
+      <p style={styles.note}>
         {note ??
           (site.connection === 'built-in'
             ? 'Connected by this development build.'
@@ -76,7 +76,7 @@ export const SiteConnection: React.FC = () => {
   )
 }
 
-const s: Record<string, React.CSSProperties> = {
+const styles: Record<string, React.CSSProperties> = {
   card: {
     background: CARD,
     border: '1px solid rgba(198,19,106,0.2)',

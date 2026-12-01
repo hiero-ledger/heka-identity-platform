@@ -51,7 +51,6 @@ const asAdmin = () => auth({ role: Role.Admin, walletId: 'Administration', tenan
 function binding(overrides: Partial<ContributorBinding> = {}): ContributorBinding {
   const row = new ContributorBinding()
   row.user = { id: 'user-1' } as User
-  row.tenantId = 'tenant-1'
   row.walletId = 'User_user-1'
   row.githubAccountId = '4115704'
   row.githubUsername = 'octocat'
@@ -155,7 +154,7 @@ describe('ContributorOnboardingService', () => {
     for (const caller of [auth(), asAdmin()]) {
       await expect(service.getStatus(caller)).resolves.toMatchObject({
         verificationStatus: 'GitHubConnected',
-        github: { accountId: '4115704', username: 'octocat' },
+        binding: { githubAccountId: '4115704', githubUsername: 'octocat' },
       })
     }
     expect(em.find).toHaveBeenCalledWith(expect.anything(), { userId: 'user-1' }, expect.anything())
@@ -236,7 +235,7 @@ describe('ContributorOnboardingService', () => {
       })
     }
 
-    it('stamps the binding while it points at the GitHub account of the challenge, and refreshes wallet and tenant', async () => {
+    it('stamps the binding while it points at the GitHub account of the challenge, and refreshes the wallet', async () => {
       const row = binding()
       storedBinding(row)
       rows({ bySubject: row })
@@ -250,7 +249,6 @@ describe('ContributorOnboardingService', () => {
         {
           gpgFingerprint: 'FF00',
           verifiedAt,
-          tenantId: 'tenant-admin',
           walletId: 'Administration',
           updatedAt: expect.any(Date),
         },
@@ -355,7 +353,7 @@ describe('ContributorOnboardingService', () => {
     })
 
     it('rejects a GitHub account already linked to another OIDC subject', async () => {
-      rows({ attempt: pendingAttempt(), byAccount: binding({ user: { id: 'user-2' } as User, tenantId: 'tenant-2' }) })
+      rows({ attempt: pendingAttempt(), byAccount: binding({ user: { id: 'user-2' } as User }) })
       github()
 
       await expect(service.completeGithubLink(auth(), 'code', 'state')).rejects.toThrow(ConflictException)
@@ -419,7 +417,6 @@ describe('ContributorOnboardingService', () => {
       const [created] = em.persist.mock.calls.find(([row]) => row instanceof ContributorBinding)!
       expect(created).toMatchObject({
         user: { id: 'user-1' },
-        tenantId: 'tenant-1',
         walletId: 'User_user-1',
         githubAccountId: '4115704',
         githubUsername: 'octocat',
@@ -445,7 +442,6 @@ describe('ContributorOnboardingService', () => {
         ContributorBinding,
         { id: row.id, githubAccountId: '4115704' },
         {
-          tenantId: 'tenant-admin',
           walletId: 'Administration',
           githubAccountId: '4115704',
           githubUsername: 'octocat',
@@ -467,7 +463,6 @@ describe('ContributorOnboardingService', () => {
         ContributorBinding,
         { id: row.id, githubAccountId: '4115704' },
         {
-          tenantId: 'tenant-1',
           walletId: 'User_user-1',
           githubAccountId: '999',
           githubUsername: 'other',

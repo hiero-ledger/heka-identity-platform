@@ -240,7 +240,6 @@ export class OpenId4VcIssuanceSessionService {
   ): Promise<OpenId4VcIssuanceSessionRecordDto[]> {
     const issuanceSessionService = tenantAgent.dependencyManager.resolve(OpenId4VcIssuerService)
     const issuanceSessions = await issuanceSessionService.findIssuanceSessionsByQuery(tenantAgent.context, {
-      cNonce: query.cNonce,
       issuerId: query.publicIssuerId,
       preAuthorizedCode: query.preAuthorizedCode,
       state: query.state,

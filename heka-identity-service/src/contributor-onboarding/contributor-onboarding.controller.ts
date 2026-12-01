@@ -26,7 +26,7 @@ import { GithubLinkCallbackResponseDto, GithubLinkStartResponseDto } from './dto
 @ApiUnauthorizedResponse({ description: 'Missing or invalid Heka token.' })
 @ApiTooManyRequestsResponse({ description: 'More than 10 requests per minute to this route by this user.' })
 @UseGuards(JwtAuthGuard, RoleGuard, ContributorThrottlerGuard)
-/** Any authenticated Heka role. The service still scopes every read and write to the caller. */
+/** The service scopes every read and write to the caller. */
 @AnyRole()
 @Controller({ path: 'contributor-onboarding', version: ['2'] })
 export class ContributorOnboardingController {

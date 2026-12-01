@@ -1,7 +1,7 @@
 /**
  * The part of the identity service's notification DTOs the UI reads. DIDComm events carry the
- * exchange record id as `id`; issuance events carry the session as the issuance session routes
- * return it, verification events the verifier's session record.
+ * exchange record id as `id`; issuance and verification events carry the session as its GET
+ * route returns it.
  */
 export interface NotificationMessage {
   type: string;

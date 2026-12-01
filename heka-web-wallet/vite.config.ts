@@ -67,13 +67,24 @@ const buildContentScript = (mode: string): Plugin => ({
 /**
  * The development build (`--mode development`) may contact localhost without asking, and injects
  * the bridge into the web UI's dev server, which the e2e harness also uses, without connecting it.
+ * The server's port is HEKA_DEV_BRIDGE_PORT, 8000 by default.
  * manifest.json is the production manifest; scripts/check-manifest.mjs checks the built one.
  */
 const DEVELOPMENT_HOSTS = ['http://localhost/*', 'http://127.0.0.1/*']
 
+function developmentBridgePort(): number {
+  const value = process.env.HEKA_DEV_BRIDGE_PORT || '8000'
+  const port = Number(value)
+  if (!/^\d+$/.test(value) || port < 1 || port > 65535) {
+    throw new Error(`HEKA_DEV_BRIDGE_PORT is not a port number: "${value}"`)
+  }
+  return port
+}
+
 function extensionManifest(mode: string): string {
   const manifest = JSON.parse(readFileSync(resolve(__dirname, 'manifest.json'), 'utf8'))
   if (mode !== 'development') return JSON.stringify(manifest, null, 2)
+  const port = developmentBridgePort()
   return JSON.stringify(
     {
       ...manifest,
@@ -83,7 +94,7 @@ function extensionManifest(mode: string): string {
       ),
       content_scripts: [
         {
-          matches: ['http://localhost:8000/*', 'http://127.0.0.1:8000/*'],
+          matches: [`http://localhost:${port}/*`, `http://127.0.0.1:${port}/*`],
           js: ['content-scripts/heka-bridge.js'],
           run_at: 'document_idle',
         },

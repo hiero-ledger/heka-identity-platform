@@ -23,7 +23,6 @@ export interface GithubConfig {
   tokenRevocationUrl?: string
   /** Host of the public key files, `<gpgKeyBaseUrl>/<login>.gpg`. */
   gpgKeyBaseUrl: string
-  /** Deadline for each outbound GitHub request. */
   requestTimeoutMs: number
   /** The organization whose wallet issues the contributor credential. Required when enabled. */
   issuerOrgId?: string

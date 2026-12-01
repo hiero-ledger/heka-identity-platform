@@ -14,6 +14,7 @@ import {
   getContributorIsLoading,
   getContributorOnboardingStatus,
   getContributorStep,
+  OnboardingStep,
 } from '@/entities/Contributor';
 import { OnboardingStepper } from '@/pages/Contributor/components/OnboardingStepper';
 import { useAppDispatch } from '@/shared/lib/hooks/useAppDispatch';
@@ -53,24 +54,30 @@ const ContributorOnboarding: React.FC = () => {
   }, [loadStatus]);
 
   const handleChallengeReady = useCallback(() => {
-    dispatch(contributorActions.setCurrentStep(2));
+    dispatch(contributorActions.setCurrentStep(OnboardingStep.Sign));
   }, [dispatch]);
 
   const handleVerified = useCallback(() => {
-    dispatch(contributorActions.setCurrentStep(3));
+    dispatch(
+      contributorActions.setCurrentStep(OnboardingStep.ReceiveCredential),
+    );
     // The verify response has no binding; the status returns the verified one
     void loadStatus();
   }, [dispatch, loadStatus]);
 
   const handleCredentialStored = useCallback(() => {
-    dispatch(contributorActions.markStepCompleted(3));
+    dispatch(
+      contributorActions.markStepCompleted(OnboardingStep.ReceiveCredential),
+    );
   }, [dispatch]);
 
   // The stepper marks the current step as failed until the user acts again: the thunks clear the
   // error when they start, and going back to request a new challenge clears it here
   const handleNeedNewChallenge = useCallback(() => {
     dispatch(contributorActions.clearError());
-    dispatch(contributorActions.setCurrentStep(1));
+    dispatch(
+      contributorActions.setCurrentStep(OnboardingStep.RequestChallenge),
+    );
   }, [dispatch]);
 
   const handleUnlinked = useCallback(() => {
@@ -79,17 +86,19 @@ const ContributorOnboarding: React.FC = () => {
   }, [dispatch, loadStatus]);
 
   useEffect(() => {
-    if (currentStep === 2 && !activeChallenge) {
-      dispatch(contributorActions.setCurrentStep(1));
+    if (currentStep === OnboardingStep.Sign && !activeChallenge) {
+      dispatch(
+        contributorActions.setCurrentStep(OnboardingStep.RequestChallenge),
+      );
     }
   }, [activeChallenge, currentStep, dispatch]);
 
   const renderStep = () => {
     switch (currentStep) {
-      case 0:
+      case OnboardingStep.LinkGithub:
         return <GithubLoginStep />;
 
-      case 1:
+      case OnboardingStep.RequestChallenge:
         return (
           <ChallengeStep
             githubUsername={githubUsername}
@@ -97,7 +106,7 @@ const ContributorOnboarding: React.FC = () => {
           />
         );
 
-      case 2:
+      case OnboardingStep.Sign:
         if (!activeChallenge) return null;
         return (
           <SignStep
@@ -107,7 +116,7 @@ const ContributorOnboarding: React.FC = () => {
           />
         );
 
-      case 3:
+      case OnboardingStep.ReceiveCredential:
         return (
           <VerifyStep
             binding={binding}
@@ -142,7 +151,7 @@ const ContributorOnboarding: React.FC = () => {
 
       <OnboardingStepper
         currentStep={currentStep}
-        completedSteps={completedSteps as number[]}
+        completedSteps={completedSteps}
         errorStep={error ? currentStep : undefined}
       />
 

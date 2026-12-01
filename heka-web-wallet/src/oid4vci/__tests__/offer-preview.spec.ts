@@ -40,6 +40,7 @@ describe('describeCredentialOffer', () => {
         {
           name: 'GitHub Contributor Credential',
           type: 'https://hiero.ledger.org/vct/GithubContributorCredential',
+          showType: true,
         },
       ],
       txCode: {
@@ -86,6 +87,7 @@ describe('describeCredentialOffer', () => {
       {
         name: 'Membership',
         type: 'https://issuer.example/vct/Membership',
+        showType: true,
         logo: { uri: 'https://issuer.example/logo.png', altText: 'Example logo' },
         backgroundColor: '#12107c',
         textColor: '#ffffff',
@@ -110,9 +112,29 @@ describe('describeCredentialOffer', () => {
       {
         name: 'GitHub Contributor Credential',
         type: 'https://hiero.ledger.org/vct/GithubContributorCredential',
+        showType: true,
         logo: { uri: 'https://issuer.example/old.png' },
       },
-      { name: 'https://issuer.example/vct/Plain', type: 'https://issuer.example/vct/Plain' },
+      { name: 'https://issuer.example/vct/Plain', type: 'https://issuer.example/vct/Plain', showType: false },
+    ])
+  })
+
+  it('shows the type under the name only when it differs from the name', () => {
+    const preview = describeCredentialOffer({
+      ...resolved,
+      offeredCredentialConfigurations: {
+        GithubContributorCredentialSdJwt: { vct: 'GitHub Contributor', display: [{ name: 'GitHub Contributor' }] },
+        Untyped: { display: [{ name: 'Untyped' }] },
+        Membership: { vct: 'https://issuer.example/vct/Membership', display: [{ name: 'Membership' }] },
+      },
+      credentialOfferPayload: { ...resolved.credentialOfferPayload, credential_configuration_ids: undefined },
+    })
+
+    expect(preview.credentials.map(({ name, type, showType }) => ({ name, type, showType }))).toEqual([
+      { name: 'GitHub Contributor', type: 'GitHub Contributor', showType: false },
+      // Without a vct, the type is the configuration id
+      { name: 'Untyped', type: 'Untyped', showType: false },
+      { name: 'Membership', type: 'https://issuer.example/vct/Membership', showType: true },
     ])
   })
 

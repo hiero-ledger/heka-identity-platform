@@ -382,7 +382,6 @@ describe('GpgChallengeService', () => {
       const result = await service.verifySignature(auth(), challenge.id, armoredMessage)
 
       expect(result).toMatchObject({ verified: true, gpgFingerprint: expectedFingerprint })
-      expect(challenge.gpgFingerprint).toBe(expectedFingerprint)
       expect(onboarding.recordProofAccepted).toHaveBeenCalledWith(
         expect.objectContaining({ gpgFingerprint: expectedFingerprint, userId: 'user-1' }),
       )
@@ -405,8 +404,6 @@ describe('GpgChallengeService', () => {
       const result = await service.verifySignature(auth(), challenge.id, armoredMessage)
 
       expect(result).toMatchObject({ verified: false })
-      expect(challenge.verifiedAt).toBeUndefined()
-      expect(challenge.gpgFingerprint).toBeUndefined()
     }, 30_000)
 
     it('accepts the challenge of the same user after a role change, and passes the current wallet on', async () => {

@@ -70,56 +70,60 @@ export const App: React.FC = () => {
   }, [])
 
   return (
-    <div style={s.container}>
-      <div style={s.blob1} />
-      <div style={s.blob2} />
+    <div style={styles.container}>
+      <div style={styles.blob1} />
+      <div style={styles.blob2} />
 
-      <header style={s.header}>
-        <div style={s.logoRow}>
+      <header style={styles.header}>
+        <div style={styles.logoRow}>
           <HieroMark size={28} />
           <div>
-            <div style={s.logoName}>Heka</div>
-            <div style={s.logoSub}>Web Wallet</div>
+            <div style={styles.logoName}>Heka</div>
+            <div style={styles.logoSub}>Web Wallet</div>
           </div>
         </div>
 
-        <div style={s.tabs}>
+        <div style={styles.tabs}>
           {(['wallet', 'receive'] as AppView[]).map((tab) => (
-            <button key={tab} style={{ ...s.tab, ...(view === tab ? s.tabActive : {}) }} onClick={() => setView(tab)}>
+            <button
+              key={tab}
+              style={{ ...styles.tab, ...(view === tab ? styles.tabActive : {}) }}
+              onClick={() => setView(tab)}
+            >
               {tab === 'wallet' ? '🪪' : '↓'}&ensp;{tab === 'wallet' ? 'Wallet' : 'Receive'}
-              {view === tab && <div style={s.tabBar} />}
+              {view === tab && <div style={styles.tabBar} />}
             </button>
           ))}
         </div>
       </header>
 
-      <div style={s.divider} />
+      <div style={styles.divider} />
 
-      <main style={s.main}>
-        {receiveMessage && <p style={s.receiveNote}>{receiveMessage}</p>}
+      <main style={styles.main}>
+        {receiveMessage && <p style={styles.receiveNote}>{receiveMessage}</p>}
         {receiveFailed && (
           <button
             type="button"
-            style={s.retryBtn}
+            style={styles.retryBtn}
             onClick={() => void chrome.runtime.sendMessage({ type: 'OPEN_WALLET' })}
           >
             Open wallet
           </button>
         )}
         {wallet.loading ? (
-          <div style={s.center}>
-            <div style={s.spinnerOuter}>
-              <div style={s.spinnerInner} />
+          <div style={styles.center}>
+            <div style={styles.spinnerOuter}>
+              <div style={styles.spinnerInner} />
             </div>
-            <p style={s.loadTitle}>Initialising wallet</p>
-            <p style={s.loadSub}>Loading credentials…</p>
+            <p style={styles.loadTitle}>Initialising wallet</p>
+            <p style={styles.loadSub}>Loading credentials…</p>
           </div>
         ) : wallet.error ? (
-          <div style={s.errCard}>
-            <div style={s.errIconWrap}>⚠️</div>
-            <p style={s.errHeading}>Something went wrong</p>
-            <p style={s.errBody}>{wallet.error}</p>
-            <button style={s.retryBtn} onClick={() => void loadWalletState()}>
+          <div style={styles.errCard}>
+            <div style={styles.errIconWrap}>⚠️</div>
+            <p style={styles.errHeading}>Something went wrong</p>
+            <p style={styles.errBody}>{wallet.error}</p>
+            <button style={styles.retryBtn} onClick={() => void loadWalletState()}>
               ↺ Try again
             </button>
           </div>
@@ -144,10 +148,10 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      <footer style={s.footer}>
-        <span style={s.footerDot} />
-        <span style={s.footerText}>Hiero LFDT · v0.1.0</span>
-        <span style={s.footerDot} />
+      <footer style={styles.footer}>
+        <span style={styles.footerDot} />
+        <span style={styles.footerText}>Hiero LFDT · v0.1.0</span>
+        <span style={styles.footerDot} />
       </footer>
     </div>
   )
@@ -159,7 +163,7 @@ const DARK = '#100b0e'
 const CARD = '#1a1118'
 const BORDER = 'rgba(198,19,106,0.18)'
 
-const s: Record<string, React.CSSProperties> = {
+const styles: Record<string, React.CSSProperties> = {
   container: {
     display: 'flex',
     flexDirection: 'column',

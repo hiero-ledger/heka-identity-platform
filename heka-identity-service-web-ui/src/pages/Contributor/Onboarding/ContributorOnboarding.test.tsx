@@ -11,6 +11,7 @@ import {
   ContributorOnboardingStatus,
   ContributorSchema,
   contributorReducer,
+  OnboardingStep,
 } from '@/entities/Contributor';
 import { $agencyApi } from '@/shared/api/config/api';
 import { agencyEndpoints } from '@/shared/api/config/endpoints';
@@ -53,6 +54,14 @@ const challenge: ContributorGpgChallenge = {
   githubAccountId: '583231',
 };
 
+const linkedBinding: ContributorBinding = {
+  githubAccountId: '583231',
+  githubUsername: 'octocat',
+  walletId: 'wallet-1',
+  linkedAt: '2025-12-31T00:00:00.000Z',
+  updatedAt: '2025-12-31T00:00:00.000Z',
+};
+
 const binding: ContributorBinding = {
   githubAccountId: '583231',
   githubUsername: 'octocat',
@@ -75,11 +84,11 @@ const renderAtStep = (
   api = createMockApi(),
 ) => {
   const status: ContributorOnboardingStatus =
-    contributor.currentStep === 3
+    contributor.currentStep === OnboardingStep.ReceiveCredential
       ? verifiedStatus
       : {
           verificationStatus: 'GitHubConnected',
-          github: { accountId: '583231', username: 'octocat' },
+          binding: linkedBinding,
           auditEvents: [],
         };
   api.get.mockImplementation((url: string) =>
@@ -102,7 +111,6 @@ const renderAtStep = (
   return api;
 };
 
-/** The stepper's mark on a failed step */
 const failedStepMark = () => screen.queryByText('✗');
 
 const offerStatePolls = (api: MockApi) =>
@@ -115,7 +123,10 @@ describe('ContributorOnboarding', () => {
 
   test('a failed challenge request marks the step as failed until the next attempt', async () => {
     const user = userEvent.setup();
-    const api = renderAtStep({ currentStep: 1, completedSteps: [0] });
+    const api = renderAtStep({
+      currentStep: OnboardingStep.RequestChallenge,
+      completedSteps: [OnboardingStep.LinkGithub],
+    });
     api.post.mockRejectedValueOnce(apiError(409, 'Link GitHub first'));
 
     await user.click(
@@ -147,8 +158,11 @@ describe('ContributorOnboarding', () => {
   test('a rejected signature marks the step as failed; asking for a new challenge clears it', async () => {
     const user = userEvent.setup();
     const api = renderAtStep({
-      currentStep: 2,
-      completedSteps: [0, 1],
+      currentStep: OnboardingStep.Sign,
+      completedSteps: [
+        OnboardingStep.LinkGithub,
+        OnboardingStep.RequestChallenge,
+      ],
       activeChallenge: challenge,
     });
     api.post.mockRejectedValueOnce(apiError(400, 'Signature does not match'));
@@ -177,8 +191,12 @@ describe('ContributorOnboarding', () => {
     const OTHER_OFFER = 'openid-credential-offer://?credential_offer_uri=y';
 
     const verified = {
-      currentStep: 3 as const,
-      completedSteps: [0, 1, 2] as Array<0 | 1 | 2 | 3>,
+      currentStep: OnboardingStep.ReceiveCredential,
+      completedSteps: [
+        OnboardingStep.LinkGithub,
+        OnboardingStep.RequestChallenge,
+        OnboardingStep.Sign,
+      ],
       binding,
     };
 
@@ -501,8 +519,12 @@ describe('ContributorOnboarding', () => {
 
   describe('unlinking the GitHub account', () => {
     const verified = {
-      currentStep: 3 as const,
-      completedSteps: [0, 1, 2] as Array<0 | 1 | 2 | 3>,
+      currentStep: OnboardingStep.ReceiveCredential,
+      completedSteps: [
+        OnboardingStep.LinkGithub,
+        OnboardingStep.RequestChallenge,
+        OnboardingStep.Sign,
+      ],
       binding,
     };
 
@@ -629,7 +651,13 @@ describe('ContributorOnboarding', () => {
             auditEvents: [],
           },
         });
-      renderAtStep({ currentStep: 1, completedSteps: [0] }, api);
+      renderAtStep(
+        {
+          currentStep: OnboardingStep.RequestChallenge,
+          completedSteps: [OnboardingStep.LinkGithub],
+        },
+        api,
+      );
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'Your onboarding status could not be loaded.',

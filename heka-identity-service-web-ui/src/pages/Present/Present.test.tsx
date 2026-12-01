@@ -1,4 +1,4 @@
-import { act, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import toast from 'react-hot-toast';
 
@@ -59,6 +59,64 @@ describe('Present', () => {
     ).toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalled();
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  describe('a request too long for a QR code', () => {
+    /** The query of a request whose wallet URI is `length` characters long */
+    const paramsOfLength = (length: number) => {
+      const params = { client_id: CLIENT_ID, request_uri: `${REQUEST_URI}/` };
+      const uri = `openid4vp://?${new URLSearchParams(params)}`;
+      params.request_uri += 'a'.repeat(length - uri.length);
+      return params;
+    };
+    const uriOf = (params: Record<string, string>) =>
+      `openid4vp://?${new URLSearchParams(params)}`;
+
+    test('the longest URI that fits is still a QR code', () => {
+      const params = paramsOfLength(2953);
+      renderPresent(query(params));
+
+      expect(screen.getByTestId('qr-code')).toHaveTextContent(uriOf(params));
+      expect(
+        screen.getByText('Scan QR code with your mobile wallet or'),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText('This request is too long for a QR code:'),
+      ).not.toBeInTheDocument();
+    });
+
+    test('a longer one gets a note instead, with the copy link and the wallet button', async () => {
+      const user = userEvent.setup();
+      mockWebWalletExtension();
+      const params = paramsOfLength(2954);
+      renderPresent(query(params));
+
+      expect(await openWallet()).toBeInTheDocument();
+      expect(screen.queryByTestId('qr-code')).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('Scan QR code with your mobile wallet or'),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText('This request is too long for a QR code:'),
+      ).toBeInTheDocument();
+
+      await user.click(
+        screen.getByRole('button', { name: 'click this link to copy.' }),
+      );
+      expect(await navigator.clipboard.readText()).toBe(uriOf(params));
+    });
+
+    test('the limit is the capacity of the QRCode component', () => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      const { QRCode } = jest.requireActual<
+        typeof import('@/components/QRCode')
+      >('@/components/QRCode');
+      const renderQRCode = (length: number) =>
+        render(<QRCode content={uriOf(paramsOfLength(length))} />);
+
+      expect(() => renderQRCode(2953)).not.toThrow();
+      expect(() => renderQRCode(2954)).toThrow('Data too long');
+    });
   });
 
   test('names the verifier and the host of its request, without vouching for it, before the wallet button', async () => {

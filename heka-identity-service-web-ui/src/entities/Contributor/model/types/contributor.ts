@@ -3,11 +3,6 @@ export type ContributorVerificationStatus =
   | 'GpgVerified'
   | 'NotConnected';
 
-export interface ContributorGithubIdentity {
-  accountId: string;
-  username: string;
-}
-
 export interface ContributorBinding {
   githubAccountId: string;
   githubUsername: string;
@@ -36,7 +31,6 @@ export interface ContributorAuditEvent {
 
 /** `GET /v2/contributor-onboarding/status` */
 export interface ContributorOnboardingStatus {
-  github?: ContributorGithubIdentity;
   binding?: ContributorBinding;
   verificationStatus: ContributorVerificationStatus;
   auditEvents: ContributorAuditEvent[];
@@ -100,8 +94,13 @@ export interface ContributorCredentialOfferState {
   expiresAt: string;
 }
 
-/** Onboarding wizard step, 0-indexed: link GitHub, request a challenge, sign it, receive the credential */
-export type OnboardingStep = 0 | 1 | 2 | 3;
+/** The onboarding wizard's steps, in order */
+export enum OnboardingStep {
+  LinkGithub,
+  RequestChallenge,
+  Sign,
+  ReceiveCredential,
+}
 
 export interface ContributorSchema {
   currentStep: OnboardingStep;
@@ -109,7 +108,7 @@ export interface ContributorSchema {
   githubLinked: boolean;
   githubUsername: string | null;
   githubAccountId: string | null;
-  /** The active GPG challenge, from step 2 (sign) onwards */
+  /** The active GPG challenge, from the Sign step onwards */
   activeChallenge: ContributorGpgChallenge | null;
   verificationResult: VerifyContributorGpgChallengeResult | null;
   /** The user's binding, as the last status returned it */

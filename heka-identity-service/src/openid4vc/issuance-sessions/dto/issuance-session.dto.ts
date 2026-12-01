@@ -47,18 +47,6 @@ export class OpenId4VcIssuanceSessionRecordDto {
   public state!: OpenId4VcIssuanceSessionState
 
   /**
-   * cNonce that should be used in the credential request by the holder.
-   */
-  @ApiPropertyOptional()
-  public cNonce?: string
-
-  /**
-   * The time at which the cNonce expires.
-   */
-  @ApiPropertyOptional({ type: Date })
-  public cNonceExpiresAt?: Date
-
-  /**
    * Pre authorized code used for the issuance session. Only used when a pre-authorized credential
    * offer is created.
    */

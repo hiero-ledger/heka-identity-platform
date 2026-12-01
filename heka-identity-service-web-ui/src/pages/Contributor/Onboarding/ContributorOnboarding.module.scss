@@ -1,4 +1,4 @@
-// ── Design tokens (Hiero brand) — same as ContributorHub.module.scss ────
+// Design tokens (Hiero brand) — same as ContributorHub.module.scss
 $pink: #c6136a;
 $gray-900: #18161b;
 $gray-600: #6f6b74;
@@ -17,7 +17,7 @@ $gradient: linear-gradient(135deg, #ff8a3d 0%, #ef3e7f 55%, #8b5cf6 100%);
   gap: 28px;
 }
 
-/* ── Header ─────────────────────────────────────────────────────────────── */
+/* Header */
 .header {
   display: flex;
   align-items: center;
@@ -78,7 +78,7 @@ $gradient: linear-gradient(135deg, #ff8a3d 0%, #ef3e7f 55%, #8b5cf6 100%);
   font: var(--font-body-s);
 }
 
-/* ── Loading bar ────────────────────────────────────────────────────────── */
+/* Loading bar */
 .loadingBar {
   height: 3px;
   background: $gray-200;
@@ -100,7 +100,7 @@ $gradient: linear-gradient(135deg, #ff8a3d 0%, #ef3e7f 55%, #8b5cf6 100%);
   100% { transform: translateX(350%); }
 }
 
-/* ── Step wrapper ───────────────────────────────────────────────────────── */
+/* Step wrapper */
 .stepWrapper {
   margin-top: 8px;
   flex: 1;
@@ -119,7 +119,7 @@ $gradient: linear-gradient(135deg, #ff8a3d 0%, #ef3e7f 55%, #8b5cf6 100%);
   }
 }
 
-/* ── Responsive ─────────────────────────────────────────────────────────── */
+/* Responsive */
 @media (width <= 480px) {
   .container {
     padding: 28px 16px 56px;

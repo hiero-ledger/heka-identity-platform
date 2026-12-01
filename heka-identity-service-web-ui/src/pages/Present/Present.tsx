@@ -12,6 +12,9 @@ import * as cls from './Present.module.scss';
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 
+// qrcode.react throws above a QR code's capacity at its default error correction (L)
+const QR_CODE_MAX_LENGTH = 2953;
+
 /** The wallet fetches the request from there: https only, but http on this machine in development */
 const isFetchableRequestUri = (requestUri: string) => {
   try {
@@ -96,6 +99,8 @@ const Present = () => {
     );
   }
 
+  const fitsQRCode = request.uri.length <= QR_CODE_MAX_LENGTH;
+
   return (
     <Column className={cls.Present}>
       <Column
@@ -119,7 +124,10 @@ const Present = () => {
         <p className={cls.description}>{t('Present.messages.notVouched')}</p>
         <Row className={cls.description}>
           <p>
-            {t('Common.titles.scanQR')}&nbsp;
+            {fitsQRCode
+              ? t('Common.titles.scanQR')
+              : t('Present.messages.tooLongForQR')}
+            &nbsp;
             <CopyLink value={request.uri} />
           </p>
         </Row>
@@ -129,7 +137,7 @@ const Present = () => {
         justifyContent="center"
         alignItems="center"
       >
-        <QRCode content={request.uri} />
+        {fitsQRCode && <QRCode content={request.uri} />}
         <WebWalletButton
           uri={request.uri}
           onStatus={setWalletStatus}
