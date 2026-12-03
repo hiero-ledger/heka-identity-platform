@@ -653,7 +653,7 @@ describe('E2E contributor verification (stubbed GitHub)', () => {
     // An Issuer of the organization has a wallet of its own, without the organization's DID or issuer
     const orgIssuer = await createAuthToken(`issuer-${uuid()}`, Role.Issuer, ORG_ID)
     expect((await forgedOffer(orgIssuer)).status).toBe(404)
-    // Last in this file: the lookalike issuer record also claims the DID's public OpenID4VCI path
+    // Nor can it create an issuer record for the organization's DID
     const lookalike = await request(app)
       .post('/openid4vc/issuer')
       .auth(orgIssuer, { type: 'bearer' })
@@ -661,9 +661,8 @@ describe('E2E contributor verification (stubbed GitHub)', () => {
         publicIssuerId: issuerDid,
         credentialsSupported: [{ id: supportedCredentialId, format: 'vc+sd-jwt', vct: 'GitHub Contributor' }],
       })
-    expect(lookalike.status).toBe(200)
-    const forged = await forgedOffer(orgIssuer)
-    expect(forged.status).toBe(422)
-    expect(forged.body.message).toMatch(/not created in this wallet/)
+    expect(lookalike.status).toBe(422)
+    expect(lookalike.body.message).toMatch(/is not a DID this wallet created/)
+    expect((await forgedOffer(orgIssuer)).status).toBe(404)
   })
 })
