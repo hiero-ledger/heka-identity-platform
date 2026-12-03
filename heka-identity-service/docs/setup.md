@@ -246,13 +246,14 @@ The defaults of the following variables are development/test credentials that ar
 | -------------------------------- | -------------------------------------------------- |
 | `MIKRO_ORM_PASSWORD`             | Always                                             |
 | `WALLET_POSTGRES_PASSWORD`       | Always                                             |
+| `AGENT_WALLET_KEY`               | Always                                             |
 | `MDL_ISSUER_PRIVATE_KEY`         | Always (`mso_mdoc` issuance is enabled by default) |
 | `INDY_ENDORSER_SEED`             | `DID_METHODS` contains `indy`                      |
 | `INDY_BESU_ENDORSER_PRIVATE_KEY` | `DID_METHODS` contains `indybesu`                  |
 | `HEDERA_OPERATOR_KEY`            | `DID_METHODS` contains `hedera`                    |
 | `FILE_STORAGE_MINIO_SECRET_KEY`  | `FILE_STORAGE_TARGET` is `minio`                   |
 
-At startup the service checks whether any of these is unset, empty, or still equal to its default. For `MDL_ISSUER_PRIVATE_KEY`, any JWK containing the default private key (`d`) counts as the default, regardless of formatting, member order or `kid`:
+At startup the service checks whether any of these is unset, empty, or still equal to its default (for `AGENT_WALLET_KEY`, also `<AGENT_LABEL>-wallet-key`). For `MDL_ISSUER_PRIVATE_KEY`, any JWK containing the default private key (`d`) counts as the default, regardless of formatting, member order or `kid`:
 
 - when `NODE_ENV` is unset, empty, `development` or `test` (case-insensitive, surrounding whitespace ignored), a warning naming the affected variables is logged and the service starts (local development and tests);
 - with any other `NODE_ENV` value, including `production` in any casing, typos such as `prod`, or custom names such as `staging`, the service **refuses to start** and lists the variables that must be set.
@@ -281,6 +282,7 @@ The agent exposes three separate ports — REST/Swagger uses `EXPRESS_PORT`, DID
 | Variable                               | Default                                       | Description                                                              |
 | -------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------ |
 | `AGENT_LABEL`                          | `Heka`                                        | Label advertised by the agent (also used as the wallet store ID prefix). |
+| `AGENT_WALLET_KEY`                     | `<AGENT_LABEL>-wallet-key`                    | Key of the agent's wallet store (below).                                 |
 | `AGENT_HTTP_PORT`                      | `3001`                                        | DIDComm HTTP transport port.                                             |
 | `AGENT_WS_PORT`                        | `3002`                                        | DIDComm WebSocket transport port.                                        |
 | `AGENT_OID4VC_PORT`                    | `3003`                                        | OpenID4VCI / OpenID4VP endpoint port.                                    |
@@ -288,6 +290,8 @@ The agent exposes three separate ports — REST/Swagger uses `EXPRESS_PORT`, DID
 | `AGENT_WS_ENDPOINT`                    | `ws://${EXPRESS_HOST}:${AGENT_WS_PORT}`       | Public DIDComm WebSocket URL advertised externally.                      |
 | `AGENT_OID4VCI_ENDPOINT`               | `http://${EXPRESS_HOST}:${AGENT_OID4VC_PORT}` | Public OID4VCI base URL advertised externally.                           |
 | `AGENT_AUTO_ACCEPT_MEDIATION_REQUESTS` | `true`                                        | Auto-accept incoming mediation requests.                                 |
+
+Set `AGENT_WALLET_KEY` before the first start: the wallet store opens only with the key it was created with. A store created without it has the key `<AGENT_LABEL>-wallet-key` (`Heka-wallet-key` by default): development keeps opening it, but production refuses that key, so create a production store with `AGENT_WALLET_KEY` set.
 
 ### Persistence (PostgreSQL)
 

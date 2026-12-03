@@ -41,6 +41,7 @@ services:
       # The wallets live in the same Postgres as the app data, so both use its one password.
       MIKRO_ORM_PASSWORD: ${MIKRO_ORM_PASSWORD:?set MIKRO_ORM_PASSWORD in .env, see .env.example}
       WALLET_POSTGRES_PASSWORD: ${MIKRO_ORM_PASSWORD:?set MIKRO_ORM_PASSWORD in .env, see .env.example}
+      AGENT_WALLET_KEY: ${AGENT_WALLET_KEY:-}
       EXPRESS_PORT: ${EXPRESS_PORT:-3000}
       # Public base URL of the REST API (status-list credential and revocation tails URLs).
       APP_ENDPOINT: ${APP_ENDPOINT:-http://localhost:${EXPRESS_PORT:-3000}}

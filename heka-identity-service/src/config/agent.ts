@@ -15,7 +15,7 @@ import { AriesCredentialFormat, ProtocolType } from 'common/types'
 
 import { CredentialsConfiguration } from './credential-configuration'
 import { FileSystemConfig } from './file-storage'
-import { INSECURE_DEFAULTS, normalizeHexPrivateKey, parseDidMethods } from './insecure-defaults'
+import { INSECURE_DEFAULTS, normalizeHexPrivateKey, parseDidMethods, walletKeyFromLabel } from './insecure-defaults'
 
 export default registerAs('agent', () => {
   const label = process.env.AGENT_LABEL ?? 'Heka'
@@ -64,6 +64,8 @@ export default registerAs('agent', () => {
   const walletPostgresPort = process.env.WALLET_POSTGRES_PORT ? parseInt(process.env.WALLET_POSTGRES_PORT, 10) : 5432
   const walletPostgresUser = process.env.WALLET_POSTGRES_USER ?? 'heka'
   const walletPostgresPass = process.env.WALLET_POSTGRES_PASSWORD ?? INSECURE_DEFAULTS.WALLET_POSTGRES_PASSWORD
+  // Unset, the key is derived from the label, which keeps stores created without it opening
+  const walletKey = process.env.AGENT_WALLET_KEY || walletKeyFromLabel(label)
 
   // Public endpoints advertised to wallets and DIDComm peers. For anything
   // beyond a same-host setup, set the AGENT_*_ENDPOINT variables in .env
@@ -123,7 +125,7 @@ export default registerAs('agent', () => {
 
   const askarStoreConfig: AskarModuleConfigStoreOptions = {
     id: `${label}-wallet-id`,
-    key: `${label}-wallet-key`,
+    key: walletKey,
     database: {
       type: 'postgres',
       config: {

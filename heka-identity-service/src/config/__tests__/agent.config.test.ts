@@ -42,3 +42,42 @@ describe('agent config: Indy-Besu endorser key', () => {
     expect(() => agentConfig()).not.toThrow()
   })
 })
+
+describe('agent config: Askar store key', () => {
+  let originalEnv: NodeJS.ProcessEnv
+
+  beforeEach(() => {
+    originalEnv = { ...process.env }
+    delete process.env.AGENT_LABEL
+    delete process.env.AGENT_WALLET_KEY
+  })
+
+  afterEach(() => {
+    process.env = originalEnv
+  })
+
+  it('opens the store with AGENT_WALLET_KEY', () => {
+    process.env.AGENT_LABEL = 'Custom'
+    process.env.AGENT_WALLET_KEY = 'configured-wallet-key'
+
+    const { askarStoreConfig } = agentConfig()
+
+    expect(askarStoreConfig.key).toBe('configured-wallet-key')
+    expect(askarStoreConfig.id).toBe('Custom-wallet-id')
+    // Askar's default key derivation, Argon2i
+    expect(askarStoreConfig.keyDerivationMethod).toBeUndefined()
+  })
+
+  it.each([
+    ['unset', undefined],
+    ['empty', ''],
+  ])('derives the key from the label when AGENT_WALLET_KEY is %s', (_label, value) => {
+    if (value !== undefined) process.env.AGENT_WALLET_KEY = value
+
+    expect(agentConfig().askarStoreConfig.key).toBe('Heka-wallet-key')
+    expect(agentConfig().askarStoreConfig.key).toBe(INSECURE_DEFAULTS.AGENT_WALLET_KEY)
+
+    process.env.AGENT_LABEL = 'Custom'
+    expect(agentConfig().askarStoreConfig.key).toBe('Custom-wallet-key')
+  })
+})

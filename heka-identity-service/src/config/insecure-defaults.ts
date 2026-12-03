@@ -10,6 +10,8 @@ import { Logger } from '@nestjs/common'
 export const INSECURE_DEFAULTS = {
   MIKRO_ORM_PASSWORD: 'heka1',
   WALLET_POSTGRES_PASSWORD: 'heka1',
+  // The key `agent.ts` derives from the default `AGENT_LABEL` when `AGENT_WALLET_KEY` is unset
+  AGENT_WALLET_KEY: 'Heka-wallet-key',
   INDY_ENDORSER_SEED: 'afjdemoverysecure000000000000002',
   INDY_BESU_ENDORSER_PRIVATE_KEY: 'c87509a1c067bbde78beb793e6fa76530b6382a4c0241e5e4a9ec0a0f44dc0d3',
   HEDERA_OPERATOR_KEY:
@@ -30,11 +32,12 @@ export function parseDidMethods(env: Record<string, unknown>): string[] {
 
 // Variables checked for every deployment. mDL issuance (`mso_mdoc`) is always enabled via
 // `credentialsConfiguration` in `agent.ts` and the Askar wallet always uses PostgreSQL,
-// so the mDL issuer key and the wallet DB password are unconditional as well.
+// so the mDL issuer key, the wallet DB password and the wallet store key are unconditional as well.
 // There is no token-signing secret: access tokens are verified against the OIDC provider's public keys.
 const UNCONDITIONAL: InsecureDefaultName[] = [
   'MIKRO_ORM_PASSWORD',
   'WALLET_POSTGRES_PASSWORD',
+  'AGENT_WALLET_KEY',
   'MDL_ISSUER_PRIVATE_KEY',
 ]
 
@@ -71,12 +74,21 @@ export function normalizeHexPrivateKey(value: string): string | undefined {
   return /^[0-9a-f]{64}$/.test(hex) ? hex : undefined
 }
 
+/** The Askar store key `agent.ts` uses when `AGENT_WALLET_KEY` is unset. */
+export function walletKeyFromLabel(label: string): string {
+  return `${label}-wallet-key`
+}
+
 function isInsecure(env: Record<string, unknown>, name: InsecureDefaultName): boolean {
   const value = env[name]
   if (value === undefined || value === '' || value === INSECURE_DEFAULTS[name]) return true
   // The key is consumed normalised (see `agent.ts`), so `0x`, upper case or a trailing newline is still the default
   if (name === 'INDY_BESU_ENDORSER_PRIVATE_KEY' && typeof value === 'string') {
     return normalizeHexPrivateKey(value) === INSECURE_DEFAULTS[name]
+  }
+  // The key derived from a custom label is as guessable as the default label's, which the check above covers
+  if (name === 'AGENT_WALLET_KEY') {
+    return typeof env.AGENT_LABEL === 'string' && value === walletKeyFromLabel(env.AGENT_LABEL)
   }
   return name === 'MDL_ISSUER_PRIVATE_KEY' && isDefaultMdlIssuerKey(value)
 }
