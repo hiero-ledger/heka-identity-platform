@@ -7,7 +7,7 @@ import {
   LegacyIndyDidCommCredentialFormatService,
   LegacyIndyDidCommProofFormatService,
 } from '@credo-ts/anoncreds'
-import { AskarModule } from '@credo-ts/askar'
+import { AskarModule, AskarMultiWalletDatabaseScheme } from '@credo-ts/askar'
 import {
   CacheModule,
   DidRegistrar,
@@ -129,6 +129,8 @@ function getTenantModulesMap(appConfig: ConfigType<typeof AppConfig>, agencyConf
     askar: new AskarModule({
       askar: NativeAskar.instance,
       store: agencyConfig.askarStoreConfig,
+      // Tenant wallets become profiles in the root store's database; Credo's default creates a database per wallet
+      multiWalletDatabaseScheme: AskarMultiWalletDatabaseScheme.ProfilePerWallet,
     }),
     openid4vc: new OpenId4VcModule({
       app: agencyConfig.oidConfig.app,

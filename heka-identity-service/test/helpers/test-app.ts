@@ -83,10 +83,14 @@ export async function startTestApp(options: TestAppOptions = {}): Promise<INestA
     .overrideProvider(AGENT_MODULES_TOKEN)
     .useFactory({
       factory: (appConfig: ConfigType<typeof AppConfig>, agencyConfig: ConfigType<typeof AgentConfig>) => {
+        const agencyModules = getAgencyModulesMap(appConfig, agencyConfig)
+
         return {
-          ...getAgencyModulesMap(appConfig, agencyConfig),
+          ...agencyModules,
+          // The service's wallet scheme, with a store of its own in the test database
           askar: new AskarModule({
             askar: NativeAskar.instance,
+            multiWalletDatabaseScheme: agencyModules.askar.config.multiWalletDatabaseScheme,
             store: {
               id: storeId,
               key: storeId,
