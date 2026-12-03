@@ -17,7 +17,7 @@ The web UI shows the offer as a QR code with the transaction code, for a mobile 
 The credential is issued by an organization: the wallet of `CONTRIBUTOR_ISSUER_ORG_ID`, signing with `CONTRIBUTOR_ISSUER_DID`. An OrgAdmin of that organization sets it up through the normal web UI or the API:
 
 1. sign in once, which creates the organization's wallet;
-2. create a DID (`did:hedera`, `did:indybesu` or `did:key`) with its OpenID4VC issuer, for example with `POST /prepare-wallet`;
+2. create a DID (`did:hedera`, `did:indybesu` or `did:key`) with its OpenID4VC issuer, for example with `POST /prepare-wallet`. The issuer's DID must be an active DID the organization's wallet created; an issuer for any other DID is refused with `422`;
 3. set `CONTRIBUTOR_ISSUER_ORG_ID` and `CONTRIBUTOR_ISSUER_DID` (that DID) and restart the service. With the feature enabled, the service refuses to start without them, so steps 1 and 2 run while it is still off;
 4. set the issuer name and logo that wallets show (self-declared): preparing the wallet takes them from the OrgAdmin's profile, so set them on the web UI's Profile page (`PATCH /user`), which rewrites the display of every issuer in the organization's wallet, or for this DID's issuer alone with `PUT /openid4vc/issuer/{issuerId}` (the issuer id is the DID) and `"action": "replace"` (without `action`, the display is emptied);
 5. create a schema named `GitHub Contributor` with exactly the fields `githubAccountId`, `githubUsername`, `gpgFingerprint` and `verifiedAt` (`POST /v2/schemas`);

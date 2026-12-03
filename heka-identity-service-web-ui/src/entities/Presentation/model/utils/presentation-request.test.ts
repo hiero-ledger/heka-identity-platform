@@ -218,14 +218,16 @@ describe('buildOpenIdPresentationRequest — DC API (DCQL)', () => {
     ]);
   });
 
-  it('throws for formats not expressible in DCQL (e.g. jwt_vc_json)', () => {
+  it('throws for formats it does not request with DCQL (e.g. jwt_vc_json)', () => {
     expect(() =>
       buildOpenIdPresentationRequest({
         ...baseParams,
         format: Openid4CredentialFormat.JwtJson,
         useDcApi: true,
       }),
-    ).toThrow(/only mso_mdoc and SD-JWT VC/);
+    ).toThrow(
+      /Only mso_mdoc and SD-JWT VC credentials are requested with DCQL/,
+    );
   });
 
   it('embeds expectedOrigins when provided (signed-request origin binding)', () => {

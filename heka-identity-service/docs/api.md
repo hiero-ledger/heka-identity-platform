@@ -76,7 +76,7 @@ Every SD-JWT VC issued over OID4VCI carries an always-disclosed `status` claim (
 
 Once an OID4VP verification session is `ResponseVerified`, `GET /openid4vc/verification-session/:id` (and `POST /openid4vc/verification-session/:id/verify` for the DC API) returns:
 
-- `sharedAttributes` — the disclosed claims of the first presented credential;
+- `sharedAttributes` — the disclosed claims of the first presented credential, without an SD-JWT VC's `iss`, `vct`, `cnf`, `iat` and `status`;
 - `presentedCredentials` — one entry per presented credential, in the order of the response: `format` (`dc+sd-jwt`, `jwt_vc`, `mso_mdoc`), `credentialQueryId` (DCQL only), `issuer` (an SD-JWT VC's `iss`, a W3C credential's issuer id), and `vct` (SD-JWT VC), `types` (W3C) or `docType` (mDoc). mDoc entries have no `issuer`: an mDoc is signed with an X.509 certificate, which is checked against the verifier's trusted certificates. Only SD-JWT VCs, W3C JWT credentials (VC Data Model 1.1) and mDocs get entries; presentations in other formats (`ldp_vp`, VC Data Model 2.0) are left out.
 
 The service verifies the presentation (signatures, holder binding, validity period and, for SD-JWT VCs, the token status list), not whether you trust its issuer: anyone can register a schema with the same name in their own organization and issue themselves a lookalike credential. Check `issuer` and `vct` (or `types`) before relying on `sharedAttributes`. The list call (`GET /openid4vc/verification-session`) returns neither field.
@@ -226,7 +226,7 @@ Five kinds of notification are emitted:
 
 - `type`: `OpenId4VcVerifier.VerificationSessionStateChanged` (Credo event type)
 - `previousState`: the state before the change, `null` for a new session
-- `verificationSession`: the session as `GET /openid4vc/verification-session/:id` returns it, without the presentation: `authorizationResponsePayload` and `sharedAttributes` come only from the GET route. `state` is `RequestCreated` / `RequestUriRetrieved` / `ResponseVerified` / `Error`; a session in `Error` carries the reason in `errorMessage`.
+- `verificationSession`: the session as `GET /openid4vc/verification-session/:id` returns it, without the presentation: `authorizationResponsePayload`, `sharedAttributes` and `presentedCredentials` come only from the GET route. `state` is `RequestCreated` / `RequestUriRetrieved` / `ResponseVerified` / `Error`; a session in `Error` carries the reason in `errorMessage`.
 
   ```json
   {
