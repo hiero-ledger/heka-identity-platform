@@ -113,6 +113,8 @@ describe('OpenId4VcVerificationSessionService', () => {
       expect(result.id).toBe('vs-1')
       expect(result.publicVerifierId).toBe('verifier-1')
       expect(result.sharedAttributes).toBeUndefined()
+      expect(result.presentedCredentials).toBeUndefined()
+      expect(mockGetVerifiedAuthorizationResponse).not.toHaveBeenCalled()
     })
 
     test('should extract attributes from sd-jwt presentation when state is ResponseVerified', async () => {
@@ -124,6 +126,7 @@ describe('OpenId4VcVerificationSessionService', () => {
             {
               claimFormat: 'dc+sd-jwt',
               header: { typ: 'vc+sd-jwt' },
+              payload: { vct: 'https://example.com/vct', iss: 'did:key:z6Mk1234' },
               prettyClaims: {
                 vct: 'https://example.com/vct',
                 cnf: {},
@@ -153,6 +156,7 @@ describe('OpenId4VcVerificationSessionService', () => {
           presentations: [
             {
               jwt: { header: { typ: 'JWT' } },
+              claimFormat: 'jwt_vp',
               presentation: {
                 verifiableCredential: [
                   {
@@ -210,6 +214,7 @@ describe('OpenId4VcVerificationSessionService', () => {
               {
                 claimFormat: 'dc+sd-jwt',
                 header: { typ: 'vc+sd-jwt' },
+                payload: { vct: 'https://example.com/vct', iss: 'did:key:z6Mk1234' },
                 prettyClaims: {
                   vct: 'https://example.com/vct',
                   cnf: {},
@@ -241,6 +246,182 @@ describe('OpenId4VcVerificationSessionService', () => {
       await expect(service.getVerificationSession(tenantAgent, 'vs-1')).rejects.toThrow(InternalServerErrorException)
       expect(mockGetById).toHaveBeenCalledWith(expect.anything(), 'vs-1')
       expect(mockGetVerifiedAuthorizationResponse).toHaveBeenCalledWith('vs-1')
+    })
+  })
+
+  describe('getVerificationSession: presentedCredentials', () => {
+    const sdJwtPresentation = (iss: string, vct: string, claims: Record<string, unknown>) => ({
+      claimFormat: 'dc+sd-jwt',
+      header: { typ: 'dc+sd-jwt' },
+      payload: { iss, vct, cnf: {}, iat: 123456, _sd: ['digest'] },
+      prettyClaims: { iss, vct, cnf: {}, iat: 123456, ...claims },
+    })
+    const jwtVcPresentation = (
+      credentials: Array<{ issuerId: string; type: string[]; claims: Record<string, unknown> }>,
+    ) => ({
+      jwt: { header: { typ: 'JWT' } },
+      claimFormat: 'jwt_vp',
+      presentation: {
+        verifiableCredential: credentials.map(({ issuerId, type, claims }) => ({
+          claimFormat: 'jwt_vc',
+          issuerId,
+          type,
+          credentialSubject: { claims },
+        })),
+      },
+    })
+    const mdocPresentation = {
+      claimFormat: 'mso_mdoc',
+      issuerClaims: {
+        'org.iso.18013.5.1.mDL': { 'org.iso.18013.5.1': { given_name: 'Alice', family_name: 'Smith' } },
+      },
+    }
+
+    const getVerified = async (verifiedAuthorizationResponse: Record<string, unknown>) => {
+      mockGetById.mockResolvedValue(makeSessionRecord({ state: OpenId4VcVerificationSessionState.ResponseVerified }))
+      mockGetVerifiedAuthorizationResponse.mockResolvedValue(verifiedAuthorizationResponse)
+      const result = await service.getVerificationSession(tenantAgent, 'vs-1')
+      // The attributes and the credentials come from one read of the verified response
+      expect(mockGetVerifiedAuthorizationResponse).toHaveBeenCalledTimes(1)
+      return result
+    }
+
+    test('an SD-JWT VC: issuer and vct from the signed payload, and the claim format', async () => {
+      const result = await getVerified({
+        presentationExchange: {
+          presentations: [
+            sdJwtPresentation('did:key:z6MkIssuer', 'https://example.com/GitHubContributor', {
+              login: 'octocat',
+              // Differ from the payload, so that the test shows which one is read
+              iss: 'did:key:z6MkNotTheSigner',
+              vct: 'https://example.com/Lookalike',
+            }),
+          ],
+        },
+      })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'dc+sd-jwt', issuer: 'did:key:z6MkIssuer', vct: 'https://example.com/GitHubContributor' },
+      ])
+      expect(result.sharedAttributes).toEqual({ login: 'octocat' })
+    })
+
+    test('a W3C JWT VP without a typ header', async () => {
+      const presentation = {
+        ...jwtVcPresentation([
+          { issuerId: 'did:key:z6MkIssuerA', type: ['VerifiableCredential', 'Membership'], claims: { member: 'yes' } },
+        ]),
+        jwt: { header: {} },
+      }
+
+      const result = await getVerified({ presentationExchange: { presentations: [presentation] } })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'jwt_vc', issuer: 'did:key:z6MkIssuerA', types: ['VerifiableCredential', 'Membership'] },
+      ])
+      expect(result.sharedAttributes).toEqual({ member: 'yes' })
+    })
+
+    test('a W3C JWT VP with two credentials: one entry per credential, with issuer and types', async () => {
+      const result = await getVerified({
+        presentationExchange: {
+          presentations: [
+            jwtVcPresentation([
+              {
+                issuerId: 'did:key:z6MkIssuerA',
+                type: ['VerifiableCredential', 'Membership'],
+                claims: { member: 'yes' },
+              },
+              {
+                issuerId: 'did:web:issuer-b.example',
+                type: ['VerifiableCredential', 'Employment'],
+                claims: { employer: 'ACME' },
+              },
+            ]),
+          ],
+        },
+      })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'jwt_vc', issuer: 'did:key:z6MkIssuerA', types: ['VerifiableCredential', 'Membership'] },
+        { format: 'jwt_vc', issuer: 'did:web:issuer-b.example', types: ['VerifiableCredential', 'Employment'] },
+      ])
+      // Unchanged: the first credential's claims
+      expect(result.sharedAttributes).toEqual({ member: 'yes' })
+    })
+
+    test('an mdoc: docType and claim format, no issuer', async () => {
+      const result = await getVerified({ presentationExchange: { presentations: [mdocPresentation] } })
+
+      expect(result.presentedCredentials).toEqual([{ format: 'mso_mdoc', docType: 'org.iso.18013.5.1.mDL' }])
+      expect(result.sharedAttributes).toEqual({ given_name: 'Alice', family_name: 'Smith' })
+    })
+
+    test('DCQL with two query ids: every presentation of every query, in order, with its query id', async () => {
+      const result = await getVerified({
+        presentationExchange: undefined,
+        dcql: {
+          presentations: {
+            contributor: [
+              sdJwtPresentation('did:key:z6MkIssuer', 'https://example.com/GitHubContributor', { login: 'octocat' }),
+              sdJwtPresentation('did:key:z6MkOther', 'https://example.com/GitHubContributor', { login: 'hubot' }),
+            ],
+            licence: [mdocPresentation],
+          },
+        },
+      })
+
+      expect(result.presentedCredentials).toEqual([
+        {
+          credentialQueryId: 'contributor',
+          format: 'dc+sd-jwt',
+          issuer: 'did:key:z6MkIssuer',
+          vct: 'https://example.com/GitHubContributor',
+        },
+        {
+          credentialQueryId: 'contributor',
+          format: 'dc+sd-jwt',
+          issuer: 'did:key:z6MkOther',
+          vct: 'https://example.com/GitHubContributor',
+        },
+        { credentialQueryId: 'licence', format: 'mso_mdoc', docType: 'org.iso.18013.5.1.mDL' },
+      ])
+      // Unchanged: the attributes of the first query's first presentation only
+      expect(result.sharedAttributes).toEqual({ login: 'octocat' })
+    })
+
+    test('Presentation Exchange: every presentation, in order, without a query id', async () => {
+      const result = await getVerified({
+        presentationExchange: {
+          presentations: [
+            sdJwtPresentation('did:key:z6MkIssuer', 'https://example.com/GitHubContributor', { login: 'octocat' }),
+            mdocPresentation,
+          ],
+        },
+      })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'dc+sd-jwt', issuer: 'did:key:z6MkIssuer', vct: 'https://example.com/GitHubContributor' },
+        { format: 'mso_mdoc', docType: 'org.iso.18013.5.1.mDL' },
+      ])
+      expect(result.sharedAttributes).toEqual({ login: 'octocat' })
+    })
+
+    test('a presentation of another format is skipped, not thrown', async () => {
+      const result = await getVerified({
+        presentationExchange: {
+          presentations: [
+            { claimFormat: 'ldp_vp', presentation: {} },
+            sdJwtPresentation('did:key:z6MkIssuer', 'https://example.com/GitHubContributor', { login: 'octocat' }),
+          ],
+        },
+      })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'dc+sd-jwt', issuer: 'did:key:z6MkIssuer', vct: 'https://example.com/GitHubContributor' },
+      ])
+      // As before: no attributes from a first presentation of another format
+      expect(result.sharedAttributes).toBeUndefined()
     })
   })
 
@@ -683,6 +864,7 @@ describe('OpenId4VcVerificationSessionService', () => {
             {
               claimFormat: 'dc+sd-jwt',
               header: { typ: 'vc+sd-jwt' },
+              payload: { vct: 'https://example.com/vct', iss: 'did:key:z6Mk1234' },
               prettyClaims: {
                 vct: 'https://example.com/vct',
                 cnf: {},
@@ -707,9 +889,13 @@ describe('OpenId4VcVerificationSessionService', () => {
         authorizationResponse: { vp_token: 'tok' },
         origin: 'https://verifier.example.com',
       })
+      expect(mockGetVerifiedAuthorizationResponse).toHaveBeenCalledTimes(1)
       expect(mockGetVerifiedAuthorizationResponse).toHaveBeenCalledWith('vs-1')
       expect(result.state).toBe(OpenId4VcVerificationSessionState.ResponseVerified)
       expect(result.sharedAttributes).toEqual({ age_over_18: true })
+      expect(result.presentedCredentials).toEqual([
+        { format: 'dc+sd-jwt', issuer: 'did:key:z6Mk1234', vct: 'https://example.com/vct' },
+      ])
     })
 
     test('should not resolve attributes when the response is not yet verified', async () => {
@@ -726,6 +912,7 @@ describe('OpenId4VcVerificationSessionService', () => {
 
       expect(mockGetVerifiedAuthorizationResponse).not.toHaveBeenCalled()
       expect(result.sharedAttributes).toBeUndefined()
+      expect(result.presentedCredentials).toBeUndefined()
     })
   })
 })
