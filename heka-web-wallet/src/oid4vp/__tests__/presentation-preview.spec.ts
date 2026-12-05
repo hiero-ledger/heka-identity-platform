@@ -119,7 +119,7 @@ describe('describePresentation', () => {
 
   it('does not let the request-supplied name stand in for the verifier', () => {
     const resolved = {
-      // Credo 0.7.4's effective client id for an OpenID4VP 1.0 request, prefix included
+      // Credo 0.7.5's effective client id for an OpenID4VP 1.0 request, prefix included
       verifier: {
         clientIdPrefix: 'decentralized_identifier',
         effectiveClientId: 'decentralized_identifier:did:key:z6Mkverifier',

@@ -150,7 +150,7 @@ function toStoredRecord(record: BaseRecord): StoredRecord {
 }
 
 /**
- * The semantics of Credo's InMemoryStorageService (tests/InMemoryStorageService.ts, v0.7.4): the
+ * The semantics of Credo's InMemoryStorageService (tests/InMemoryStorageService.ts, v0.7.5): the
  * simple keys must all match, and so must every $and part and at least one $or part. That service
  * throws on $not; here it negates its part, as Askar's WQL does.
  */
