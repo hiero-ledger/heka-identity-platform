@@ -226,7 +226,7 @@ Five kinds of notification are emitted:
 
 - `type`: `OpenId4VcVerifier.VerificationSessionStateChanged` (Credo event type)
 - `previousState`: the state before the change, `null` for a new session
-- `verificationSession`: the session as `GET /openid4vc/verification-session/:id` returns it, without the presentation: `authorizationResponsePayload`, `sharedAttributes` and `presentedCredentials` come only from the GET route. `state` is `RequestCreated` / `RequestUriRetrieved` / `ResponseVerified` / `Error`; a session in `Error` carries the reason in `errorMessage`.
+- `verificationSession`: the session as `GET /openid4vc/verification-session/:id` returns it, without `authorizationResponsePayload`, `sharedAttributes` and `presentedCredentials`: GET the session for them (a DC API `/verify` response also carries the last two). `state` is `RequestCreated` / `RequestUriRetrieved` / `ResponseVerified` / `Error`; a session in `Error` carries the reason in `errorMessage`.
 
   ```json
   {

@@ -218,7 +218,7 @@ describe('buildOpenIdPresentationRequest — DC API (DCQL)', () => {
     ]);
   });
 
-  it('throws for formats it does not request with DCQL (e.g. jwt_vc_json)', () => {
+  it('throws for formats the DC API option does not request (e.g. jwt_vc_json)', () => {
     expect(() =>
       buildOpenIdPresentationRequest({
         ...baseParams,
@@ -226,7 +226,7 @@ describe('buildOpenIdPresentationRequest — DC API (DCQL)', () => {
         useDcApi: true,
       }),
     ).toThrow(
-      /Only mso_mdoc and SD-JWT VC credentials are requested with DCQL/,
+      /The Digital Credentials API option requests only mso_mdoc and SD-JWT VC credentials/,
     );
   });
 
