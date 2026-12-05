@@ -1,6 +1,6 @@
 # Heka Web Wallet
 
-A browser extension (Chrome, Manifest V3) that receives, stores and presents verifiable credentials (SD-JWT VC) over OpenID4VC. Credo 0.7.4, the version the platform's services use, runs in the `wallet.html` extension page. The popup and the service worker stay free of Credo and read a credential summary from `chrome.storage.local`.
+A browser extension (Chrome, Manifest V3) that receives, stores and presents verifiable credentials (SD-JWT VC) over OpenID4VC. Credo 0.7.5, the version the platform's services use, runs in the `wallet.html` extension page. The popup and the service worker stay free of Credo and read a credential summary from `chrome.storage.local`.
 
 ## What it does
 

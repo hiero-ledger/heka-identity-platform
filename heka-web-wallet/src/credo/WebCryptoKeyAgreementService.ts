@@ -18,7 +18,7 @@ import {
 
 import { asBuffer, concatBytes } from './bytes'
 
-// The content encryption Credo 0.7.4's holder can pick for an OpenID4VP response, with the key
+// The content encryption Credo 0.7.5's holder can pick for an OpenID4VP response, with the key
 // length the Concat KDF derives for it. (Chrome has no 192-bit AES.)
 const CONTENT_ENCRYPTION_KEY_BITS = new Map([
   ['A128GCM', 128],
@@ -32,7 +32,7 @@ interface EphemeralKey {
 }
 
 /**
- * A create-key type that is a whole public JWK for key agreement. Credo 0.7.4 creates the
+ * A create-key type that is a whole public JWK for key agreement. Credo 0.7.5 creates the
  * ephemeral key of an encrypted OpenID4VP response with `createKey({ type: <verifier's JWK> })`,
  * and passes that type unparsed to `isOperationSupported` when it picks the backend
  * (KeyManagementApi.createKey). A holder signing key is created from `{ kty, crv }` only.
@@ -54,7 +54,7 @@ function isP256Jwk(jwk: unknown): jwk is { kty: 'EC'; crv: 'P-256'; x: string; y
  * `isOperationSupported` (isKeyAgreementKeyType).
  *
  * The keys live in memory only and are deleted when `encrypt` ends, successful or not, because
- * Credo 0.7.4's `deleteKey` goes to the default backend (docs/credo-in-the-browser.md).
+ * Credo 0.7.5's `deleteKey` goes to the default backend (docs/credo-in-the-browser.md).
  */
 export class WebCryptoKeyAgreementService implements KeyManagementService {
   public readonly backend = 'webcrypto-browser-ecdh'

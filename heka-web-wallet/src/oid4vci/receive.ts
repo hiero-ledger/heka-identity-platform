@@ -132,7 +132,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 /**
  * The binding options Credo derives from a credential configuration when it requests the
- * credential (OpenId4VciHolderService.getProofOfPossessionRequirements in 0.7.4), so that an offer
+ * credential (OpenId4VciHolderService.getProofOfPossessionRequirements in 0.7.5), so that an offer
  * this wallet cannot bind is refused before its code is redeemed.
  */
 function bindingOptionsFor(configuration: unknown, draftVersion: unknown): BindingOptions {

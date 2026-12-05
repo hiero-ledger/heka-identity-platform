@@ -19,7 +19,7 @@ async function createVerifier(): Promise<Verifier> {
   return { publicJwk: publicJwk as KmsJwkPublicEcdh, privateKey }
 }
 
-/** What Credo 0.7.4's JARM callback does (openid4vc shared/callbacks.mjs getOid4vcEncryptJweCallback). */
+/** What Credo 0.7.5's JARM callback does (openid4vc shared/callbacks.mjs getOid4vcEncryptJweCallback). */
 async function encryptLikeCredo(
   kms: WebCryptoKeyAgreementService,
   verifier: Verifier,
