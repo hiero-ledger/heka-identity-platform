@@ -157,7 +157,7 @@ describe('Token status list (SD-JWT VC revocation)', () => {
 
   /**
    * Present the stored SD-JWT VC to a Heka verifier (in a wallet of its own) over OID4VP (DCQL) and return the
-   * session's final state and presented credentials.
+   * session's final state, shared attributes and presented credentials.
    */
   async function presentToVerifier() {
     const authToken = await createAuthToken(uuid(), Role.User)
@@ -203,6 +203,7 @@ describe('Token status list (SD-JWT VC revocation)', () => {
     })
 
     let state: string | undefined
+    let sharedAttributes: unknown
     let presentedCredentials: unknown
     await waitUntil(
       async () => {
@@ -210,12 +211,13 @@ describe('Token status list (SD-JWT VC revocation)', () => {
           .get(`/openid4vc/verification-session/${sessionId}`)
           .auth(authToken, { type: 'bearer' })
         state = session.body.state as string
+        sharedAttributes = session.body.sharedAttributes
         presentedCredentials = session.body.presentedCredentials
         return state === 'ResponseVerified' || state === 'Error'
       },
       { message: 'Verification session did not finish' },
     )
-    return { serverStatus: accepted.serverResponse?.status, state, presentedCredentials }
+    return { serverStatus: accepted.serverResponse?.status, state, sharedAttributes, presentedCredentials }
   }
 
   test('an SD-JWT VC references a signed token status list; revocation invalidates it', async () => {
@@ -293,6 +295,8 @@ describe('Token status list (SD-JWT VC revocation)', () => {
     expect(presented.presentedCredentials).toEqual([
       { credentialQueryId: 'credential_1', format: 'dc+sd-jwt', issuer: issuerDid, vct: VCT },
     ])
+    // Without the credential's `status` reference, which describes the credential, not its subject
+    expect(presented.sharedAttributes).toEqual({ first_name: 'John' })
 
     expect((await getSession(issuerAuthToken, sessionId)).body).toMatchObject({ revocable: true, revoked: false })
 
@@ -305,8 +309,7 @@ describe('Token status list (SD-JWT VC revocation)', () => {
     expect(getListFromStatusListJWT(after.text).getStatus((reference.index + 1) % 100_000)).toBe(TokenStatus.Valid)
 
     expect((await getSession(issuerAuthToken, sessionId)).body).toMatchObject({ revocable: true, revoked: true })
-    // The list call reads the status too. (Filtered by issuer, not by state: in this test app the issuance
-    // session ends in `Error` after a successful credential request, which happens without status lists too.)
+    // The list call reads the status too
     const listed = await request(app)
       .get('/openid4vc/issuance-session')
       .query({ publicIssuerId: issuerDid })
