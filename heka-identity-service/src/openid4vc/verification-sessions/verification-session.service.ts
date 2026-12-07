@@ -210,7 +210,7 @@ export class OpenId4VcVerificationSessionService {
     presentation: VerifiablePresentation,
   ): Record<string, unknown> | undefined {
     if (OpenId4VcVerificationSessionService.isSdJwtPresentation(presentation)) {
-      const { vct, cnf, iss, iat, ...attributes } = presentation.prettyClaims
+      const { vct, cnf, iss, iat, status, ...attributes } = presentation.prettyClaims
       return attributes
     } else if (OpenId4VcVerificationSessionService.isJwtVcJsonPresentation(presentation)) {
       const credentialSubject =
