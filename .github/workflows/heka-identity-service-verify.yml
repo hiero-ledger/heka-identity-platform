@@ -75,6 +75,19 @@ jobs:
       - name: Run ESLint
         run: yarn lint-check
 
+      # On the fresh database, migration:up rewrites the snapshot when the migrated schema differs from it, and
+      # migration:check fails when the snapshot differs from the entities
+      - name: Check the migrations against the entities
+        env:
+          MIKRO_ORM_HOST: localhost
+          MIKRO_ORM_PORT: 5432
+          MIKRO_ORM_USER: heka
+          MIKRO_ORM_PASSWORD: heka1
+        run: |
+          yarn migration:up
+          git diff --exit-code -- migrations
+          yarn migration:check
+
       - name: Start Indy Besu node
         working-directory: .
         run: |

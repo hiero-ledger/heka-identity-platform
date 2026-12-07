@@ -22,6 +22,7 @@
     "lint-check": "eslint .",
     "format": "prettier --write .",
     "format-check": "prettier --check .",
+    "migration:check": "npx mikro-orm migration:check",
     "migration:create": "npx mikro-orm migration:create",
     "migration:up": "npx mikro-orm migration:up",
     "migration:down": "npx mikro-orm migration:down",

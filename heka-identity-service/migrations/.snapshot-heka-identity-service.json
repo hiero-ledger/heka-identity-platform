@@ -152,8 +152,7 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.user",
-          "updateRule": "cascade"
+          "referencedTableName": "public.user"
         }
       },
       "comment": null
@@ -377,8 +376,7 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.user",
-          "updateRule": "cascade"
+          "referencedTableName": "public.user"
         },
         "issuance_template_schema_id_foreign": {
           "columnNames": [
@@ -389,8 +387,7 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.schema",
-          "updateRule": "cascade"
+          "referencedTableName": "public.schema"
         }
       },
       "comment": null
@@ -512,8 +509,7 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.schema_field",
-          "updateRule": "cascade"
+          "referencedTableName": "public.schema_field"
         },
         "issuance_template_field_template_id_foreign": {
           "columnNames": [
@@ -524,8 +520,7 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.issuance_template",
-          "updateRule": "cascade"
+          "referencedTableName": "public.issuance_template"
         }
       },
       "comment": null
@@ -543,6 +538,23 @@
           "nullable": true,
           "unique": false,
           "length": 8,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "string"
+        },
+        "created_by_id": {
+          "name": "created_by_id",
+          "type": "varchar(255)",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": 255,
           "precision": null,
           "scale": null,
           "default": null,
@@ -652,23 +664,6 @@
           "collation": null,
           "enumItems": [],
           "mappedType": "string"
-        },
-        "created_by_id": {
-          "name": "created_by_id",
-          "type": "varchar(255)",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": 255,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "string"
         }
       },
       "indexes": [
@@ -696,18 +691,6 @@
       "checks": [],
       "triggers": [],
       "foreignKeys": {
-        "schema_owner_id_foreign": {
-          "columnNames": [
-            "owner_id"
-          ],
-          "constraintName": "schema_owner_id_foreign",
-          "localTableName": "public.schema",
-          "referencedColumnNames": [
-            "id"
-          ],
-          "referencedTableName": "public.wallet",
-          "updateRule": "cascade"
-        },
         "schema_created_by_id_foreign": {
           "columnNames": [
             "created_by_id"
@@ -717,8 +700,18 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.user",
-          "updateRule": "cascade"
+          "referencedTableName": "public.user"
+        },
+        "schema_owner_id_foreign": {
+          "columnNames": [
+            "owner_id"
+          ],
+          "constraintName": "schema_owner_id_foreign",
+          "localTableName": "public.schema",
+          "referencedColumnNames": [
+            "id"
+          ],
+          "referencedTableName": "public.wallet"
         }
       },
       "comment": null
@@ -830,8 +823,7 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.schema",
-          "updateRule": "cascade"
+          "referencedTableName": "public.schema"
         }
       },
       "comment": null
@@ -994,8 +986,273 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.schema",
-          "updateRule": "cascade"
+          "referencedTableName": "public.schema"
+        }
+      },
+      "comment": null
+    },
+    {
+      "name": "token_status_list",
+      "schema": "public",
+      "columns": {
+        "allocated_bitmap": {
+          "name": "allocated_bitmap",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "allocated_count": {
+          "name": "allocated_count",
+          "type": "int",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "integer"
+        },
+        "bits_per_status": {
+          "name": "bits_per_status",
+          "type": "int",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "integer"
+        },
+        "encoded_statuses": {
+          "name": "encoded_statuses",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "id": {
+          "name": "id",
+          "type": "varchar(255)",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": true,
+          "nullable": false,
+          "unique": false,
+          "length": 255,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "string"
+        },
+        "issuer": {
+          "name": "issuer",
+          "type": "varchar(255)",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": 255,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "string"
+        },
+        "owner_id": {
+          "name": "owner_id",
+          "type": "varchar(255)",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": 255,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "string"
+        },
+        "signer": {
+          "name": "signer",
+          "type": "jsonb",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "json"
+        },
+        "signer_key_id": {
+          "name": "signer_key_id",
+          "type": "varchar(255)",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": 255,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "string"
+        },
+        "size": {
+          "name": "size",
+          "type": "int",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "integer"
+        },
+        "tenant_context_id": {
+          "name": "tenant_context_id",
+          "type": "varchar(255)",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": 255,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "string"
+        },
+        "token": {
+          "name": "token",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "token_issued_at": {
+          "name": "token_issued_at",
+          "type": "timestamptz(6)",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "datetime"
+        }
+      },
+      "indexes": [
+        {
+          "columnNames": [
+            "id"
+          ],
+          "composite": false,
+          "constraint": true,
+          "keyName": "token_status_list_pkey",
+          "primary": true,
+          "unique": true
+        },
+        {
+          "columnNames": [
+            "tenant_context_id",
+            "signer_key_id"
+          ],
+          "composite": true,
+          "constraint": false,
+          "keyName": "token_status_list_tenant_context_id_signer_key_id_index",
+          "primary": false,
+          "unique": false
+        }
+      ],
+      "checks": [],
+      "triggers": [],
+      "foreignKeys": {
+        "token_status_list_owner_id_foreign": {
+          "columnNames": [
+            "owner_id"
+          ],
+          "constraintName": "token_status_list_owner_id_foreign",
+          "localTableName": "public.token_status_list",
+          "referencedColumnNames": [
+            "id"
+          ],
+          "referencedTableName": "public.user"
         }
       },
       "comment": null
@@ -1094,13 +1351,13 @@
         },
         "registered_at": {
           "name": "registered_at",
-          "type": "timestamptz(0)",
+          "type": "timestamptz(6)",
           "unsigned": false,
           "autoincrement": false,
           "primary": false,
           "nullable": true,
           "unique": false,
-          "length": null,
+          "length": 6,
           "precision": null,
           "scale": null,
           "default": null,
@@ -1454,8 +1711,7 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.user",
-          "updateRule": "cascade"
+          "referencedTableName": "public.user"
         },
         "verification_template_schema_id_foreign": {
           "columnNames": [
@@ -1466,8 +1722,7 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.schema",
-          "updateRule": "cascade"
+          "referencedTableName": "public.schema"
         }
       },
       "comment": null
@@ -1572,8 +1827,7 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.schema_field",
-          "updateRule": "cascade"
+          "referencedTableName": "public.schema_field"
         },
         "verification_template_field_template_id_foreign": {
           "columnNames": [
@@ -1584,8 +1838,7 @@
           "referencedColumnNames": [
             "id"
           ],
-          "referencedTableName": "public.verification_template",
-          "updateRule": "cascade"
+          "referencedTableName": "public.verification_template"
         }
       },
       "comment": null
@@ -1681,272 +1934,6 @@
       "checks": [],
       "triggers": [],
       "foreignKeys": {},
-      "comment": null
-    },
-    {
-      "name": "token_status_list",
-      "schema": "public",
-      "columns": {
-        "allocated_bitmap": {
-          "name": "allocated_bitmap",
-          "type": "text",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": null,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "text"
-        },
-        "allocated_count": {
-          "name": "allocated_count",
-          "type": "int",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": null,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "integer"
-        },
-        "bits_per_status": {
-          "name": "bits_per_status",
-          "type": "int",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": null,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "integer"
-        },
-        "encoded_statuses": {
-          "name": "encoded_statuses",
-          "type": "text",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": null,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "text"
-        },
-        "id": {
-          "name": "id",
-          "type": "varchar(255)",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": true,
-          "nullable": false,
-          "unique": false,
-          "length": 255,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "string"
-        },
-        "issuer": {
-          "name": "issuer",
-          "type": "varchar(255)",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": 255,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "string"
-        },
-        "owner_id": {
-          "name": "owner_id",
-          "type": "varchar(255)",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": 255,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "string"
-        },
-        "signer": {
-          "name": "signer",
-          "type": "jsonb",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": null,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "json"
-        },
-        "signer_key_id": {
-          "name": "signer_key_id",
-          "type": "varchar(255)",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": 255,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "string"
-        },
-        "size": {
-          "name": "size",
-          "type": "int",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": null,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "integer"
-        },
-        "tenant_context_id": {
-          "name": "tenant_context_id",
-          "type": "varchar(255)",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": 255,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "string"
-        },
-        "token": {
-          "name": "token",
-          "type": "text",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": true,
-          "unique": false,
-          "length": null,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "text"
-        },
-        "token_issued_at": {
-          "name": "token_issued_at",
-          "type": "timestamptz(6)",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": true,
-          "unique": false,
-          "length": 6,
-          "precision": null,
-          "scale": null,
-          "default": null,
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "datetime"
-        }
-      },
-      "indexes": [
-        {
-          "columnNames": [
-            "id"
-          ],
-          "composite": false,
-          "constraint": true,
-          "keyName": "token_status_list_pkey",
-          "primary": true,
-          "unique": true
-        },
-        {
-          "columnNames": [
-            "tenant_context_id",
-            "signer_key_id"
-          ],
-          "composite": true,
-          "constraint": false,
-          "keyName": "token_status_list_tenant_context_id_signer_key_id_index",
-          "primary": false,
-          "unique": false
-        }
-      ],
-      "checks": [],
-      "triggers": [],
-      "foreignKeys": {
-        "token_status_list_owner_id_foreign": {
-          "columnNames": [
-            "owner_id"
-          ],
-          "constraintName": "token_status_list_owner_id_foreign",
-          "localTableName": "public.token_status_list",
-          "referencedColumnNames": [
-            "id"
-          ],
-          "referencedTableName": "public.user"
-        }
-      },
       "comment": null
     }
   ],

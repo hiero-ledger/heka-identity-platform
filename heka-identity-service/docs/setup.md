@@ -121,6 +121,9 @@ yarn migration:pending
 # Generate a new migration as a diff between current DB and updated model
 yarn migration:create
 
+# Fail when the entities differ from the migrations' snapshot (CI runs it after migration:up on a fresh database)
+yarn migration:check
+
 # Drop schema and the migrations table
 yarn schema:drop -- --drop-migrations-table -r
 ```
