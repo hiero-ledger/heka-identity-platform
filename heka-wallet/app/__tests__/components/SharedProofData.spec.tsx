@@ -46,9 +46,11 @@ describe('SharedProofData', () => {
   it('stops loading and shows the error when credentials cannot be loaded', async () => {
     mockFunction(useCredentials).mockReturnValue({
       credentials: [],
+      unreadableRecords: [],
       isLoading: false,
       error: new Error('Failed'),
       isPartial: false,
+      reload: jest.fn(),
     })
 
     render(<SharedProofData record={record} />)
@@ -62,9 +64,11 @@ describe('SharedProofData', () => {
     const credentials = [{ id: 'credential-id' }] as never
     mockFunction(useCredentials).mockReturnValue({
       credentials,
+      unreadableRecords: [],
       isLoading: false,
       error: new Error('Storage unavailable'),
       isPartial: true,
+      reload: jest.fn(),
     })
     mockFunction(preparePresentationData).mockResolvedValue([{ shared: [{ name: 'degree', value: 'Bachelor' }] }])
 
@@ -77,7 +81,13 @@ describe('SharedProofData', () => {
   })
 
   it('stops loading when the wallet has no credentials', async () => {
-    mockFunction(useCredentials).mockReturnValue({ credentials: [], isLoading: false, isPartial: false })
+    mockFunction(useCredentials).mockReturnValue({
+      credentials: [],
+      unreadableRecords: [],
+      isLoading: false,
+      isPartial: false,
+      reload: jest.fn(),
+    })
     mockFunction(preparePresentationData).mockResolvedValue([])
 
     render(<SharedProofData record={record} />)
@@ -87,7 +97,13 @@ describe('SharedProofData', () => {
   })
 
   it('waits while credentials are loading', () => {
-    mockFunction(useCredentials).mockReturnValue({ credentials: [], isLoading: true, isPartial: false })
+    mockFunction(useCredentials).mockReturnValue({
+      credentials: [],
+      unreadableRecords: [],
+      isLoading: true,
+      isPartial: false,
+      reload: jest.fn(),
+    })
 
     render(<SharedProofData record={record} />)
 

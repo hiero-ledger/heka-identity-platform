@@ -379,7 +379,7 @@ export async function getAnoncredsCredentialDisplay(
   }
 }
 
-function findDisplay<Display extends { locale?: string }>(display?: Display[]): Display | undefined {
+export function findDisplay<Display extends { locale?: string }>(display?: Display[]): Display | undefined {
   if (!display) return undefined
 
   let item = display.find((d) => d.locale?.startsWith('en-'))

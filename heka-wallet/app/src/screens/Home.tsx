@@ -99,7 +99,7 @@ export const Home: React.FC<HomeProps> = () => {
 
   const navigation = useNavigation<StackNavigationProp<RootStackParams>>()
 
-  const { credentials, isLoading: isCredentialsLoading } = useCredentials(MAX_DISPLAYED_CREDENTIALS)
+  const { credentials, unreadableRecords, isLoading: isCredentialsLoading } = useCredentials(MAX_DISPLAYED_CREDENTIALS)
 
   const customNotification = notificationObj.customNotificationConfig
   const notifications = useNotifications()
@@ -171,7 +171,12 @@ export const Home: React.FC<HomeProps> = () => {
             containerStyle={{ paddingHorizontal: 0 }}
           />
         }
-        listFooterComponent={credentials.length === MAX_DISPLAYED_CREDENTIALS ? <AllCredentialsCard /> : null}
+        // Unreadable credentials are listed, and can be removed, only in the full list
+        listFooterComponent={
+          credentials.length === MAX_DISPLAYED_CREDENTIALS || unreadableRecords.length > 0 ? (
+            <AllCredentialsCard />
+          ) : null
+        }
       />
       <ItemsListCard
         title={t('Home.Notifications')}

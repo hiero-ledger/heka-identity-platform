@@ -62,10 +62,15 @@ export async function dcApiRegisterCredentials(
   try {
     const [mdocRecords, sdJwtVcRecords] = await Promise.all([agent.mdoc.getAll(), agent.sdJwtVc.getAll()])
 
-    const credentials = await Promise.all([
-      ...mdocRecords.map((record) => buildMdocCredentialItem(agent, record, resolvedLabels)),
-      ...sdJwtVcRecords.map((record) => buildSdJwtCredentialItem(agent, record, resolvedLabels)),
+    const credentialItems = await Promise.all([
+      ...mdocRecords.map((record) =>
+        skipUnreadable(agent, record, buildMdocCredentialItem(agent, record, resolvedLabels))
+      ),
+      ...sdJwtVcRecords.map((record) =>
+        skipUnreadable(agent, record, buildSdJwtCredentialItem(agent, record, resolvedLabels))
+      ),
     ])
+    const credentials = credentialItems.filter((item) => item !== undefined)
 
     agent.config.logger.trace('Registering credentials for the Digital Credentials API', {
       count: credentials.length,
@@ -76,6 +81,20 @@ export async function dcApiRegisterCredentials(
     agent.config.logger.error('Error registering credentials for the Digital Credentials API', {
       error: formatError(error),
     })
+  }
+}
+
+// A credential that can't be decoded is left out, so that it doesn't keep the others from being registered
+async function skipUnreadable(
+  agent: HekaWalletAgent,
+  record: CredentialRecord,
+  credentialItem: Promise<CredentialItem>
+): Promise<CredentialItem | undefined> {
+  try {
+    return await credentialItem
+  } catch (error) {
+    agent.config.logger.warn('DC API credential could not be read', { recordId: record.id, error: formatError(error) })
+    return undefined
   }
 }
 

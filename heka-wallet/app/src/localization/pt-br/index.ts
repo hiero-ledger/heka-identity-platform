@@ -186,6 +186,12 @@ const translation = {
     "AddCredential": "Adicionar credencial",
     "EmptyList": "Sua carteira está vazia.",
     "LoadFailed": "Algumas credenciais não puderam ser carregadas.",
+    "LoadFailedCount_one": "{{count}} credencial não pôde ser carregada.",
+    "LoadFailedCount_other": "{{count}} credenciais não puderam ser carregadas.",
+    "Unreadable": "Credencial ilegível",
+    "UnreadableHelp_one": "Esta carteira não consegue mais lê-la. Remova-a ou peça uma nova ao emissor.",
+    "UnreadableHelp_other": "Esta carteira não consegue mais lê-las. Remova-as ou peça novas aos emissores.",
+    "ReceivedOn": "recebida em {{date}}",
     "AddFirstCredential": "Adicione sua primeira credencial",
     "UnknownIssuer": "Emissor desconhecido",
     "UnknownVerifier": "Verificador desconhecido"
