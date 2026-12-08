@@ -1,16 +1,49 @@
-import { Screens as BifoldScreens, TOKENS, useServices, NotificationStackParams } from '@bifold/core'
+import {
+  BifoldError,
+  ButtonLocation,
+  EventTypes,
+  formatTime,
+  IconButton,
+  Screens as BifoldScreens,
+  ToastType,
+  TOKENS,
+  useServices,
+  NotificationStackParams,
+} from '@bifold/core'
 import { toImageSource } from '@bifold/core/src/utils/credential'
 import { HekaTheme, useHekaTheme } from '@heka-wallet/shared'
 import { useNavigation } from '@react-navigation/core'
 import { StackNavigationProp } from '@react-navigation/stack'
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FlatList, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { DeviceEventEmitter, FlatList, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import Toast from 'react-native-toast-message'
 
 import { CredentialRevokedBadge } from '../components/misc/CredentialRevokedBadge'
-import LoadingView from '../components/views/LoadingView'
-import { CredentialDisplay, useCredentials } from '../credentials'
+import ActionWarningModal, { ModalUsage } from '../components/modals/ActionWarningModal'
+import LoadingView, { LoaderModal } from '../components/views/LoadingView'
+import {
+  CredentialDisplay,
+  CredentialRecord,
+  findDisplay,
+  getOpenId4VcCredentialMetadata,
+  getOpenId4VcIssuerDisplay,
+  mapCredentialRecord,
+  useCredentialRecordHelpers,
+  useCredentials,
+} from '../credentials'
 import { useFloatingTabBarInset } from '../hooks/useFloatingTabBarInset'
+import { useHekaAgent } from '../utils/agent'
+
+// An unreadable record has no decoded content, so its entry names its format, keyed by Credo record type
+// (`CredentialRecord` is the DIDComm credential exchange record)
+const RECORD_FORMAT_LABELS: Record<CredentialRecord['type'], string> = {
+  MdocRecord: 'mdoc',
+  SdJwtVcRecord: 'SD-JWT VC',
+  W3cCredentialRecord: 'W3C VC',
+  W3cV2CredentialRecord: 'W3C VC',
+  CredentialRecord: 'AnonCreds',
+}
 
 const useStyles = ({
   IconSizes,
@@ -66,6 +99,18 @@ const useStyles = ({
       color: ColorPalette.semantic.error,
       paddingVertical: Spacing.sm,
     },
+    unreadableHelp: {
+      ...HekaTextTheme.bodySmall,
+      color: ColorPalette.grayscale.mediumGrey,
+      paddingBottom: Spacing.sm,
+    },
+    unreadableContainer: {
+      alignItems: 'center',
+    },
+    unreadableTextContainer: {
+      flex: 1,
+      gap: Spacing.xxxs,
+    },
   })
 
 interface CredentialRowProps {
@@ -101,6 +146,118 @@ export const CredentialRow: React.FC<CredentialRowProps> = ({ onPress, credentia
   )
 }
 
+// Names an unreadable credential from the OpenID4VC metadata stored alongside it, without decoding the credential
+function getStoredDisplay(record: CredentialRecord): { name?: string; issuerName?: string } {
+  const openId4VcMetadata = getOpenId4VcCredentialMetadata(record)
+  if (!openId4VcMetadata) return {}
+
+  return {
+    name: findDisplay(openId4VcMetadata.credential.display)?.name,
+    issuerName: getOpenId4VcIssuerDisplay(openId4VcMetadata).name,
+  }
+}
+
+interface UnreadableCredentialRowProps {
+  record: CredentialRecord
+  onReadable: () => void
+}
+
+const UnreadableCredentialRow: React.FC<UnreadableCredentialRowProps> = ({ record, onReadable }) => {
+  const { t } = useTranslation()
+
+  const theme = useHekaTheme()
+  const styles = useStyles(theme)
+
+  const { agent } = useHekaAgent()
+  const { removeCredentialRecord } = useCredentialRecordHelpers()
+
+  const [connectionLabel, setConnectionLabel] = useState<string>()
+  const [isRemoveModalDisplayed, setIsRemoveModalDisplayed] = useState(false)
+  const [isLoading, setIsLoading] = useState(false)
+
+  // A DIDComm credential has no stored display metadata: the issuer connection's label is the best name available
+  useEffect(() => {
+    if (!agent || record.type !== 'CredentialRecord' || !record.connectionId) return
+
+    let isCurrent = true
+    agent.didcomm.connections
+      .findById(record.connectionId)
+      .then((connection) => {
+        if (isCurrent) setConnectionLabel(connection?.alias ?? connection?.theirLabel)
+      })
+      // Without the label the entry keeps its generic name
+      .catch(() => undefined)
+    return () => {
+      isCurrent = false
+    }
+  }, [agent, record])
+
+  const { name, issuerName = connectionLabel } = getStoredDisplay(record)
+  const details = [
+    issuerName,
+    RECORD_FORMAT_LABELS[record.type],
+    t('Credentials.ReceivedOn', { date: formatTime(record.createdAt, { shortMonth: true }) }),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  const onRemovePress = async () => {
+    if (!agent) return
+
+    setIsLoading(true)
+    const isReadable = await mapCredentialRecord(record, agent).then(
+      () => true,
+      () => false
+    )
+    setIsLoading(false)
+
+    // A record that maps now (its load may have failed only because storage could not be read) is listed again
+    if (isReadable) {
+      onReadable()
+    } else {
+      setIsRemoveModalDisplayed(true)
+    }
+  }
+
+  const onRemove = async () => {
+    setIsRemoveModalDisplayed(false)
+    setIsLoading(true)
+    try {
+      await removeCredentialRecord(record)
+      Toast.show({ type: ToastType.Success, text1: t('CredentialDetails.CredentialRemoved') })
+    } catch (err: unknown) {
+      const error = new BifoldError(t('Error.Title1032'), t('Error.Message1032'), (err as Error)?.message ?? err, 1032)
+      DeviceEventEmitter.emit(EventTypes.ERROR_ADDED, error)
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  return (
+    <View style={[styles.container, styles.unreadableContainer]}>
+      <View style={styles.unreadableTextContainer}>
+        <Text style={styles.credentialName}>{name ?? t('Credentials.Unreadable')}</Text>
+        <Text style={styles.issuerName}>{details}</Text>
+      </View>
+      <IconButton
+        buttonLocation={ButtonLocation.Right}
+        accessibilityLabel={t('CredentialDetails.Remove')}
+        testID="RemoveUnreadableCredential"
+        onPress={onRemovePress}
+        icon="trash-can-outline"
+        iconTintColor={theme.ColorPalette.semantic.error}
+      />
+      <ActionWarningModal
+        usage={ModalUsage.CredentialRemove}
+        visible={isRemoveModalDisplayed}
+        onSubmit={onRemove}
+        onCancel={() => setIsRemoveModalDisplayed(false)}
+      />
+      {isLoading && <LoaderModal />}
+    </View>
+  )
+}
+
 export const CredentialList: React.FC = () => {
   const { t } = useTranslation()
 
@@ -115,9 +272,17 @@ export const CredentialList: React.FC = () => {
     TOKENS.COMPONENT_CRED_EMPTY_LIST,
   ])
 
-  const { credentials, isLoading, error } = useCredentials()
+  const { credentials, unreadableRecords, isLoading, error, reload } = useCredentials()
 
   const tabBarInset = useFloatingTabBarInset()
+
+  // Records of a provider that failed can't be counted, so the count is given only when nothing else failed
+  let loadFailedMessage: string | undefined
+  if (error) {
+    loadFailedMessage = t('Credentials.LoadFailed')
+  } else if (unreadableRecords.length > 0) {
+    loadFailedMessage = t('Credentials.LoadFailedCount', { count: unreadableRecords.length })
+  }
 
   return (
     <View style={{ flex: 1 }}>
@@ -139,10 +304,24 @@ export const CredentialList: React.FC = () => {
           />
         )}
         // A failed load is reported above whatever did load, never as an empty wallet
-        ListHeaderComponent={error ? <Text style={styles.loadError}>{t('Credentials.LoadFailed')}</Text> : null}
+        ListHeaderComponent={
+          loadFailedMessage ? (
+            <>
+              <Text style={styles.loadError}>{loadFailedMessage}</Text>
+              {unreadableRecords.length > 0 && (
+                <Text style={styles.unreadableHelp}>
+                  {t('Credentials.UnreadableHelp', { count: unreadableRecords.length })}
+                </Text>
+              )}
+              {unreadableRecords.map((record) => (
+                <UnreadableCredentialRow key={record.id} record={record} onReadable={reload} />
+              ))}
+            </>
+          ) : null
+        }
         ListEmptyComponent={() => {
           if (isLoading) return <LoadingView />
-          if (error) return null
+          if (loadFailedMessage) return null
           return <CredentialEmptyList message={t('Credentials.EmptyList')} />
         }}
       />
