@@ -52,4 +52,27 @@ describe('dcApiRegisterCredentials', () => {
       })
     )
   })
+
+  it('registers the other credentials when one cannot be read', async () => {
+    const error = new Error('Error decoding UnprotectedHeaders')
+    const unreadableRecord = {
+      id: 'unreadable-mdoc-record-id',
+      get firstCredential() {
+        throw error
+      },
+    }
+    mockFunction(mapCredentialRecord).mockResolvedValue({ display: { name: 'mDL', issuer: { name: 'DMV' } } } as never)
+    const agent = createAgent()
+    agent.mdoc.getAll.mockResolvedValue([unreadableRecord, mdocRecord])
+
+    await dcApiRegisterCredentials(agent as unknown as HekaWalletAgent)
+
+    expect(agent.config.logger.warn).toBeCalledWith('DC API credential could not be read', {
+      recordId: unreadableRecord.id,
+      error: error.stack,
+    })
+    expect(registerCredentials).toBeCalledWith(
+      expect.objectContaining({ credentials: [expect.objectContaining({ id: mdocRecord.id })] })
+    )
+  })
 })

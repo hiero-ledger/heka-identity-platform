@@ -186,6 +186,12 @@ const translation = {
     "AddCredential": "Add Credential",
     "EmptyList": "Your wallet is empty.",
     "LoadFailed": "Some credentials could not be loaded.",
+    "LoadFailedCount_one": "{{count}} credential could not be loaded.",
+    "LoadFailedCount_other": "{{count}} credentials could not be loaded.",
+    "Unreadable": "Unreadable credential",
+    "UnreadableHelp_one": "This wallet can't read it anymore. Remove it, or ask the issuer for a new one.",
+    "UnreadableHelp_other": "This wallet can't read them anymore. Remove them, or ask their issuers for new ones.",
+    "ReceivedOn": "received {{date}}",
     "AddFirstCredential": "Add your first credential",
     "UnknownIssuer": "Unknown issuer",
     "UnknownVerifier": "Unknown verifier"
