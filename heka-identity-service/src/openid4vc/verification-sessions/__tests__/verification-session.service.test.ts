@@ -148,6 +148,37 @@ describe('OpenId4VcVerificationSessionService', () => {
       expect(result.sharedAttributes).toEqual({ name: 'John Doe', age: 30 })
     })
 
+    test('should leave the status list reference of an sd-jwt out of the attributes, and keep exp and nbf', async () => {
+      mockGetById.mockResolvedValue(makeSessionRecord({ state: OpenId4VcVerificationSessionState.ResponseVerified }))
+
+      const status = { status_list: { idx: 7, uri: 'https://issuer.example/token-status-lists/list-1' } }
+      mockGetVerifiedAuthorizationResponse.mockResolvedValue({
+        presentationExchange: {
+          presentations: [
+            {
+              claimFormat: 'dc+sd-jwt',
+              header: { typ: 'dc+sd-jwt' },
+              payload: { vct: 'https://example.com/vct', iss: 'did:key:z6Mk1234', status },
+              prettyClaims: {
+                vct: 'https://example.com/vct',
+                cnf: {},
+                iss: 'did:key:z6Mk1234',
+                iat: 123456,
+                nbf: 123456,
+                exp: 223456,
+                status,
+                name: 'John Doe',
+              },
+            },
+          ],
+        },
+      })
+
+      const result = await service.getVerificationSession(tenantAgent, 'vs-1')
+
+      expect(result.sharedAttributes).toEqual({ name: 'John Doe', nbf: 123456, exp: 223456 })
+    })
+
     test('should extract attributes from jwt_vc_json presentation when state is ResponseVerified', async () => {
       mockGetById.mockResolvedValue(makeSessionRecord({ state: OpenId4VcVerificationSessionState.ResponseVerified }))
 
@@ -870,6 +901,7 @@ describe('OpenId4VcVerificationSessionService', () => {
                 cnf: {},
                 iss: 'did:key:z6Mk1234',
                 iat: 123456,
+                status: { status_list: { idx: 7, uri: 'https://issuer.example/token-status-lists/list-1' } },
                 age_over_18: true,
               },
             },

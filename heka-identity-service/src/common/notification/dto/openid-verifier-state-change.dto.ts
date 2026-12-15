@@ -6,11 +6,12 @@ import { OpenId4VcVerificationSessionRecordDto } from 'openid4vc/verification-se
 
 /**
  * The session as the GET routes show it, without the presentation: every user of the wallet gets the notification,
- * and the shared attributes need a read of the verified response. Clients GET the session for the presentation.
+ * and the shared attributes and presented credentials need a read of the verified response. Clients GET the session
+ * for the presentation.
  */
 export type VerificationSessionNotificationView = Omit<
   OpenId4VcVerificationSessionRecordDto,
-  'authorizationResponsePayload' | 'sharedAttributes'
+  'authorizationResponsePayload' | 'sharedAttributes' | 'presentedCredentials'
 >
 
 export class OpenidVerifierStateChangeDto {
@@ -23,6 +24,7 @@ export class OpenidVerifierStateChangeDto {
     const {
       authorizationResponsePayload: _authorizationResponsePayload,
       sharedAttributes: _sharedAttributes,
+      presentedCredentials: _presentedCredentials,
       ...session
     } = OpenId4VcVerificationSessionRecordDto.fromOpenId4VcVerificationSessionRecord(verificationSession)
     this.type = event.type

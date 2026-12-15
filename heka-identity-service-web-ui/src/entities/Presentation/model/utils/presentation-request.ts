@@ -139,7 +139,7 @@ const buildDcqlQuery = ({
       };
     default:
       throw new Error(
-        `The Digital Credentials API flow supports only mso_mdoc and SD-JWT VC credentials (received "${format}")`,
+        `The Digital Credentials API option requests only mso_mdoc and SD-JWT VC credentials (received "${format}")`,
       );
   }
 };
