@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { getOrCreateAgent } from '../lazy-agent'
 
 /**
- * Pins how Credo 0.7.4's KeyManagementApi routes between the wallet's two KMS backends:
+ * Pins how Credo 0.7.5's KeyManagementApi routes between the wallet's two KMS backends:
  * `webcrypto-browser` (holder keys) and `webcrypto-browser-ecdh` (the single-use key of an
  * encrypted OpenID4VP response). What a Credo upgrade can change here:
  * - createKey: if the unparsed `type` no longer reaches isOperationSupported, the ephemeral key
@@ -15,7 +15,7 @@ import { getOrCreateAgent } from '../lazy-agent'
  * - Credo 0.8 creates the ephemeral key inside `encrypt` (`keyAgreement.recipient`), so one
  *   backend that does ECDH-ES is enough.
  */
-describe('Credo 0.7.4 KMS routing the two wallet backends rely on (recheck after a Credo upgrade)', () => {
+describe('Credo 0.7.5 KMS routing the two wallet backends rely on (recheck after a Credo upgrade)', () => {
   let agent: Agent
   let signing: Kms.KeyManagementService
   let keyAgreement: Kms.KeyManagementService

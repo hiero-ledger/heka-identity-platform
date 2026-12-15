@@ -1,6 +1,6 @@
 # Credo in the browser
 
-`@credo-ts/core` 0.7.4 and `@credo-ts/openid4vc` 0.7.4 run in `wallet.html`, a durable extension page. The popup and the service worker do not import Credo. They read a credential summary from `chrome.storage.local`.
+`@credo-ts/core` 0.7.5 and `@credo-ts/openid4vc` 0.7.5 run in `wallet.html`, a durable extension page. The popup and the service worker do not import Credo. They read a credential summary from `chrome.storage.local`.
 
 Askar is not used. Records go through `IndexedDbStorageService`, registered on `InjectionSymbols.StorageService` by `BrowserStorageModule`. Its queries follow the semantics of Credo's `InMemoryStorageService`, so Credo's own queries (`DidRepository`, `DcqlService`) find the same records as with Askar. Private keys are created non-extractable in `WebCryptoKeyManagementService` (`backend: webcrypto-browser`). `importKey` is rejected.
 
@@ -34,11 +34,11 @@ These workarounds match package and file names inside Credo and its dependencies
 
 Branded Chrome ignores `--load-extension`; Chrome for Testing accepts it (see `e2e/`). `wallet.html` runs at `chrome-extension://<id>/wallet.html`.
 
-`IndexedDbStorageService` stamps a new database with Credo's current storage version (0.5 in 0.7.4), and the agent runs with `autoUpdateStorageOnStartup: false`. After a Credo upgrade that changes the storage version, the wallet refuses to start instead of migrating the only copy of the credentials and keys.
+`IndexedDbStorageService` stamps a new database with Credo's current storage version (0.5 in 0.7.5), and the agent runs with `autoUpdateStorageOnStartup: false`. After a Credo upgrade that changes the storage version, the wallet refuses to start instead of migrating the only copy of the credentials and keys.
 
-| Bundle (Credo 0.7.4) | Size |
+| Bundle (Credo 0.7.5) | Size |
 |---|---|
-| `dist/wallet/index.js` | 1,673 kB minified, 424 kB gzip |
+| `dist/wallet/index.js` | 1,637 kB minified, 419 kB gzip |
 | Hedera resolver chunk | 1,636 kB minified, 319 kB gzip |
 | `dist/popup/index.js` | 21 kB minified, 6 kB gzip |
 | `dist/background/service-worker.js` | 5 kB minified, 2 kB gzip |
@@ -56,13 +56,13 @@ OID4VP accepts only DCQL. `handlePresentationRequest` throws when the resolved r
 
 ## Two key management backends
 
-Heka's verifier, like any Credo 0.7.4 verifier by default, asks for an encrypted response (`response_mode: direct_post.jwt`): an ephemeral P-256 key in `client_metadata.jwks`, and `A128GCM`, `A256GCM` or `A128CBC-HS256` as content encryption. Credo's holder answers with ECDH-ES: it creates a key with `kms.createKey({ type: <the verifier's JWK> })`, puts its public part in the JWE header, and calls `kms.encrypt` with that key for the key agreement.
+Heka's verifier, like any Credo 0.7.5 verifier by default, asks for an encrypted response (`response_mode: direct_post.jwt`): an ephemeral P-256 key in `client_metadata.jwks`, and `A128GCM`, `A256GCM` or `A128CBC-HS256` as content encryption. Credo's holder answers with ECDH-ES: it creates a key with `kms.createKey({ type: <the verifier's JWK> })`, puts its public part in the JWE header, and calls `kms.encrypt` with that key for the key agreement.
 
 WebCrypto fixes a key's algorithm when it creates it, and the backend's `createKey` only sees `{ kty, crv }`, the same as for a holder signing key. So the wallet has two backends:
 
 - `webcrypto-browser` (the default) holds the holder keys (ECDSA, Ed25519) in IndexedDB. Its `isOperationSupported` declines `createKey` when the requested type is a whole public JWK for key agreement (`x`, `use: 'enc'` or an `ECDH` `alg`); Credo passes that type unparsed when it picks the backend.
 - `webcrypto-browser-ecdh` (`WebCryptoKeyAgreementService`) then creates the key: a non-extractable ECDH P-256 key, **in memory only**. Its `encrypt` derives the content key with the Concat KDF (RFC 7518 §4.6.2) and **deletes the key when it ends**, whether it succeeded or not.
 
-Credo's holder deletes the key afterwards with `kms.deleteKey({ keyId })`. In 0.7.4 that call goes to the default backend instead of the one holding the key (`KeyManagementApi.deleteKey` doesn't look the key id up, unlike `encrypt` or `getPublicKey`); the default backend answers false and Credo ignores it. That is why the key-agreement backend removes the key itself. `src/credo/__tests__/kms-routing.spec.ts` pins this routing, so a Credo upgrade that changes it fails there.
+Credo's holder deletes the key afterwards with `kms.deleteKey({ keyId })`. In 0.7.5 that call goes to the default backend instead of the one holding the key (`KeyManagementApi.deleteKey` doesn't look the key id up, unlike `encrypt` or `getPublicKey`); the default backend answers false and Credo ignores it. That is why the key-agreement backend removes the key itself. `src/credo/__tests__/kms-routing.spec.ts` pins this routing, so a Credo upgrade that changes it fails there.
 
 Credo 0.8 creates the ephemeral key inside `encrypt` (`keyAgreement: { recipient }`), so there one backend that does ECDH-ES would be enough.

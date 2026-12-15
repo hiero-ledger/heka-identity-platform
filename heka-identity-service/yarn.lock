@@ -173,28 +173,28 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@credo-ts/anoncreds@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/anoncreds@npm:0.7.4"
+"@credo-ts/anoncreds@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/anoncreds@npm:0.7.5"
   dependencies:
     "@astronautlabs/jsonpath": "npm:^1.1.2"
-    "@credo-ts/core": "npm:0.7.4"
-    "@credo-ts/didcomm": "npm:0.7.4"
+    "@credo-ts/core": "npm:0.7.5"
+    "@credo-ts/didcomm": "npm:0.7.5"
     "@sphereon/pex-models": "npm:^2.3.2"
     class-transformer: "npm:0.5.1"
     class-validator: "npm:^0.14.3"
     reflect-metadata: "npm:0.2.2"
   peerDependencies:
     "@hyperledger/anoncreds-shared": ^0.4.0
-  checksum: 10c0/823f9e98c4883184ef96d2f47e4e4b1a555720f682eded0e284c7fcfce7aeb959963b78ad0b03f341b5cad7a40b444a6bb3bf749891807081dfe9ce8eac6f306
+  checksum: 10c0/1d0bd3eb3335ac2925c69d4499c4640eb43ed1bf122e8623fa0ad93f9aca128df7bd850ba5a04f708b5eb4a82271bdc522ba8f275c55931f7786b09c072197b4
   languageName: node
   linkType: hard
 
-"@credo-ts/askar@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/askar@npm:0.7.4"
+"@credo-ts/askar@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/askar@npm:0.7.5"
   dependencies:
-    "@credo-ts/core": "npm:0.7.4"
+    "@credo-ts/core": "npm:0.7.5"
     "@noble/curves": "npm:^2.0.1"
     "@panva/hpke-noble": "npm:^1.1.4"
     class-transformer: "npm:0.5.1"
@@ -204,13 +204,13 @@ __metadata:
     tsyringe: "npm:^4.10.0"
   peerDependencies:
     "@openwallet-foundation/askar-shared": ^0.4.3 || ^0.5.0 || ^0.6.0
-  checksum: 10c0/ab07c9b47981e9e6f70a8ae3afd3395b6663b85911541f903b944dbd16e32fc5558005898597a34da496baa42cbc135198b950bc63eaf5642275e89bb4ff7d2a
+  checksum: 10c0/a8f1441aa2c4413245d5e240f49616a4e0828777411d214e952be0c0c01099eda65ef8369e5ee9a82018bbb1c8b7a7fb624d87b540ce37b4a6ccb90eb110292f
   languageName: node
   linkType: hard
 
-"@credo-ts/core@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/core@npm:0.7.4"
+"@credo-ts/core@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/core@npm:0.7.5"
   dependencies:
     "@animo-id/pex": "npm:^6.1.1"
     "@astronautlabs/jsonpath": "npm:^1.1.2"
@@ -221,7 +221,7 @@ __metadata:
     "@noble/curves": "npm:^2.0.1"
     "@noble/hashes": "npm:^2.0.1"
     "@owf/cose": "npm:^0.4.1"
-    "@owf/mdoc": "npm:^0.8.1"
+    "@owf/mdoc": "npm:>=0.8.1 <0.8.3"
     "@owf/token-status-list": "npm:^0.4.1"
     "@peculiar/asn1-ecc": "npm:^2.6.0"
     "@peculiar/asn1-rsa": "npm:^2.6.0"
@@ -254,30 +254,30 @@ __metadata:
     web-did-resolver: "npm:^2.0.32"
     webcrypto-core: "npm:^1.8.1"
     zod: "npm:^4.6.5"
-  checksum: 10c0/e839f8057a86313c325f231cc005bc28f1562af4126b6fc47893004dee7a50653bacf2c7643b50ecf6c6b41bfccbb608151eed00aaaa61df7799eb93ccab02dc
+  checksum: 10c0/2208c39c95649b59fde0cc72c18ce98327ca28bcf73d99a3c7aa30a3ce0aa803f8a5c7c71239ab4d3a960799db29dc8c6450610499b1236231a04cf960ae3267
   languageName: node
   linkType: hard
 
-"@credo-ts/didcomm@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/didcomm@npm:0.7.4"
+"@credo-ts/didcomm@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/didcomm@npm:0.7.5"
   dependencies:
-    "@credo-ts/core": "npm:0.7.4"
+    "@credo-ts/core": "npm:0.7.5"
     class-transformer: "npm:0.5.1"
     class-validator: "npm:^0.14.3"
     luxon: "npm:^3.7.2"
     query-string: "npm:^9.3.1"
     rxjs: "npm:^7.8.2"
-  checksum: 10c0/a4d73984c2b41f0881645578288ae2874427eeff49cbadeada4ccd8d2c15bdb3bf4d6d39bc48ba2bbd0bf9b7a5be6b318306bc99fc761f79a7fe1e2c5bfeba0a
+  checksum: 10c0/62b7ba8693a7d706836a0a84b885651da61622c769e308d5b23c79d5236b7574f931f12e1ea99089efec92db29ab6b5de0d6800b3ab70aa7143599fb326c5a07
   languageName: node
   linkType: hard
 
-"@credo-ts/hedera@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/hedera@npm:0.7.4"
+"@credo-ts/hedera@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/hedera@npm:0.7.5"
   dependencies:
-    "@credo-ts/anoncreds": "npm:0.7.4"
-    "@credo-ts/core": "npm:0.7.4"
+    "@credo-ts/anoncreds": "npm:0.7.5"
+    "@credo-ts/core": "npm:0.7.5"
     "@hashgraph/sdk": "npm:^2.80.0"
     "@hiero-did-sdk/anoncreds": "npm:^0.1.8"
     "@hiero-did-sdk/cache": "npm:^0.1.8"
@@ -288,16 +288,16 @@ __metadata:
     "@hiero-did-sdk/registrar": "npm:^0.1.8"
     "@hiero-did-sdk/resolver": "npm:^0.1.8"
     buffer: "npm:^6.0.3"
-  checksum: 10c0/6336fabb4bd079b4aedd2ae7a5f31401076026b5f372b487fb2d3426dedc0b2840b99a563589221760048fbb007004127d59a64e3385109992fcbf1036f6c526
+  checksum: 10c0/662a152418854765fa4b0691e28f65ca5eafde0a83d6e0deee674f418384bc5f58d467859ffebdb65175d261bab70de8bb9c707a8f60a15cf60f0db176f83987
   languageName: node
   linkType: hard
 
-"@credo-ts/hedera@patch:@credo-ts/hedera@npm%3A0.7.4#~/.yarn/patches/@credo-ts-hedera-npm-0.7.4-8686269468.patch":
-  version: 0.7.4
-  resolution: "@credo-ts/hedera@patch:@credo-ts/hedera@npm%3A0.7.4#~/.yarn/patches/@credo-ts-hedera-npm-0.7.4-8686269468.patch::version=0.7.4&hash=6b730f"
+"@credo-ts/hedera@patch:@credo-ts/hedera@npm%3A0.7.5#~/.yarn/patches/@credo-ts-hedera-npm-0.7.5-8b5202ae72.patch":
+  version: 0.7.5
+  resolution: "@credo-ts/hedera@patch:@credo-ts/hedera@npm%3A0.7.5#~/.yarn/patches/@credo-ts-hedera-npm-0.7.5-8b5202ae72.patch::version=0.7.5&hash=6b730f"
   dependencies:
-    "@credo-ts/anoncreds": "npm:0.7.4"
-    "@credo-ts/core": "npm:0.7.4"
+    "@credo-ts/anoncreds": "npm:0.7.5"
+    "@credo-ts/core": "npm:0.7.5"
     "@hashgraph/sdk": "npm:^2.80.0"
     "@hiero-did-sdk/anoncreds": "npm:^0.1.8"
     "@hiero-did-sdk/cache": "npm:^0.1.8"
@@ -308,28 +308,28 @@ __metadata:
     "@hiero-did-sdk/registrar": "npm:^0.1.8"
     "@hiero-did-sdk/resolver": "npm:^0.1.8"
     buffer: "npm:^6.0.3"
-  checksum: 10c0/29781af5cc9faf8d1907c17f01157a50b8e478d05659bbfe363e43bd002e2bb07fb9338936c980dfbd39024971ba2ae92f2a827ff84272e489c76f32adde1516
+  checksum: 10c0/cabfebb2d6d8df84e0698db5051709dd779f6ed1d1a48ff32b71ecd44af3617511fc7b7e9dad091846b19a47472a312d74ed5eea04afb6ec68609bfd4338eb87
   languageName: node
   linkType: hard
 
-"@credo-ts/indy-vdr@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/indy-vdr@npm:0.7.4"
+"@credo-ts/indy-vdr@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/indy-vdr@npm:0.7.5"
   dependencies:
-    "@credo-ts/anoncreds": "npm:0.7.4"
-    "@credo-ts/core": "npm:0.7.4"
+    "@credo-ts/anoncreds": "npm:0.7.5"
+    "@credo-ts/core": "npm:0.7.5"
   peerDependencies:
     "@hyperledger/indy-vdr-shared": ^0.3.0
-  checksum: 10c0/c9c81a5c0a9d3163f6930b42e6b5892baf64b21fe7a4b3e8ba6b63fd299a62163ced4dd26863847b219bc8b84a1012a474827170d14334e049d76aca1c5c8da8
+  checksum: 10c0/5ca1f3aecc4fac76252b5fef85115d01b6d267d81ac80ad4b65603e6de5e1d2cf1b99c213274565397a5a77a41dae77f85a6057cf76001697dc9cafa0a227f45
   languageName: node
   linkType: hard
 
-"@credo-ts/node@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/node@npm:0.7.4"
+"@credo-ts/node@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/node@npm:0.7.5"
   dependencies:
-    "@credo-ts/core": "npm:0.7.4"
-    "@credo-ts/didcomm": "npm:0.7.4"
+    "@credo-ts/core": "npm:0.7.5"
+    "@credo-ts/didcomm": "npm:0.7.5"
     "@types/express": "npm:^5.0.6"
     "@types/node": "npm:^20.19.31"
     "@types/ws": "npm:^8.18.1"
@@ -337,15 +337,15 @@ __metadata:
     hpke: "npm:^1.1.4"
     rxjs: "npm:^7.8.2"
     ws: "npm:^8.19.0"
-  checksum: 10c0/679bd148cf62310eb5942d0bfc679f85b7b6298bfd10c59aa828557fb8d7fe7d862983dab248248a56fd86a5dea908b344bb31ef15e2d858982facacd49f5a37
+  checksum: 10c0/76a52c2a743dc65620b072a9d290ebb0cb61cbe147ed7fc4d67a6b535c92f95d51d62912f33fd74327ec3694da9e009dbb3e124945d7bcbc1c6c423a06c8aa8c
   languageName: node
   linkType: hard
 
-"@credo-ts/openid4vc@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/openid4vc@npm:0.7.4"
+"@credo-ts/openid4vc@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/openid4vc@npm:0.7.5"
   dependencies:
-    "@credo-ts/core": "npm:0.7.4"
+    "@credo-ts/core": "npm:0.7.5"
     "@openid4vc/oauth2": "npm:^0.6.0"
     "@openid4vc/openid4vci": "npm:^0.6.0"
     "@openid4vc/openid4vp": "npm:^0.6.0"
@@ -355,18 +355,18 @@ __metadata:
     express: "npm:^5.2.1"
     rxjs: "npm:^7.8.2"
     zod: "npm:^4.6.5"
-  checksum: 10c0/ffb6bd09a334d48d8477eaaf8956d29e4330b4e3d750c5c09c00a31342448229cf6cfcbad77e6a8096442a0f03b7c287b49fd2fe05ff151df9258d64a186a9c5
+  checksum: 10c0/4bcca447d47ddd6539eeb7d535f1489e730169aed6f61b91388e5c6126c1f5e8cfab683903efee43a26ebc4544819f89eea656621f261d436ab9a7fc10a7e2a2
   languageName: node
   linkType: hard
 
-"@credo-ts/tenants@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/tenants@npm:0.7.4"
+"@credo-ts/tenants@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/tenants@npm:0.7.5"
   dependencies:
-    "@credo-ts/core": "npm:0.7.4"
-    "@credo-ts/didcomm": "npm:0.7.4"
+    "@credo-ts/core": "npm:0.7.5"
+    "@credo-ts/didcomm": "npm:0.7.5"
     async-mutex: "npm:^0.5.0"
-  checksum: 10c0/e421697eb2093c8f0cbd7050c945fbb3da6f6568eb6c4aa12c38c0516f9a916a01cf6f4436094712401d7fc3822c1a8e23e79b182c2f866f257f3099fa7f6f82
+  checksum: 10c0/bd4a9395546c90d662ce533f5761509f22d0dd9398d05207258df498a61e1ffe1ddd2c06c6149d463ea5b4be07d5b1fc3216751cc47dbbc6075017483950211b
   languageName: node
   linkType: hard
 
@@ -2211,7 +2211,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@owf/cose@npm:0.4.2, @owf/cose@npm:^0.4.1":
+"@owf/cose@npm:0.4.2, @owf/cose@npm:^0.4.1, @owf/cose@npm:^0.4.2":
   version: 0.4.2
   resolution: "@owf/cose@npm:0.4.2"
   dependencies:
@@ -2223,26 +2223,26 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@owf/identity-common@npm:0.4.2, @owf/identity-common@npm:^0.4.1":
+"@owf/identity-common@npm:0.4.2, @owf/identity-common@npm:^0.4.1, @owf/identity-common@npm:^0.4.2":
   version: 0.4.2
   resolution: "@owf/identity-common@npm:0.4.2"
   checksum: 10c0/172aa7bfe665ad7d80171a062863faa6632cd4430b938eb3c74e3fcb3792accbe55aa6635ea71e7e5ae84e95bf50b40c346b8a0fc1004c43cfb8b289e2dbf066
   languageName: node
   linkType: hard
 
-"@owf/mdoc@npm:0.8.1":
-  version: 0.8.1
-  resolution: "@owf/mdoc@npm:0.8.1"
+"@owf/mdoc@npm:>=0.8.1 <0.8.3":
+  version: 0.8.2
+  resolution: "@owf/mdoc@npm:0.8.2"
   dependencies:
-    "@owf/cose": "npm:^0.4.1"
-    "@owf/identity-common": "npm:^0.4.1"
-    "@owf/token-status-list": "npm:^0.4.1"
+    "@owf/cose": "npm:^0.4.2"
+    "@owf/identity-common": "npm:^0.4.2"
+    "@owf/token-status-list": "npm:^0.4.2"
     zod: "npm:^4.6.5"
-  checksum: 10c0/1798a18f77699a133681adc242df6370e7b07aba0d0d54b12d2298d5479e1c803d07015e6023b29fff125b6ee5f59db09a1fc04a606367676d1ced63770f04c1
+  checksum: 10c0/9f4a13cc13cb3e11e632e7bc5693dafae33728ed9c4910900d89385dcf5ad2d3efb901cc5dd6874014e47094b74caff2c771abcec535e302f16fce65b8cc2ab9
   languageName: node
   linkType: hard
 
-"@owf/token-status-list@npm:0.4.2, @owf/token-status-list@npm:^0.4.1":
+"@owf/token-status-list@npm:0.4.2, @owf/token-status-list@npm:^0.4.1, @owf/token-status-list@npm:^0.4.2":
   version: 0.4.2
   resolution: "@owf/token-status-list@npm:0.4.2"
   dependencies:
@@ -6040,15 +6040,15 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "heka-identity-service@workspace:."
   dependencies:
-    "@credo-ts/anoncreds": "npm:0.7.4"
-    "@credo-ts/askar": "npm:0.7.4"
-    "@credo-ts/core": "npm:0.7.4"
-    "@credo-ts/didcomm": "npm:0.7.4"
-    "@credo-ts/hedera": "patch:@credo-ts/hedera@npm%3A0.7.4#~/.yarn/patches/@credo-ts-hedera-npm-0.7.4-8686269468.patch"
-    "@credo-ts/indy-vdr": "npm:0.7.4"
-    "@credo-ts/node": "npm:0.7.4"
-    "@credo-ts/openid4vc": "npm:0.7.4"
-    "@credo-ts/tenants": "npm:0.7.4"
+    "@credo-ts/anoncreds": "npm:0.7.5"
+    "@credo-ts/askar": "npm:0.7.5"
+    "@credo-ts/core": "npm:0.7.5"
+    "@credo-ts/didcomm": "npm:0.7.5"
+    "@credo-ts/hedera": "patch:@credo-ts/hedera@npm%3A0.7.5#~/.yarn/patches/@credo-ts-hedera-npm-0.7.5-8b5202ae72.patch"
+    "@credo-ts/indy-vdr": "npm:0.7.5"
+    "@credo-ts/node": "npm:0.7.5"
+    "@credo-ts/openid4vc": "npm:0.7.5"
+    "@credo-ts/tenants": "npm:0.7.5"
     "@digitalcredentials/bitstring": "npm:3.1.2"
     "@eslint/js": "npm:^10.0.1"
     "@golevelup/ts-vitest": "npm:^0.5.2"

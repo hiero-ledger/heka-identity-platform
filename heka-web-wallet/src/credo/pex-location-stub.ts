@@ -3,5 +3,5 @@ export enum PresentationSubmissionLocation {
   PRESENTATION = 1,
 }
 
-// Credo 0.7.4 imports the enum under this name.
+// Credo 0.7.5 imports the enum under this name.
 export { PresentationSubmissionLocation as DifPresentationExchangeSubmissionLocation }

@@ -7,7 +7,7 @@ const topicReader = new TopicReaderHederaRestApi()
 
 /**
  * Resolves did:hedera, for credentials signed with a did:hedera key. A copy of
- * `@credo-ts/hedera`'s HederaDidResolver (0.7.4) with two differences:
+ * `@credo-ts/hedera`'s HederaDidResolver (0.7.5) with two differences:
  * - it reads the DID topic over the mirror node's REST API (`TopicReaderHederaRestApi`). The
  *   package's resolver needs its HederaModule, which builds a Hedera SDK client and brings the
  *   registrar and the AnonCreds registry into the wallet bundle;

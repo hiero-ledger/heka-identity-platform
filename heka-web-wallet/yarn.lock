@@ -468,9 +468,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@credo-ts/core@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/core@npm:0.7.4"
+"@credo-ts/core@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/core@npm:0.7.5"
   dependencies:
     "@animo-id/pex": "npm:^6.1.1"
     "@astronautlabs/jsonpath": "npm:^1.1.2"
@@ -481,7 +481,7 @@ __metadata:
     "@noble/curves": "npm:^2.0.1"
     "@noble/hashes": "npm:^2.0.1"
     "@owf/cose": "npm:^0.4.1"
-    "@owf/mdoc": "npm:^0.8.1"
+    "@owf/mdoc": "npm:>=0.8.1 <0.8.3"
     "@owf/token-status-list": "npm:^0.4.1"
     "@peculiar/asn1-ecc": "npm:^2.6.0"
     "@peculiar/asn1-rsa": "npm:^2.6.0"
@@ -514,15 +514,15 @@ __metadata:
     web-did-resolver: "npm:^2.0.32"
     webcrypto-core: "npm:^1.8.1"
     zod: "npm:^4.6.5"
-  checksum: 10c0/e839f8057a86313c325f231cc005bc28f1562af4126b6fc47893004dee7a50653bacf2c7643b50ecf6c6b41bfccbb608151eed00aaaa61df7799eb93ccab02dc
+  checksum: 10c0/2208c39c95649b59fde0cc72c18ce98327ca28bcf73d99a3c7aa30a3ce0aa803f8a5c7c71239ab4d3a960799db29dc8c6450610499b1236231a04cf960ae3267
   languageName: node
   linkType: hard
 
-"@credo-ts/openid4vc@npm:0.7.4":
-  version: 0.7.4
-  resolution: "@credo-ts/openid4vc@npm:0.7.4"
+"@credo-ts/openid4vc@npm:0.7.5":
+  version: 0.7.5
+  resolution: "@credo-ts/openid4vc@npm:0.7.5"
   dependencies:
-    "@credo-ts/core": "npm:0.7.4"
+    "@credo-ts/core": "npm:0.7.5"
     "@openid4vc/oauth2": "npm:^0.6.0"
     "@openid4vc/openid4vci": "npm:^0.6.0"
     "@openid4vc/openid4vp": "npm:^0.6.0"
@@ -532,7 +532,7 @@ __metadata:
     express: "npm:^5.2.1"
     rxjs: "npm:^7.8.2"
     zod: "npm:^4.6.5"
-  checksum: 10c0/ffb6bd09a334d48d8477eaaf8956d29e4330b4e3d750c5c09c00a31342448229cf6cfcbad77e6a8096442a0f03b7c287b49fd2fe05ff151df9258d64a186a9c5
+  checksum: 10c0/4bcca447d47ddd6539eeb7d535f1489e730169aed6f61b91388e5c6126c1f5e8cfab683903efee43a26ebc4544819f89eea656621f261d436ab9a7fc10a7e2a2
   languageName: node
   linkType: hard
 
@@ -1688,7 +1688,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@owf/cose@npm:0.4.2, @owf/cose@npm:^0.4.1":
+"@owf/cose@npm:0.4.2, @owf/cose@npm:^0.4.1, @owf/cose@npm:^0.4.2":
   version: 0.4.2
   resolution: "@owf/cose@npm:0.4.2"
   dependencies:
@@ -1700,45 +1700,26 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@owf/cose@npm:0.5.0, @owf/cose@npm:^0.5.0":
-  version: 0.5.0
-  resolution: "@owf/cose@npm:0.5.0"
-  dependencies:
-    "@owf/identity-common": "npm:0.5.0"
-    cbor-x: "npm:^1.6.6"
-    zod: "npm:^4.6.5"
-    zod-validation-error: "npm:^5.0.0"
-  checksum: 10c0/4a1efc284b7be49c00c2172da4c844ebe685de6b6ac64e14382178671dc25f82d1d668da620f6f897f9adf09e67fc25a2ca066321b35de2aba07ac6109e9e5ed
-  languageName: node
-  linkType: hard
-
-"@owf/identity-common@npm:0.4.2, @owf/identity-common@npm:^0.4.1":
+"@owf/identity-common@npm:0.4.2, @owf/identity-common@npm:^0.4.1, @owf/identity-common@npm:^0.4.2":
   version: 0.4.2
   resolution: "@owf/identity-common@npm:0.4.2"
   checksum: 10c0/172aa7bfe665ad7d80171a062863faa6632cd4430b938eb3c74e3fcb3792accbe55aa6635ea71e7e5ae84e95bf50b40c346b8a0fc1004c43cfb8b289e2dbf066
   languageName: node
   linkType: hard
 
-"@owf/identity-common@npm:0.5.0, @owf/identity-common@npm:^0.5.0":
-  version: 0.5.0
-  resolution: "@owf/identity-common@npm:0.5.0"
-  checksum: 10c0/773d882d8068cfdf454736864987672457e3083cb1135420299ef37219d4d80a94d25c146fb2f7d0239b1b0efbed8049de3e25f70e39c6e0ee8e2c10699b196f
-  languageName: node
-  linkType: hard
-
-"@owf/mdoc@npm:^0.8.1":
-  version: 0.8.3
-  resolution: "@owf/mdoc@npm:0.8.3"
+"@owf/mdoc@npm:>=0.8.1 <0.8.3":
+  version: 0.8.2
+  resolution: "@owf/mdoc@npm:0.8.2"
   dependencies:
-    "@owf/cose": "npm:^0.5.0"
-    "@owf/identity-common": "npm:^0.5.0"
-    "@owf/token-status-list": "npm:^0.5.0"
+    "@owf/cose": "npm:^0.4.2"
+    "@owf/identity-common": "npm:^0.4.2"
+    "@owf/token-status-list": "npm:^0.4.2"
     zod: "npm:^4.6.5"
-  checksum: 10c0/cdac90eb97bdf029ca6cea8d645383ad62cdf263053488156a7f28fe65b861913f00858f831c00ff5b57bc3382265188220cd1cc49d700e36f7bba28097be3c5
+  checksum: 10c0/9f4a13cc13cb3e11e632e7bc5693dafae33728ed9c4910900d89385dcf5ad2d3efb901cc5dd6874014e47094b74caff2c771abcec535e302f16fce65b8cc2ab9
   languageName: node
   linkType: hard
 
-"@owf/token-status-list@npm:^0.4.1":
+"@owf/token-status-list@npm:^0.4.1, @owf/token-status-list@npm:^0.4.2":
   version: 0.4.2
   resolution: "@owf/token-status-list@npm:0.4.2"
   dependencies:
@@ -1748,19 +1729,6 @@ __metadata:
     pako: "npm:^3.0.2"
     zod: "npm:^4.6.5"
   checksum: 10c0/4fcf84660a8f99002a69cab8aeefad1af9e21e0aa68a545211496b3786dff1e8340c9d2aaaf23f2ba7437313ea14a5c4142a26331eeb5c76acb085b6833b95af
-  languageName: node
-  linkType: hard
-
-"@owf/token-status-list@npm:^0.5.0":
-  version: 0.5.0
-  resolution: "@owf/token-status-list@npm:0.5.0"
-  dependencies:
-    "@owf/cose": "npm:0.5.0"
-    "@owf/identity-common": "npm:0.5.0"
-    cbor-x: "npm:^1.6.6"
-    pako: "npm:^3.0.2"
-    zod: "npm:^4.6.5"
-  checksum: 10c0/606aa64aeb4be28c697b4ac10fbf09f6093b4cc3c90db24bbca0e5799e9b92ad5e40b073c5404acb5663d2d1a3c9e1209e83dd045d3f6d8f1c8b556d9d77d54c
   languageName: node
   linkType: hard
 
@@ -4664,8 +4632,8 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "heka-web-wallet@workspace:."
   dependencies:
-    "@credo-ts/core": "npm:0.7.4"
-    "@credo-ts/openid4vc": "npm:0.7.4"
+    "@credo-ts/core": "npm:0.7.5"
+    "@credo-ts/openid4vc": "npm:0.7.5"
     "@eslint/js": "npm:^10.0.1"
     "@hiero-did-sdk/resolver": "npm:0.1.8"
     "@noble/hashes": "npm:2.4.0"

@@ -154,7 +154,7 @@ export class WebCryptoKeyManagementService implements KeyManagementService {
       throw new KeyManagementError('Only AES-GCM encryption with a stored key id is supported')
     }
     const stored = await this.requireKey(requireKeyId(options.key.keyId))
-    // HPKE (Credo 0.7.4) has no iv member; GCM is checked above.
+    // HPKE (Credo 0.7.5) has no iv member; GCM is checked above.
     const iv =
       ('iv' in options.encryption ? options.encryption.iv : undefined) ?? crypto.getRandomValues(new Uint8Array(12))
     const aad = 'aad' in options.encryption ? options.encryption.aad : undefined
