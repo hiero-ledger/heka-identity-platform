@@ -77,12 +77,18 @@ export const useContacts = (): ContactsState => {
 
   const [{ contactHideList }] = useServices([TOKENS.CONFIG])
 
-  const { records } = useConnections()
+  const { records, loading: isConnectionsLoading } = useConnections()
   const [contacts, setContacts] = useState<DidCommConnectionRecord[]>([])
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
-    if (!agent?.isInitialized || !records.length) return
+    if (!agent?.isInitialized || isConnectionsLoading) return
+
+    if (!records.length) {
+      setContacts([])
+      setIsLoading(false)
+      return
+    }
 
     setIsLoading(true)
     sortContactsByLastMessage(records, agent)
@@ -110,7 +116,7 @@ export const useContacts = (): ContactsState => {
         DeviceEventEmitter.emit(EventTypes.ERROR_ADDED, error)
       })
       .finally(() => setIsLoading(false))
-  }, [t, agent, records, store.preferences.developerModeEnabled, contactHideList])
+  }, [t, agent, records, isConnectionsLoading, store.preferences.developerModeEnabled, contactHideList])
 
   return { contacts, isLoading }
 }
