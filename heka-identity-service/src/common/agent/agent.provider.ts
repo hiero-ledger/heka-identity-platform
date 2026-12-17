@@ -1,4 +1,4 @@
-import { Agent as CredoAgent, BaseAgent, Kms, LogLevel, X509ModuleConfig } from '@credo-ts/core'
+import { Agent as CredoAgent, BaseAgent, LogLevel } from '@credo-ts/core'
 import { DidCommHttpOutboundTransport, DidCommWsOutboundTransport } from '@credo-ts/didcomm'
 import { agentDependencies, DidCommHttpInboundTransport, DidCommWsInboundTransport } from '@credo-ts/node'
 import { OnApplicationShutdown } from '@nestjs/common'
@@ -51,46 +51,6 @@ export class Agent extends CredoAgent<AgencyModulesMap> implements OnApplication
     }
 
     await super.initialize()
-
-    if (this.agencyConfig.mdlIssuerCertificate) {
-      const x509Config = this.context.resolve(X509ModuleConfig)
-      x509Config.addTrustedCertificate(this.agencyConfig.mdlIssuerCertificate)
-      logger.info('MDL issuer certificate added to trusted certificates')
-    }
-
-    if (this.agencyConfig.mdlIssuerPrivateKeyJwk) {
-      const kms = this.context.resolve(Kms.KeyManagementApi)
-      const mdlIssuerPrivateJwk = this.agencyConfig.mdlIssuerPrivateKeyJwk as unknown as Kms.KmsJwkPrivate
-
-      // Re-importing a key that already exists makes Credo's AskarStoreManager
-      // log "Error occurred during transaction, rollback" at ERROR level (askar
-      // Duplicate) on every restart, so we're doing a pre-check.
-      let existingMdlIssuerKey
-      if (mdlIssuerPrivateJwk.kid) {
-        try {
-          existingMdlIssuerKey = await kms.getPublicKey({ keyId: mdlIssuerPrivateJwk.kid })
-        } catch (error) {
-          if (!(error instanceof Kms.KeyManagementKeyNotFoundError)) throw error
-        }
-      }
-
-      if (existingMdlIssuerKey) {
-        logger.debug('MDL issuer private key already present in KMS')
-      } else {
-        try {
-          await kms.importKey({ privateJwk: mdlIssuerPrivateJwk })
-          logger.info('MDL issuer private key imported into KMS')
-        } catch (error) {
-          // Safety check for concurrent startups or keys configured without a kid.
-          const isDuplicateEntry = error instanceof Error && error.message === 'Duplicate entry'
-          if (error instanceof Kms.KeyManagementKeyExistsError || isDuplicateEntry) {
-            logger.debug('MDL issuer private key already present in KMS')
-          } else {
-            throw error
-          }
-        }
-      }
-    }
 
     logger.trace('<')
   }

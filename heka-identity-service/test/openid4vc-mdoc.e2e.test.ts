@@ -1,6 +1,6 @@
 import { Server } from 'net'
 
-import { Agent, Kms, Mdoc, MdocRecord, TypedArrayEncoder, X509ModuleConfig } from '@credo-ts/core'
+import { Agent, Kms, Mdoc, MdocRecord, TypedArrayEncoder } from '@credo-ts/core'
 import { OpenId4VciCredentialFormatProfile } from '@credo-ts/openid4vc'
 import { MikroORM } from '@mikro-orm/core'
 import { PostgreSqlDriver, SchemaGenerator } from '@mikro-orm/postgresql'
@@ -9,7 +9,6 @@ import request from 'supertest'
 
 import { Role } from 'src/common/auth'
 import { uuid } from 'src/utils/misc'
-import AgentConfig from 'test/config/agent'
 
 import { initializeMikroOrm, startTestApp, waitUntil } from './helpers'
 import { createAuthToken } from './helpers/jwt'
@@ -32,19 +31,15 @@ describe('E2E mso_mdoc issuance and presentation', () => {
   let nestApp: INestApplication
   let app: Server
   let holder: Agent<TestAgentModulesMap>
-  let mdlIssuerCertificate: string
+  let mdlIssuerCertificate!: string
 
   beforeAll(async () => {
     orm = await initializeMikroOrm()
     ormSchemaGenerator = orm.schema
     await ormSchemaGenerator.refresh()
 
-    mdlIssuerCertificate = AgentConfig().mdlIssuerCertificate
-
     holder = createAgent()
     await holder.initialize()
-    // The holder verifies the mdoc against its trusted certificates when it receives it.
-    holder.dependencyManager.resolve(X509ModuleConfig).addTrustedCertificate(mdlIssuerCertificate)
 
     nestApp = await startTestApp()
     app = nestApp.getHttpServer() as Server

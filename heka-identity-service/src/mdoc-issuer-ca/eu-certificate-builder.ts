@@ -1,31 +1,40 @@
 /**
- * EU/EUDI certificate builder — the **`@peculiar/x509` escape hatch**.
+ * EU/EUDI certificate builder: the IACA and the document signer certificates (DSCs) of the EU profiles, created with
+ * `@owf/x509`.
  *
- * Credo's `X509Api.createCertificate` cannot emit the EU/ETSI profile bits (EN 319 412-1
- * `organizationIdentifier` in the DN, `certificatePolicies`, arbitrary document-signer EKU OIDs), so the
- * EU profile bypasses it and drives `@peculiar/x509`'s `X509CertificateGenerator` directly — the same
- * library Credo's `X509Service` is built on. Signing still goes through the tenant KMS via
- * `CredoWebCrypto` (the private key never leaves the store); only the *public* key material + extensions
- * are handled here.
- *
- * Key-identifier note: SKI/AKI are computed **synchronously from the JWK** (SHA-1 over the EC public
- * point) — the way Credo does it internally — because `CredoWebCrypto` cannot export a KMS-backed key.
- * That also keeps the extension + DN construction **pure** (given JWKs), so it is unit-testable without a
- * KMS (see `__tests__/eu-certificate-builder.test.ts`, which signs with native WebCrypto keys).
+ * Credo's `X509Api.createCertificate` cannot emit the EU/ETSI profile bits (EN 319 412-1 `organizationIdentifier` in
+ * the DN, `certificatePolicies`, the AIA `caIssuers` location, `qcStatements`), so the EU profiles don't use it.
+ * Signing still goes through the tenant's KMS: the package hands the to-be-signed bytes to a callback, and the IACA
+ * key never leaves the tenant store.
  */
-import type { AgentContext, Kms } from '@credo-ts/core'
+import type { AgentContext } from '@credo-ts/core'
+import type { KeyIdentifierHasher, NameAttributeInput, TbsSigner, X509Extension } from '@owf/x509'
 
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 
-import { CredoWebCrypto, CredoWebCryptoKey, publicJwkToCryptoKeyAlgorithm, X509Certificate } from '@credo-ts/core'
+import { Hasher, Kms, X509Certificate } from '@credo-ts/core'
+import { createCertificate } from '@owf/x509'
 import { AsnArray, AsnConvert, AsnProp, AsnPropTypes, AsnType, AsnTypeTypes } from '@peculiar/asn1-schema'
-import * as x509 from '@peculiar/x509'
 
-import { ID_ETSI_QCS_QC_TYPE_OID, ID_PE_QC_STATEMENTS_OID, ORGANIZATION_IDENTIFIER_OID } from './certificate-profiles'
+import { toPlainBytes } from 'x509-signing/plain-bytes'
+
+import { ID_ETSI_QCS_QC_TYPE_OID, ID_PE_QC_STATEMENTS_OID } from './certificate-profiles'
+
+/** RFC 5280 §4.2.1.12 `extKeyUsage` extension. */
+const EXTENDED_KEY_USAGE_OID = '2.5.29.37'
+
+/** `SEQUENCE OF OBJECT IDENTIFIER`: the RFC 5280 `ExtKeyUsageSyntax` and the EN 319 412-5 `QcType`. */
+@AsnType({ type: AsnTypeTypes.Sequence, itemType: AsnPropTypes.ObjectIdentifier })
+class ObjectIdentifierSequence extends AsnArray<string> {
+  public constructor(items?: string[]) {
+    super(items)
+    Object.setPrototypeOf(this, ObjectIdentifierSequence.prototype)
+  }
+}
 
 // --- qcStatements (RFC 3739 §3.2.6 / EN 319 412-5) ---------------------------------------------------
-// `@peculiar/x509` ships no QC-statements extension class, so the structure is declared here with the same
-// ASN.1 schema decorators peculiar itself uses (`@peculiar/asn1-schema`).
+// Encoded here rather than through the `qcStatements` option of `@owf/x509`, which always adds the QcCompliance
+// statement: a claim that the certificate is qualified, which a PID or EAA certificate of this CA is not.
 
 /** `QCStatement ::= SEQUENCE { statementId OBJECT IDENTIFIER, statementInfo ANY DEFINED BY statementId OPTIONAL }` */
 export class QcStatement {
@@ -49,30 +58,13 @@ export class QcStatements extends AsnArray<QcStatement> {
   }
 }
 
-/** EN 319 412-5 §4.2.3 `QcType ::= SEQUENCE OF OBJECT IDENTIFIER` (the statementInfo of `id-etsi-qcs-QcType`). */
-@AsnType({ type: AsnTypeTypes.Sequence, itemType: AsnPropTypes.ObjectIdentifier })
-export class QcTypeIdentifiers extends AsnArray<string> {
-  public constructor(items?: string[]) {
-    super(items)
-    Object.setPrototypeOf(this, QcTypeIdentifiers.prototype)
-  }
-}
-
 /** DER of a `qcStatements` value carrying one `QcType` statement with the given type identifiers. */
-export function encodeQcTypeStatement(qcTypes: readonly string[]): ArrayBuffer {
+export function encodeQcTypeStatement(qcTypes: readonly string[]): Uint8Array {
   const qcType = new QcStatement({
     statementId: ID_ETSI_QCS_QC_TYPE_OID,
-    statementInfo: AsnConvert.serialize(new QcTypeIdentifiers([...qcTypes])),
+    statementInfo: AsnConvert.serialize(new ObjectIdentifierSequence([...qcTypes])),
   })
-  return AsnConvert.serialize(new QcStatements([qcType]))
-}
-
-/** The `QcType` identifiers of a DER `qcStatements` value (empty when the statement is absent). */
-export function decodeQcTypeStatement(qcStatementsDer: BufferSource): string[] {
-  const statements = AsnConvert.parse(qcStatementsDer, QcStatements)
-  const qcType = statements.find((statement) => statement.statementId === ID_ETSI_QCS_QC_TYPE_OID)
-  if (!qcType?.statementInfo) return []
-  return [...AsnConvert.parse(qcType.statementInfo, QcTypeIdentifiers)]
+  return new Uint8Array(AsnConvert.serialize(new QcStatements([qcType])))
 }
 
 /**
@@ -87,14 +79,6 @@ export function randomPositiveSerialNumberHex(): string {
   return serial.toString('hex')
 }
 
-/** A minimal EC public JWK (P-256) as returned by `Kms.PublicJwk.toJson()`. */
-export interface EcPublicJwk {
-  kty: string
-  crv?: string
-  x?: string
-  y?: string
-}
-
 export interface DistinguishedNameParams {
   commonName: string
   countryName: string
@@ -104,146 +88,36 @@ export interface DistinguishedNameParams {
   organizationIdentifier?: string
 }
 
-/**
- * Build a `@peculiar/x509` `Name` that may carry an EN 319 412-1 `organizationIdentifier` RDN (which
- * peculiar's registry does not know by short name — hence the explicit OID + `extraNames` mapping).
- * Attribute order follows the EN 319 412 convention: C, O, organizationIdentifier, CN.
- */
-export function buildDistinguishedName(params: DistinguishedNameParams): x509.Name {
-  const rdns: x509.JsonNameParams = []
-  rdns.push({ C: [params.countryName] })
-  if (params.organizationName) rdns.push({ O: [params.organizationName] })
-  if (params.organizationIdentifier) rdns.push({ [ORGANIZATION_IDENTIFIER_OID]: [params.organizationIdentifier] })
-  rdns.push({ CN: [params.commonName] })
-  return new x509.Name(rdns, { [ORGANIZATION_IDENTIFIER_OID]: 'organizationIdentifier' })
-}
-
-/**
- * RFC 5280 §4.2.1.2 method-1 key identifier: SHA-1 over the subjectPublicKey BIT STRING content. For
- * EC P-256 that content is the uncompressed point `0x04 || X || Y`. Matches Credo's internal computation
- * (`publicJwkToSpki(...).subjectPublicKey` → SHA-1), so EU and mDL certs identify keys identically.
- */
-export function ecKeyIdentifierHex(jwk: EcPublicJwk): string {
-  if (!jwk.x || !jwk.y) throw new Error('ecKeyIdentifierHex: expected an EC public JWK with x and y')
-  const point = Buffer.concat([Buffer.from([0x04]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')])
-  return createHash('sha1').update(point).digest('hex')
-}
-
-export interface IacaExtensionParams {
-  subjectJwk: EcPublicJwk
-}
-
-/** Self-signed IACA extensions: SKI, keyUsage(keyCertSign|cRLSign), basicConstraints(CA, pathLen 0). Pure. */
-export function buildIacaExtensions({ subjectJwk }: IacaExtensionParams): x509.Extension[] {
+/** A name in the EN 319 412 attribute order: C, O, organizationIdentifier, CN. Absent attributes are left out. */
+function distinguishedName(params: DistinguishedNameParams): NameAttributeInput[] {
   return [
-    new x509.SubjectKeyIdentifierExtension(ecKeyIdentifierHex(subjectJwk)),
-    new x509.KeyUsagesExtension(x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign, true),
-    new x509.BasicConstraintsExtension(true, 0, true),
+    ['countryName', params.countryName],
+    ['organizationName', params.organizationName],
+    ['organizationIdentifier', params.organizationIdentifier],
+    ['commonName', params.commonName],
   ]
 }
 
-export interface DscExtensionParams {
-  subjectJwk: EcPublicJwk
-  authorityJwk: EcPublicJwk
-  /** Document-signer EKU. Omitted when undefined/empty (TS 119 412-6 defines none for PID / EAA certificates). */
-  extendedKeyUsage?: { oids: readonly string[]; critical: boolean }
-  /** `certificatePolicies` OID(s) (EN 319 412-2 §4.3.3). Omitted when undefined/empty. */
-  certificatePolicyOids?: readonly string[]
-  /** `qcStatements` QcType identifiers (TS 119 412-6 PID-4.5-01). Omitted when undefined/empty. */
-  qcTypes?: readonly string[]
-  /** AIA `id-ad-caIssuers` http(s) location of the issuing IACA (TS 119 412-6 PID-4.4.3). Omitted when undefined. */
-  authorityInfoAccessCaIssuers?: string
-}
-
 /**
- * End-entity DSC extensions: SKI, keyUsage(digitalSignature, critical), optional EKU, optional
- * certificatePolicies, optional qcStatements, optional AIA, AKI→IACA. `basicConstraints` is intentionally
- * omitted (end-entity). Only keyUsage is critical (TS 119 412-6 PID-4.1-02). Pure.
+ * Key identifiers by RFC 5280 §4.2.1.2 method 1, SHA-1 over the subject public key, the way Credo computes them for
+ * the mDL profile, so both profiles identify keys alike. `@owf/x509` asks for SHA-256 and keeps the first 160 bits of
+ * the digest it gets back, which for SHA-1 is the whole digest.
  */
-export function buildDscExtensions(params: DscExtensionParams): x509.Extension[] {
-  const extensions: x509.Extension[] = [
-    new x509.SubjectKeyIdentifierExtension(ecKeyIdentifierHex(params.subjectJwk)),
-    new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true),
-  ]
-  if (params.extendedKeyUsage && params.extendedKeyUsage.oids.length > 0) {
-    extensions.push(
-      new x509.ExtendedKeyUsageExtension([...params.extendedKeyUsage.oids], params.extendedKeyUsage.critical),
-    )
+const sha1KeyIdentifier: KeyIdentifierHasher = (data) => toPlainBytes(Hasher.hash(new Uint8Array(data), 'sha-1'))
+
+/** Signs with an ES256 key of the tenant's KMS, which returns the raw r‖s signature `@owf/x509` expects by default. */
+function kmsSigner(agentContext: AgentContext, keyId: string): TbsSigner {
+  const kms = agentContext.resolve(Kms.KeyManagementApi)
+  return async (tbsCertificate) => {
+    const { signature } = await kms.sign({ keyId, algorithm: 'ES256', data: tbsCertificate })
+    return toPlainBytes(signature)
   }
-  if (params.certificatePolicyOids && params.certificatePolicyOids.length > 0) {
-    extensions.push(new x509.CertificatePolicyExtension([...params.certificatePolicyOids], false))
-  }
-  if (params.qcTypes && params.qcTypes.length > 0) {
-    extensions.push(new x509.Extension(ID_PE_QC_STATEMENTS_OID, false, encodeQcTypeStatement(params.qcTypes)))
-  }
-  if (params.authorityInfoAccessCaIssuers) {
-    extensions.push(new x509.AuthorityInfoAccessExtension({ caIssuers: params.authorityInfoAccessCaIssuers }, false))
-  }
-  extensions.push(new x509.AuthorityKeyIdentifierExtension(ecKeyIdentifierHex(params.authorityJwk), false))
-  return extensions
 }
 
-interface GenerateCertificateParams {
-  /** Authority (signing) key — MUST carry its KMS `keyId` so `CredoWebCrypto` can route signing to KMS. */
-  authorityKey: Kms.PublicJwk
-  /** Subject public key embedded in the cert SPKI. */
-  subjectPublicKey: Kms.PublicJwk
-  /** KMS keyId re-attached to the returned cert (parsing drops it). */
-  subjectKeyId: string
-  selfSigned: boolean
-  issuerName: x509.Name
-  /** Required for CA-signed certs; must be omitted for self-signed (peculiar/Credo constraint). */
-  subjectName?: x509.Name
-  notBefore: Date
-  notAfter: Date
-  extensions: x509.Extension[]
-  /** Hex serial; defaults to a fresh positive random serial (RFC 5280 §4.1.2.2). */
-  serialNumber?: string
-}
-
-/**
- * Sign a peculiar-built certificate with the tenant KMS key (via `CredoWebCrypto`) and wrap the result
- * back into a Credo `X509Certificate`. Mirrors `@credo-ts/core`'s own `X509Certificate.create` wiring.
- */
-async function generateKmsSignedCertificate(
-  agentContext: AgentContext,
-  params: GenerateCertificateParams,
-): Promise<X509Certificate> {
-  const algorithm = publicJwkToCryptoKeyAlgorithm(params.authorityKey)
-  const signingKey = new CredoWebCryptoKey(params.authorityKey, algorithm, false, 'private', ['sign'])
-  const publicKey = new CredoWebCryptoKey(params.subjectPublicKey, algorithm, true, 'public', ['verify'])
-  const webCrypto = new CredoWebCrypto(agentContext)
-  const serialNumber = params.serialNumber ?? randomPositiveSerialNumberHex()
-
-  const peculiarCertificate = params.selfSigned
-    ? await x509.X509CertificateGenerator.createSelfSigned(
-        {
-          keys: { publicKey, privateKey: signingKey },
-          name: params.issuerName,
-          notBefore: params.notBefore,
-          notAfter: params.notAfter,
-          extensions: params.extensions,
-          serialNumber,
-        },
-        webCrypto,
-      )
-    : await x509.X509CertificateGenerator.create(
-        {
-          signingKey,
-          publicKey,
-          issuer: params.issuerName,
-          // biome-ignore lint/style/noNonNullAssertion: guaranteed by callers for CA-signed certs
-          subject: params.subjectName!,
-          notBefore: params.notBefore,
-          notAfter: params.notAfter,
-          extensions: params.extensions,
-          serialNumber,
-        },
-        webCrypto,
-      )
-
-  const certificate = X509Certificate.fromRawCertificate(new Uint8Array(peculiarCertificate.rawData))
-  certificate.keyId = params.subjectKeyId
+/** A Credo certificate of the DER, with the KMS key of its subject bound, which parsing does not restore. */
+function withKeyId(der: Uint8Array, keyId: string): X509Certificate {
+  const certificate = X509Certificate.fromRawCertificate(der)
+  certificate.keyId = keyId
   return certificate
 }
 
@@ -255,58 +129,81 @@ export interface BuildEuIacaParams {
   notAfter: Date
 }
 
-/** Build a self-signed EU/EUDI IACA (issuer CA) with an EN 319 412-1 DN, signed by the tenant KMS key. */
+/**
+ * Build a self-signed EU/EUDI IACA (issuer CA) with an EN 319 412-1 DN, signed by its own key in the tenant KMS:
+ * a CA with path length 0 that may sign certificates and CRLs, with a subject key identifier.
+ */
 export async function buildEuIaca(agentContext: AgentContext, params: BuildEuIacaParams): Promise<X509Certificate> {
-  const subjectJwk = params.authorityKey.toJson() as unknown as EcPublicJwk
-  const issuerName = buildDistinguishedName(params.dn)
-  return generateKmsSignedCertificate(agentContext, {
-    authorityKey: params.authorityKey,
-    subjectPublicKey: params.authorityKey,
-    subjectKeyId: params.keyId,
-    selfSigned: true,
-    issuerName,
+  const { der } = await createCertificate({
+    subject: distinguishedName(params.dn),
+    subjectPublicKey: params.authorityKey.toJson(),
+    serialNumber: randomPositiveSerialNumberHex(),
     notBefore: params.notBefore,
     notAfter: params.notAfter,
-    extensions: buildIacaExtensions({ subjectJwk }),
+    signatureAlgorithm: 'ES256',
+    basicConstraints: { cA: true, pathLenConstraint: 0 },
+    keyUsage: ['keyCertSign', 'crlSign'],
+    hasher: sha1KeyIdentifier,
+    signer: kmsSigner(agentContext, params.keyId),
   })
+  return withKeyId(der, params.keyId)
 }
 
 export interface BuildEuDscParams {
-  /** The IACA key (authority) — MUST carry its KMS keyId. */
-  authorityKey: Kms.PublicJwk
+  /** The IACA, base64 DER: its subject becomes the DSC's issuer, its key identifier the authority key identifier. */
+  issuerCertificate: string
+  /** KMS key id of the IACA key, which signs the DSC. */
+  issuerKeyId: string
   /** The freshly-minted DSC subject key. */
   subjectPublicKey: Kms.PublicJwk
   subjectKeyId: string
-  issuerDn: DistinguishedNameParams
   subjectDn: DistinguishedNameParams
   notBefore: Date
   notAfter: Date
+  /** Document-signer EKU. Omitted when undefined/empty (TS 119 412-6 defines none for PID / EAA certificates). */
   extendedKeyUsage?: { oids: readonly string[]; critical: boolean }
+  /** `certificatePolicies` OID(s) (EN 319 412-2 §4.3.3). Omitted when undefined/empty. */
   certificatePolicyOids?: readonly string[]
+  /** `qcStatements` QcType identifiers (TS 119 412-6 PID-4.5-01). Omitted when undefined/empty. */
   qcTypes?: readonly string[]
+  /** AIA `id-ad-caIssuers` http(s) location of the issuing IACA (TS 119 412-6 PID-4.4.3). Omitted when undefined. */
   authorityInfoAccessCaIssuers?: string
 }
 
-/** Build an EU/EUDI DSC (document signer) chaining to the IACA, signed by the tenant IACA KMS key. */
+/**
+ * Build an EU/EUDI DSC (document signer) chaining to the IACA, signed by the IACA key in the tenant KMS: key usage
+ * digitalSignature (critical), subject and authority key identifiers, and the optional EKU, certificatePolicies,
+ * qcStatements and AIA. `@owf/x509` always writes basicConstraints, for an end entity `cA: false` and critical, which
+ * TS 119 412-6 PID-4.1-02 allows.
+ */
 export async function buildEuDsc(agentContext: AgentContext, params: BuildEuDscParams): Promise<X509Certificate> {
-  const subjectJwk = params.subjectPublicKey.toJson() as unknown as EcPublicJwk
-  const authorityJwk = params.authorityKey.toJson() as unknown as EcPublicJwk
-  return generateKmsSignedCertificate(agentContext, {
-    authorityKey: params.authorityKey,
-    subjectPublicKey: params.subjectPublicKey,
-    subjectKeyId: params.subjectKeyId,
-    selfSigned: false,
-    issuerName: buildDistinguishedName(params.issuerDn),
-    subjectName: buildDistinguishedName(params.subjectDn),
+  const extensions: X509Extension[] = []
+  if (params.extendedKeyUsage && params.extendedKeyUsage.oids.length > 0) {
+    // Not the package's `extendedKeyUsage` option, which is never critical: ISO 18013-5 marks the mdlDS usage critical
+    extensions.push({
+      oid: EXTENDED_KEY_USAGE_OID,
+      critical: params.extendedKeyUsage.critical,
+      value: new Uint8Array(AsnConvert.serialize(new ObjectIdentifierSequence([...params.extendedKeyUsage.oids]))),
+    })
+  }
+  if (params.qcTypes && params.qcTypes.length > 0) {
+    extensions.push({ oid: ID_PE_QC_STATEMENTS_OID, critical: false, value: encodeQcTypeStatement(params.qcTypes) })
+  }
+
+  const { der } = await createCertificate({
+    subject: distinguishedName(params.subjectDn),
+    subjectPublicKey: params.subjectPublicKey.toJson(),
+    issuerCertificate: params.issuerCertificate,
+    serialNumber: randomPositiveSerialNumberHex(),
     notBefore: params.notBefore,
     notAfter: params.notAfter,
-    extensions: buildDscExtensions({
-      subjectJwk,
-      authorityJwk,
-      extendedKeyUsage: params.extendedKeyUsage,
-      certificatePolicyOids: params.certificatePolicyOids,
-      qcTypes: params.qcTypes,
-      authorityInfoAccessCaIssuers: params.authorityInfoAccessCaIssuers,
-    }),
+    signatureAlgorithm: 'ES256',
+    keyUsage: ['digitalSignature'],
+    certificatePolicies: params.certificatePolicyOids?.map((oid) => ({ oid })),
+    caIssuersUrls: params.authorityInfoAccessCaIssuers ? [params.authorityInfoAccessCaIssuers] : undefined,
+    extensions,
+    hasher: sha1KeyIdentifier,
+    signer: kmsSigner(agentContext, params.issuerKeyId),
   })
+  return withKeyId(der, params.subjectKeyId)
 }

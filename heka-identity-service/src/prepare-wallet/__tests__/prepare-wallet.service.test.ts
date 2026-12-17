@@ -300,6 +300,22 @@ describe('PrepareWalletService', () => {
       // Only 1 issuer/verifier created (for the key method; indy failed)
       expect(issuerService.createIssuer).toHaveBeenCalledTimes(1)
     })
+
+    test('logs why the mdoc issuer could not be provisioned and still prepares the wallet', async () => {
+      const childLogger = createMock<Logger>()
+      vi.mocked(logger.child).mockReturnValue(childLogger)
+      vi.mocked(didService.getMethods).mockReturnValue({ methods: ['key'], capabilities: {} })
+      vi.mocked(didService.create).mockResolvedValueOnce({ id: 'did:key:z1' } as any)
+      vi.mocked(mdocIssuerCaService.ensureIssuer).mockRejectedValue(new Error('IACA key creation failed'))
+
+      const result = await prepare()
+
+      expect(mdocIssuerCaService.ensureIssuer).toHaveBeenCalledWith(tenantAgent.context)
+      expect(result.did).toBe('did:key:z1')
+      expect(childLogger.error).toHaveBeenCalledWith(
+        'Failed to provision the mdoc issuer (IACA/DSC) during prepare-wallet: IACA key creation failed',
+      )
+    })
   })
 
   describe('schemas', () => {

@@ -10,7 +10,7 @@ import { ID_ETSI_QCT_PID_OID, MDL_DOCUMENT_SIGNER_EKU_OID } from '../certificate
 import { buildEuDsc, buildEuIaca } from '../eu-certificate-builder'
 import { MdocIssuerCaService } from '../mdoc-issuer-ca.service'
 
-// Mock the EU certificate builder (real peculiar + KMS) so this stays a pure unit test; the builder itself
+// Mock the EU certificate builder (real @owf/x509 + KMS) so this stays a pure unit test; the builder itself
 // is covered by eu-certificate-builder.test.ts.
 vi.mock('../eu-certificate-builder', () => ({
   buildEuIaca: vi.fn(),
@@ -414,6 +414,9 @@ describe('MdocIssuerCaService', () => {
       expect(buildEuDsc).toHaveBeenCalledTimes(1)
       expect(mockCreateCertificate).not.toHaveBeenCalled()
       expect(vi.mocked(buildEuDsc).mock.calls[0][1]).toMatchObject({
+        // the IACA signs: its certificate gives the issuer name, its tenant KMS key the signature
+        issuerCertificate: 'IACA_B64',
+        issuerKeyId: 'iaca-key',
         subjectDn: { organizationIdentifier: 'VATDE-0123456789', commonName: 'Heka PID DSC' },
         extendedKeyUsage: undefined,
         certificatePolicyOids: [POLICY_OID],

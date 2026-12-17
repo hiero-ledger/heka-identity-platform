@@ -25,12 +25,15 @@ type EuSource = Extract<VerifierTrustSource, 'lotl' | 'lote'>
  *
  * Trust set by verification context (`VERIFIER_TRUST_SOURCES` gates each part):
  *  - **mdoc** (MSO issuer chain): the tenants' IACAs from the global registry (`registry`), the curated
- *    partner (`config`) anchors, the cached EU anchors (`lotl` / `lote`), plus the legacy `MDL_ISSUER_CERTIFICATE`
- *    as a fallback. Never the service root — a service-root-signed leaf must not be able to forge an MSO.
+ *    partner (`config`) anchors and the cached EU anchors (`lotl` / `lote`). Never the service root — a
+ *    service-root-signed leaf must not be able to forge an MSO.
  *  - **SD-JWT VC / W3C JWT** (`x5c` chains): the service root (`registry`; the tenants' SD-JWT issuer
  *    leaves chain to it), `config` and the EU anchors.
  *  - any other context (request signing, key/client attestations, issuer metadata): `undefined`, i.e.
  *    Credo's globally registered trusted certificates apply unchanged.
+ *
+ * A credential is never handed back to the global set: with no anchor from any source the result is empty, and
+ * Credo rejects the credential.
  *
  * The EU sources are fetched **outside the verification path**: a per-source snapshot is refreshed in
  * the background every `VERIFIER_TRUST_REFRESH_SECONDS` and on first use; a failing refresh keeps that
@@ -89,9 +92,6 @@ export class VerifierTrustAnchorService implements OnModuleInit, OnModuleDestroy
       if (sources.includes('registry')) {
         anchors.push(...(await this.registryIacaAnchors()))
       }
-      // `MDL_ISSUER_CERTIFICATE`: extra mdoc anchor kept for backwards compatibility.
-      const legacy = this.agent.agencyConfig.mdlIssuerCertificate
-      if (legacy) anchors.push(legacy)
     } else if (sources.includes('registry')) {
       const root = await this.x509SignerService.getServiceRootCertificate()
       if (root) anchors.push(root.certificateBase64)

@@ -113,7 +113,7 @@ describe('mdoc issuer CA — EUDI PID certificate profile (TS 119 412-6)', () =>
 
     // the DSC passes the TS 119 412-6 clause 4 checklist
     const dsc = new x509.X509Certificate(Buffer.from(dscBase64, 'base64'))
-    const assessment = assessEuSigningCertificate(dsc, { requiredQcType: ID_ETSI_QCT_PID_OID })
+    const assessment = assessEuSigningCertificate(dscBase64, { requiredQcType: ID_ETSI_QCT_PID_OID })
     expect(assessment.violations).toEqual([])
     expect(assessment.met).toBe(true)
     expect(dsc.subject).toContain('2.5.4.97=VATDE-0123456789')
@@ -191,7 +191,7 @@ describe('mdoc issuer CA — EUDI PID certificate profile (TS 119 412-6)', () =>
     expect(dsc.subject).toContain('2.5.4.97=VATFR-9876543210')
     expect(dsc.subject).toContain('CN=Heka EAA DSC')
     expect(dsc.getExtension(x509.CertificatePolicyExtension)?.policies).toEqual([tenantPolicyOid])
-    expect(assessEuSigningCertificate(dsc).violations).toEqual([])
+    expect(assessEuSigningCertificate(provisioned.body.dscs[0].certificateBase64 as string).violations).toEqual([])
 
     // and the read model reports the same provisioning facts
     const shown = await request(app).get('/mdoc-issuers/iaca').auth(authToken, { type: 'bearer' }).expect(200)

@@ -16,7 +16,6 @@ const CONFIG_ANCHOR = 'CONFIG-ANCHOR'
 const LOTL_ANCHOR = 'LOTL-ANCHOR'
 const LOTE_ANCHOR = 'LOTE-ANCHOR'
 const SERVICE_ROOT = 'SERVICE-ROOT'
-const LEGACY_MDL_CERT = 'LEGACY-MDL-CERT'
 
 /** A stand-in `X509Certificate` whose base64 form is the given tag (the service only calls `toString('base64')`). */
 const fakeCertificate = (base64: string): X509Certificate => ({ toString: () => base64 }) as unknown as X509Certificate
@@ -44,18 +43,19 @@ describe('VerifierTrustAnchorService — trust anchors for the service as Relyin
 
   const build = (
     sources: VerifierTrustSource[],
-    options: { legacyMdlCertificate?: string; serviceRoot?: string | null; refreshSeconds?: number } = {},
+    options: { serviceRoot?: string | null; refreshSeconds?: number; registry?: string[] } = {},
   ) => {
     const agent = createMock<Agent>({
       agencyConfig: {
         verifierTrustSources: sources,
         verifierTrustRefreshSeconds: options.refreshSeconds ?? 3600,
-        mdlIssuerCertificate: options.legacyMdlCertificate ?? '',
       },
       genericRecords: {
         findAllByQuery: vi
           .fn()
-          .mockResolvedValue([{ content: { certificateBase64: IACA_A } }, { content: { certificateBase64: IACA_B } }]),
+          .mockResolvedValue(
+            (options.registry ?? [IACA_A, IACA_B]).map((certificateBase64) => ({ content: { certificateBase64 } })),
+          ),
       },
     } as unknown as Partial<Agent>)
     // Typed as the plain service (not DeepMocked) so `vi.mocked(...)` resolves the method signatures.
@@ -82,15 +82,20 @@ describe('VerifierTrustAnchorService — trust anchors for the service as Relyin
     await expect(service.getTrustedCertificatesForVerification(agentContext, requestContext())).resolves.toBeUndefined()
   })
 
-  test('mdoc: tenants IACAs from the registry + curated anchors + legacy fallback, never the service root', async () => {
-    const { service, x509SignerService } = build(['registry', 'config'], { legacyMdlCertificate: LEGACY_MDL_CERT })
+  test('mdoc: tenants IACAs from the registry + curated anchors, never the service root', async () => {
+    const { service, x509SignerService } = build(['registry', 'config'])
     const anchors = await service.getTrustedCertificatesForVerification(agentContext, mdocContext())
-    expect(anchors).toEqual([IACA_A, IACA_B, LEGACY_MDL_CERT, CONFIG_ANCHOR])
+    expect(anchors).toEqual([IACA_A, IACA_B, CONFIG_ANCHOR])
     expect(x509SignerService.getServiceRootCertificate).not.toHaveBeenCalled()
   })
 
-  test('SD-JWT VC / JWT chains: the service root + curated anchors, never the IACAs or the legacy mDL cert', async () => {
-    const { service, agent } = build(['registry', 'config'], { legacyMdlCertificate: LEGACY_MDL_CERT })
+  test('mdoc with no anchor from any source: an empty set, so the verification fails instead of using global trust', async () => {
+    const { service } = build(['registry'], { registry: [] })
+    await expect(service.getTrustedCertificatesForVerification(agentContext, mdocContext())).resolves.toEqual([])
+  })
+
+  test('SD-JWT VC / JWT chains: the service root + curated anchors, never the IACAs', async () => {
+    const { service, agent } = build(['registry', 'config'])
     const anchors = await service.getTrustedCertificatesForVerification(agentContext, sdJwtContext())
     expect(anchors).toEqual([SERVICE_ROOT, CONFIG_ANCHOR])
     expect(agent.genericRecords.findAllByQuery).not.toHaveBeenCalled()

@@ -214,17 +214,17 @@ export class MdocIssuerCaService {
       if (profile.requiresCertificatePolicies && !certificatePolicyOid) {
         throw new BadRequestException(EU_CERTIFICATE_POLICY_REQUIRED_MESSAGE)
       }
-      const dn = {
-        countryName: iaca.country,
-        organizationName: iaca.authorityName,
-        organizationIdentifier: iaca.organizationIdentifier,
-      }
       certificate = await buildEuDsc(agentContext, {
-        authorityKey: iacaCertificate.publicJwk,
+        issuerCertificate: iaca.certificateBase64,
+        issuerKeyId: iaca.keyId,
         subjectPublicKey,
         subjectKeyId: key.keyId,
-        issuerDn: { ...dn, commonName: iaca.commonName },
-        subjectDn: { ...dn, commonName: `${iaca.authorityName} ${profile.credentialLabel} DSC` },
+        subjectDn: {
+          countryName: iaca.country,
+          organizationName: iaca.authorityName,
+          organizationIdentifier: iaca.organizationIdentifier,
+          commonName: `${iaca.authorityName} ${profile.credentialLabel} DSC`,
+        },
         notBefore,
         notAfter,
         extendedKeyUsage: profile.dscExtendedKeyUsage,

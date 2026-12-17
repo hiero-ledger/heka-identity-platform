@@ -87,6 +87,8 @@ describe('route coverage of the role model', () => {
     ['POST /dids', [Role.Admin, Role.OrgAdmin, Role.Issuer, Role.Verifier]],
     ['PATCH /dids/:did', [Role.Admin, Role.OrgAdmin, Role.Issuer, Role.Verifier]],
     ['POST /dids/:did/deactivate', [Role.Admin, Role.OrgAdmin, Role.Issuer, Role.Verifier]],
+    ['POST /mdoc-issuers', ISSUING],
+    ['POST /mdoc-issuers/dsc', ISSUING],
   ])('%s is limited to the roles of its purpose', (route, roles) => {
     const found = routes.find((candidate) => key(candidate) === route)
     expect(found?.access).toEqual({ kind: 'roles', roles })

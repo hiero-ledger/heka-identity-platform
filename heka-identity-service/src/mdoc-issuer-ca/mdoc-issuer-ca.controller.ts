@@ -21,7 +21,7 @@ import {
 
 import { ReqTenantAgent, TenantAgent, TenantAgentInterceptor } from 'common/agent'
 import { JwtAuthGuard, Role } from 'common/auth'
-import { RoleGuard, Roles } from 'common/authz'
+import { AnyRole, RoleGuard, Roles } from 'common/authz'
 import { InjectLogger, Logger } from 'common/logger'
 
 import { MdocDscDto, MdocIacaDto, MdocIssuerDto, ProvisionIacaDto } from './dto/mdoc-issuer.dto'
@@ -51,7 +51,7 @@ export class MdocIssuerCaController {
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
   @Post()
   @HttpCode(HttpStatus.OK)
-  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager)
+  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Issuer)
   public async provision(
     @ReqTenantAgent() tenantAgent: TenantAgent,
     @Body() req: ProvisionIacaDto,
@@ -75,7 +75,7 @@ export class MdocIssuerCaController {
   @ApiNotFoundResponse({ description: 'No mdoc issuer provisioned yet' })
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
   @Get()
-  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Verifier)
+  @AnyRole()
   public async get(@ReqTenantAgent() tenantAgent: TenantAgent): Promise<MdocIssuerDto> {
     const logger = this.logger.child('get')
     logger.trace('>')
@@ -99,7 +99,7 @@ export class MdocIssuerCaController {
   @ApiNotFoundResponse({ description: 'No mdoc issuer provisioned yet' })
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
   @Get('iaca')
-  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Verifier)
+  @AnyRole()
   public async getIaca(@ReqTenantAgent() tenantAgent: TenantAgent): Promise<MdocIacaDto> {
     const logger = this.logger.child('getIaca')
     logger.trace('>')
@@ -123,7 +123,7 @@ export class MdocIssuerCaController {
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
   @Post('dsc')
   @HttpCode(HttpStatus.OK)
-  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager)
+  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Issuer)
   public async issueDsc(@ReqTenantAgent() tenantAgent: TenantAgent): Promise<MdocDscDto> {
     const logger = this.logger.child('issueDsc')
     logger.trace('>')

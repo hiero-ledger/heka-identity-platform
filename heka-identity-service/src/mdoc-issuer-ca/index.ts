@@ -29,4 +29,3 @@ export {
   resolveProfile,
 } from './certificate-profiles'
 export { assessEuSigningCertificate, CertificateAssessment } from './eu-certificate-profile-assessment'
-export { decodeQcTypeStatement } from './eu-certificate-builder'

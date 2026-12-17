@@ -242,18 +242,17 @@ This section is the canonical reference for runtime configuration. Defaults matc
 
 The defaults of the following variables are development/test credentials that are publicly visible in this repository (`src/config/insecure-defaults.ts`). They are convenient for local exploration but **must be replaced in any real deployment**.
 
-| Variable                         | Checked when                                       |
-| -------------------------------- | -------------------------------------------------- |
-| `MIKRO_ORM_PASSWORD`             | Always                                             |
-| `WALLET_POSTGRES_PASSWORD`       | Always                                             |
-| `AGENT_WALLET_KEY`               | Always                                             |
-| `MDL_ISSUER_PRIVATE_KEY`         | Always (`mso_mdoc` issuance is enabled by default) |
-| `INDY_ENDORSER_SEED`             | `DID_METHODS` contains `indy`                      |
-| `INDY_BESU_ENDORSER_PRIVATE_KEY` | `DID_METHODS` contains `indybesu`                  |
-| `HEDERA_OPERATOR_KEY`            | `DID_METHODS` contains `hedera`                    |
-| `FILE_STORAGE_MINIO_SECRET_KEY`  | `FILE_STORAGE_TARGET` is `minio`                   |
+| Variable                         | Checked when                      |
+| -------------------------------- | --------------------------------- |
+| `MIKRO_ORM_PASSWORD`             | Always                            |
+| `WALLET_POSTGRES_PASSWORD`       | Always                            |
+| `AGENT_WALLET_KEY`               | Always                            |
+| `INDY_ENDORSER_SEED`             | `DID_METHODS` contains `indy`     |
+| `INDY_BESU_ENDORSER_PRIVATE_KEY` | `DID_METHODS` contains `indybesu` |
+| `HEDERA_OPERATOR_KEY`            | `DID_METHODS` contains `hedera`   |
+| `FILE_STORAGE_MINIO_SECRET_KEY`  | `FILE_STORAGE_TARGET` is `minio`  |
 
-At startup the service checks whether any of these is unset, empty, or still equal to its default (for `AGENT_WALLET_KEY`, also `<AGENT_LABEL>-wallet-key`). For `MDL_ISSUER_PRIVATE_KEY`, any JWK containing the default private key (`d`) counts as the default, regardless of formatting, member order or `kid`:
+At startup the service checks whether any of these is unset, empty, or still equal to its default (for `AGENT_WALLET_KEY`, also `<AGENT_LABEL>-wallet-key`):
 
 - when `NODE_ENV` is unset, empty, `development` or `test` (case-insensitive, surrounding whitespace ignored), a warning naming the affected variables is logged and the service starts (local development and tests);
 - with any other `NODE_ENV` value, including `production` in any casing, typos such as `prod`, or custom names such as `staging`, the service **refuses to start** and lists the variables that must be set.
@@ -543,8 +542,6 @@ Each tenant provisions its own mdoc issuer PKI through `POST /mdoc-issuers`: a s
 | `MDOC_ISSUER_PROFILE`                 | `mdl`                   | IACA / DSC certificate profile: `mdl` (ISO 18013-5 / AAMVA, US), `mdl-eu` (mDL under the EU profile), `eudi-pid` (ETSI TS 119 412-6 PID Provider sign/seal certificate) or `eudi-eaa` (non-qualified EAA Provider certificate). EU profiles emit the EN 319 412-3 legal-person DN, `certificatePolicies`, an AIA `caIssuers` pointer to `GET /mdoc-issuers/certificates/{fingerprint}` and, for `eudi-pid`, the `id-etsi-qct-pid` QcType. An unknown name refuses to start. |
 | `MDOC_ISSUER_ORGANIZATION_IDENTIFIER` | _(unset)_               | EN 319 412-1 `organizationIdentifier` of the issuing legal person (e.g. `VATDE-0123456789`, `NTRDE-…`, `LEIXG-…`). **Required for EU profiles**; provisioning fails without it. In a multi-tenant deployment every tenant should pass its own value in the provisioning request.                                                                                                                                                                                            |
 | `MDOC_ISSUER_CERTIFICATE_POLICY_OID`  | _(unset)_               | The operator's certificate-policy OID carried in `certificatePolicies` of every EU DSC (EN 319 412-2 §4.3.3). **Required for EU profiles**; provisioning fails without it.                                                                                                                                                                                                                                                                                                  |
-| `MDL_ISSUER_CERTIFICATE`              | _(dev cert)_            | **Verification fallback only.** The legacy service-wide mDL issuer certificate the service still trusts when it verifies mdocs in its relying-party role; new mdocs are signed with the tenant DSC, never with this certificate. **Replace or unset for non-trivial use.**                                                                                                                                                                                                  |
-| `MDL_ISSUER_PRIVATE_KEY`              | _(dev key)_             | JSON-encoded JWK private key matching `MDL_ISSUER_CERTIFICATE`. Kept only so that key still exists in the service key store; it signs no new credentials. **Replace or unset for non-trivial use.**                                                                                                                                                                                                                                                                         |
 
 ### X.509 request signing and SD-JWT VC issuer certificates
 
@@ -567,7 +564,7 @@ The placeholders are for local development: the [startup check](#security-sensit
 
 ### Trust lists and verifier trust anchors
 
-The service publishes **Heka scheme trust lists** (ETSI TS 119 602 LoTE JWTs at `GET /trust-list`, `GET /trust-list/eaa-providers`, `GET /trust-list/wrpac-providers`) carrying every tenant's issuer certificates, and, in its own relying-party role, verifies credentials against a configurable union of anchor sources. Nothing learned from an upstream (EU) list is ever republished.
+The service publishes **Heka scheme trust lists** (ETSI TS 119 602 LoTE JWTs at `GET /trust-list`, `GET /trust-list/eaa-providers`, `GET /trust-list/wrpac-providers`) carrying every tenant's issuer certificates, and, in its own relying-party role, verifies credentials against a configurable union of anchor sources. A credential whose issuer chain leads to none of these anchors is rejected. Nothing learned from an upstream (EU) list is ever republished.
 
 Upstream lists are fetched in the background with a 15 s timeout and a size cap (20 MB per TS 119 612 XML, 5 MB per LoTE), at most four national lists at a time. A list is used only if its signature verifies against the pinned signer, it is not past its `NextUpdate` (5 minutes of grace) and its sequence number has not regressed below the last accepted one; a rejected list leaves the previously accepted anchors in place.
 

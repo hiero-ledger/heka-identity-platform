@@ -17,7 +17,6 @@ const AGENT_ENV_KEYS = [
   'INDY_BESU_NODE_ADDRESS',
   'HEDERA_OPERATOR_KEY',
   'HEDERA_OPERATOR_ID',
-  'MDL_ISSUER_PRIVATE_KEY',
   'WALLET_POSTGRES_PASSWORD',
   'WALLET_POSTGRES_HOST',
   'WALLET_POSTGRES_PORT',
@@ -32,14 +31,11 @@ const SENTINELS = {
   INDY_ENDORSER_SEED: 'seed-SENTINEL-0000000000000000001',
   INDY_BESU_ENDORSER_PRIVATE_KEY: 'besu-key-SENTINEL',
   HEDERA_OPERATOR_KEY: 'hedera-key-SENTINEL',
-  MDL_ISSUER_KEY_D: 'mdl-d-SENTINEL',
   WALLET_POSTGRES_PASSWORD: 'wallet-db-password-SENTINEL',
   BESU_NODE_USER: 'besu-user-SENTINEL',
   BESU_NODE_PASSWORD: 'besu-pw-SENTINEL',
   BESU_NODE_API_KEY: 'besu-apikey-SENTINEL',
 }
-
-const DEFAULT_MDL_ISSUER_KEY_D = (JSON.parse(INSECURE_DEFAULTS.MDL_ISSUER_PRIVATE_KEY) as { d: string }).d
 
 const sentinelEnv = () => {
   process.env.AGENT_LABEL = SENTINELS.AGENT_LABEL
@@ -47,14 +43,6 @@ const sentinelEnv = () => {
   process.env.INDY_ENDORSER_SEED = SENTINELS.INDY_ENDORSER_SEED
   process.env.INDY_BESU_ENDORSER_PRIVATE_KEY = SENTINELS.INDY_BESU_ENDORSER_PRIVATE_KEY
   process.env.HEDERA_OPERATOR_KEY = SENTINELS.HEDERA_OPERATOR_KEY
-  process.env.MDL_ISSUER_PRIVATE_KEY = JSON.stringify({
-    kty: 'EC',
-    crv: 'P-256',
-    x: 'public-x',
-    y: 'public-y',
-    d: SENTINELS.MDL_ISSUER_KEY_D,
-    kid: 'mdl-key-id',
-  })
   process.env.WALLET_POSTGRES_PASSWORD = SENTINELS.WALLET_POSTGRES_PASSWORD
   process.env.INDY_BESU_NODE_ADDRESS = `https://${SENTINELS.BESU_NODE_USER}:${SENTINELS.BESU_NODE_PASSWORD}@rpc.example.com/v3/${SENTINELS.BESU_NODE_API_KEY}`
 }
@@ -102,7 +90,6 @@ describe('summarizeAgentConfig', () => {
     expect(summary.indyNetworks.map((network) => network.indyNamespace)).toEqual(['bcovrin:test'])
     expect(summary.askarStore).toEqual({ databaseType: 'postgres', host: 'localhost:5432' })
     expect(summary.credentialsConfiguration).toEqual(config.credentialsConfiguration)
-    expect(summary.mdlIssuer).toEqual({ certificateConfigured: true, keyId: 'mdl-key-id' })
     expect(summary.indyBesu.nodeAddress).toBe('https://rpc.example.com')
 
     const serialized = JSON.stringify(summary)
@@ -117,7 +104,6 @@ describe('summarizeAgentConfig', () => {
       INSECURE_DEFAULTS.INDY_ENDORSER_SEED,
       INSECURE_DEFAULTS.INDY_BESU_ENDORSER_PRIVATE_KEY,
       INSECURE_DEFAULTS.HEDERA_OPERATOR_KEY,
-      DEFAULT_MDL_ISSUER_KEY_D,
       INSECURE_DEFAULTS.WALLET_POSTGRES_PASSWORD,
       INSECURE_DEFAULTS.AGENT_WALLET_KEY,
     ])

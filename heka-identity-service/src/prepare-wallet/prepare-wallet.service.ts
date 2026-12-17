@@ -115,7 +115,7 @@ export class PrepareWalletService {
     try {
       await this.mdocIssuerCaService.ensureIssuer(tenantAgent.context)
     } catch (error) {
-      logger.error('Failed to provision the mdoc issuer (IACA/DSC) during prepare-wallet')
+      logger.error(`Failed to provision the mdoc issuer (IACA/DSC) during prepare-wallet: ${errorMessage(error)}`)
     }
 
     if (req.schemas) {

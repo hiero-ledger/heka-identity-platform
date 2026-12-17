@@ -1,99 +1,103 @@
-import { webcrypto } from 'node:crypto'
+import { createHash } from 'node:crypto'
 
-import * as x509 from '@peculiar/x509'
+import { Kms, Mdoc, X509Certificate } from '@credo-ts/core'
+import { parseCertificate } from '@owf/x509'
 
-import { ID_ETSI_QCT_PID_OID, ID_PE_QC_STATEMENTS_OID, ORGANIZATION_IDENTIFIER_OID } from '../certificate-profiles'
+import { Agent } from 'common/agent'
+
+import { startInMemoryAgent } from '../../__tests__/in-memory-agent'
 import {
-  buildDistinguishedName,
-  buildDscExtensions,
-  buildIacaExtensions,
-  decodeQcTypeStatement,
-  ecKeyIdentifierHex,
-  type EcPublicJwk,
+  ID_ETSI_QCT_PID_OID,
+  ID_PE_QC_STATEMENTS_OID,
+  MDL_DOCUMENT_SIGNER_EKU_OID,
+  ORGANIZATION_IDENTIFIER_OID,
+} from '../certificate-profiles'
+import {
+  BuildEuDscParams,
+  buildEuDsc,
+  buildEuIaca,
+  encodeQcTypeStatement,
   randomPositiveSerialNumberHex,
 } from '../eu-certificate-builder'
-
-/**
- * Proves the EU certificate builder produces valid EU/EUDI-profile certificates — the extensions
- * and DN attributes Credo's `X509Api` cannot emit (`organizationIdentifier`, `certificatePolicies`,
- * arbitrary EKU OIDs). Uses **native** WebCrypto keys (no KMS): this isolates the novel cert-content logic
- * (the pure builders) from the KMS signing wiring, which mirrors Credo's own verified path.
- */
-const crypto = webcrypto as unknown as Crypto
-x509.cryptoProvider.set(crypto)
 
 // Clearly-fake test OIDs, not the normative values in certificate-profiles.ts.
 const TEST_EKU_OID = '1.3.6.1.4.1.99999.1'
 const TEST_POLICY_OID = '1.3.6.1.4.1.99999.2'
 const ORG_ID = 'VATDE-0123456789'
+const AIA_URL = 'https://heka.example/mdoc-issuers/certificates/abc'
+const MS_PER_DAY = 24 * 60 * 60 * 1000
 
-const generateP256 = async () => {
-  const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
-  const jwk = (await crypto.subtle.exportKey('jwk', keys.publicKey)) as EcPublicJwk
-  return { keys, jwk }
+const BASIC_CONSTRAINTS_OID = '2.5.29.19'
+const KEY_USAGE_OID = '2.5.29.15'
+const EXTENDED_KEY_USAGE_OID = '2.5.29.37'
+
+const dn = { countryName: 'DE', organizationName: 'Heka', organizationIdentifier: ORG_ID }
+const base64 = (certificate: X509Certificate) => certificate.toString('base64')
+const parse = (certificate: X509Certificate) => parseCertificate(base64(certificate))
+const criticalExtensions = (certificate: X509Certificate) =>
+  parse(certificate)
+    .extensions.filter((extension) => extension.critical)
+    .map((extension) => extension.oid)
+
+/** RFC 5280 §4.2.1.2 method 1: SHA-1 over the EC point `0x04 || X || Y`. */
+const sha1KeyIdentifier = (publicJwk: Kms.PublicJwk) => {
+  const { x, y } = publicJwk.toJson() as { x: string; y: string }
+  const point = Buffer.concat([Buffer.from([0x04]), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')])
+  return createHash('sha1').update(point).digest('hex')
 }
 
-const validity = () => ({ notBefore: new Date('2026-01-01T00:00:00Z'), notAfter: new Date('2031-01-01T00:00:00Z') })
+/**
+ * The EU/EUDI certificates as the builder creates them, with real keys in an in-memory Askar store: the IACA key signs
+ * through the KMS, the certificates are read back with `@owf/x509`, and Credo validates the chain and an mdoc signed
+ * with the DSC.
+ */
+describe('eu-certificate-builder', () => {
+  let agent: Agent
 
-describe('eu-certificate-builder — pure helpers', () => {
-  test('ecKeyIdentifierHex returns a 40-char (SHA-1) hex derived from the EC point', async () => {
-    const { jwk } = await generateP256()
-    const kid = ecKeyIdentifierHex(jwk)
-    expect(kid).toMatch(/^[0-9a-f]{40}$/)
-    // deterministic for the same key
-    expect(ecKeyIdentifierHex(jwk)).toBe(kid)
+  const createKey = async () => {
+    const key = await agent.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
+    return { keyId: key.keyId, publicJwk: Kms.PublicJwk.fromPublicJwk(key.publicJwk) }
+  }
+  const validity = () => ({
+    notBefore: new Date(Date.now() - 60_000),
+    notAfter: new Date(Date.now() + 365 * MS_PER_DAY),
   })
 
-  test('buildDistinguishedName encodes organizationIdentifier (2.5.4.97) retrievable by OID', () => {
-    const name = buildDistinguishedName({
-      commonName: 'Heka PID IACA',
-      countryName: 'DE',
-      organizationName: 'Heka',
-      organizationIdentifier: ORG_ID,
+  const iaca = async (commonName = 'Heka PID IACA') => {
+    const key = await createKey()
+    const certificate = await buildEuIaca(agent.context, {
+      authorityKey: key.publicJwk,
+      keyId: key.keyId,
+      dn: { ...dn, commonName },
+      ...validity(),
     })
-    expect(name.getField(ORGANIZATION_IDENTIFIER_OID)).toContain(ORG_ID)
-    expect(name.getField('CN')).toContain('Heka PID IACA')
-    expect(name.getField('C')).toContain('DE')
+    return { key, certificate }
+  }
+
+  const dsc = async (issuer: Awaited<ReturnType<typeof iaca>>, overrides: Partial<BuildEuDscParams> = {}) => {
+    const key = await createKey()
+    const certificate = await buildEuDsc(agent.context, {
+      issuerCertificate: base64(issuer.certificate),
+      issuerKeyId: issuer.key.keyId,
+      subjectPublicKey: key.publicJwk,
+      subjectKeyId: key.keyId,
+      subjectDn: { ...dn, commonName: 'Heka PID DSC' },
+      ...validity(),
+      ...overrides,
+    })
+    return { key, certificate }
+  }
+
+  beforeAll(async () => {
+    agent = await startInMemoryAgent()
   })
 
-  test('buildDscExtensions omits EKU/policies when not supplied, emits them when supplied', async () => {
-    const { jwk: subjectJwk } = await generateP256()
-    const { jwk: authorityJwk } = await generateP256()
-
-    const bare = buildDscExtensions({ subjectJwk, authorityJwk })
-    expect(bare.some((e) => e instanceof x509.ExtendedKeyUsageExtension)).toBe(false)
-    expect(bare.some((e) => e instanceof x509.CertificatePolicyExtension)).toBe(false)
-
-    const full = buildDscExtensions({
-      subjectJwk,
-      authorityJwk,
-      extendedKeyUsage: { oids: [TEST_EKU_OID], critical: false },
-      certificatePolicyOids: [TEST_POLICY_OID],
-    })
-    expect(full.some((e) => e instanceof x509.ExtendedKeyUsageExtension)).toBe(true)
-    expect(full.some((e) => e instanceof x509.CertificatePolicyExtension)).toBe(true)
+  afterAll(async () => {
+    await agent.shutdown()
   })
 
-  test('buildDscExtensions emits qcStatements (QcType) and AIA caIssuers, both non-critical, when supplied', async () => {
-    const { jwk: subjectJwk } = await generateP256()
-    const { jwk: authorityJwk } = await generateP256()
-
-    const extensions = buildDscExtensions({
-      subjectJwk,
-      authorityJwk,
-      qcTypes: [ID_ETSI_QCT_PID_OID],
-      authorityInfoAccessCaIssuers: 'https://heka.example/mdoc-issuers/certificates/abc',
-    })
-    const qcStatements = extensions.find((e) => e.type === ID_PE_QC_STATEMENTS_OID)
-    expect(qcStatements?.critical).toBe(false)
-    expect(decodeQcTypeStatement(qcStatements!.value)).toEqual([ID_ETSI_QCT_PID_OID])
-    const aia = extensions.find(
-      (e): e is x509.AuthorityInfoAccessExtension => e instanceof x509.AuthorityInfoAccessExtension,
-    )
-    expect(aia?.critical).toBe(false)
-    expect(aia?.caIssuers.map((name) => name.value)).toEqual(['https://heka.example/mdoc-issuers/certificates/abc'])
-    // only keyUsage is critical (TS 119 412-6 PID-4.1-02)
-    expect(extensions.filter((e) => e.critical).map((e) => e.type)).toEqual(['2.5.29.15'])
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   test('randomPositiveSerialNumberHex yields 20-byte serials with a positive, non-zero leading octet', () => {
@@ -105,75 +109,137 @@ describe('eu-certificate-builder — pure helpers', () => {
       expect(leading).toBeLessThan(0x80)
     }
   })
-})
 
-describe('eu-certificate-builder — generated IACA→DSC chain (peculiar-native signing)', () => {
-  test('IACA is a self-signed CA carrying organizationIdentifier; its SKI matches the pure helper', async () => {
-    const { keys, jwk } = await generateP256()
-    const dn = {
-      commonName: 'Heka PID IACA',
-      countryName: 'DE',
-      organizationName: 'Heka',
-      organizationIdentifier: ORG_ID,
-    }
+  test('the IACA is a self-signed CA with path length 0, an EN 319 412 DN and a SHA-1 subject key identifier', async () => {
+    const { key, certificate } = await iaca()
+    const parsed = parse(certificate)
 
-    const iaca = await x509.X509CertificateGenerator.createSelfSigned(
-      { keys, name: buildDistinguishedName(dn), ...validity(), extensions: buildIacaExtensions({ subjectJwk: jwk }) },
-      crypto,
-    )
-
-    expect(iaca.subjectName.getField(ORGANIZATION_IDENTIFIER_OID)).toContain(ORG_ID)
-    // CA + SKI present and correct
-    const bc = iaca.getExtension(x509.BasicConstraintsExtension)
-    expect(bc?.ca).toBe(true)
-    const ski = iaca.getExtension(x509.SubjectKeyIdentifierExtension)
-    expect(ski?.keyId).toBe(ecKeyIdentifierHex(jwk))
-    // self-signed signature verifies
-    expect(await iaca.verify({ publicKey: keys.publicKey, signatureOnly: true }, crypto)).toBe(true)
+    expect(parsed.subject.attributes.map(({ type, value }) => [type, value])).toEqual([
+      ['2.5.4.6', 'DE'],
+      ['2.5.4.10', 'Heka'],
+      [ORGANIZATION_IDENTIFIER_OID, ORG_ID],
+      ['2.5.4.3', 'Heka PID IACA'],
+    ])
+    expect(parsed.issuer.rfc4514).toBe(parsed.subject.rfc4514)
+    expect(parsed.basicConstraints).toEqual({ cA: true, pathLenConstraint: 0 })
+    expect([...(parsed.keyUsage ?? [])].sort()).toEqual(['crlSign', 'keyCertSign'])
+    expect(criticalExtensions(certificate).sort()).toEqual([BASIC_CONSTRAINTS_OID, KEY_USAGE_OID].sort())
+    expect(parsed.subjectKeyIdentifier).toBe(sha1KeyIdentifier(key.publicJwk))
+    // @owf/x509 gives a self-signed certificate an authority key identifier as well
+    expect(parsed.authorityKeyIdentifier).toBe(parsed.subjectKeyIdentifier)
+    expect(parsed.crlDistributionPoints).toEqual([])
+    expect(parsed.serialNumber).toHaveLength(40)
+    expect(parseInt(parsed.serialNumber.slice(0, 2), 16)).toBeLessThan(0x80)
+    // the KMS key stays bound, so the IACA can sign its DSCs
+    expect(certificate.keyId).toBe(key.keyId)
   })
 
-  test('DSC carries EKU + certificatePolicies, chains to the IACA (AKI==SKI), and its signature verifies', async () => {
-    const iaca = await generateP256()
-    const dsc = await generateP256()
-    const dn = { countryName: 'DE', organizationName: 'Heka', organizationIdentifier: ORG_ID }
+  test('a PID DSC: digitalSignature, policies, the PID QcType without QcCompliance, AIA, no EKU, and no CRL', async () => {
+    const issuer = await iaca()
+    const { key, certificate } = await dsc(issuer, {
+      certificatePolicyOids: [TEST_POLICY_OID],
+      qcTypes: [ID_ETSI_QCT_PID_OID],
+      authorityInfoAccessCaIssuers: AIA_URL,
+    })
+    const parsed = parse(certificate)
+    const issuerParsed = parse(issuer.certificate)
 
-    const iacaCert = await x509.X509CertificateGenerator.createSelfSigned(
-      {
-        keys: iaca.keys,
-        name: buildDistinguishedName({ ...dn, commonName: 'Heka PID IACA' }),
-        ...validity(),
-        extensions: buildIacaExtensions({ subjectJwk: iaca.jwk }),
-      },
-      crypto,
+    expect(parsed.subject.organizationIdentifier).toBe(ORG_ID)
+    expect(parsed.subject.commonName).toBe('Heka PID DSC')
+    expect(parsed.issuer.rfc4514).toBe(issuerParsed.subject.rfc4514)
+    expect(parsed.authorityKeyIdentifier).toBe(issuerParsed.subjectKeyIdentifier)
+    expect(parsed.subjectKeyIdentifier).toBe(sha1KeyIdentifier(key.publicJwk))
+    expect(parsed.keyUsage).toEqual(['digitalSignature'])
+    expect(parsed.basicConstraints).toEqual({ cA: false })
+    expect(parsed.extendedKeyUsage).toBeUndefined()
+    expect(parsed.policies.map((policy) => policy.oid)).toEqual([TEST_POLICY_OID])
+    expect(parsed.caIssuersUrls).toEqual([AIA_URL])
+    expect(parsed.crlDistributionPoints).toEqual([])
+    expect(parsed.qcStatements).toMatchObject({ qcTypes: [ID_ETSI_QCT_PID_OID], qcCompliance: false })
+    const qcStatements = parsed.extensions.find((extension) => extension.oid === ID_PE_QC_STATEMENTS_OID)
+    expect(Buffer.from(qcStatements!.value).equals(Buffer.from(encodeQcTypeStatement([ID_ETSI_QCT_PID_OID])))).toBe(
+      true,
     )
+    // TS 119 412-6 PID-4.1-02: only basicConstraints (always written by @owf/x509, cA false) and keyUsage are critical
+    expect(criticalExtensions(certificate).sort()).toEqual([BASIC_CONSTRAINTS_OID, KEY_USAGE_OID].sort())
+    expect(certificate.keyId).toBe(key.keyId)
+  })
 
-    const dscCert = await x509.X509CertificateGenerator.create(
-      {
-        signingKey: iaca.keys.privateKey,
-        publicKey: dsc.keys.publicKey,
-        issuer: buildDistinguishedName({ ...dn, commonName: 'Heka PID IACA' }),
-        subject: buildDistinguishedName({ ...dn, commonName: 'Heka PID DSC' }),
-        ...validity(),
-        extensions: buildDscExtensions({
-          subjectJwk: dsc.jwk,
-          authorityJwk: iaca.jwk,
-          extendedKeyUsage: { oids: [TEST_EKU_OID], critical: false },
-          certificatePolicyOids: [TEST_POLICY_OID],
-        }),
-      },
-      crypto,
+  test('the EKU keeps the criticality the profile gives it; without one, the DSC has none', async () => {
+    const issuer = await iaca()
+
+    const mdl = await dsc(issuer, { extendedKeyUsage: { oids: [MDL_DOCUMENT_SIGNER_EKU_OID], critical: true } })
+    expect(parse(mdl.certificate).extendedKeyUsage).toEqual([MDL_DOCUMENT_SIGNER_EKU_OID])
+    expect(criticalExtensions(mdl.certificate)).toContain(EXTENDED_KEY_USAGE_OID)
+
+    const nonCritical = await dsc(issuer, { extendedKeyUsage: { oids: [TEST_EKU_OID], critical: false } })
+    expect(parse(nonCritical.certificate).extendedKeyUsage).toEqual([TEST_EKU_OID])
+    expect(criticalExtensions(nonCritical.certificate)).not.toContain(EXTENDED_KEY_USAGE_OID)
+
+    const bare = parse((await dsc(issuer)).certificate)
+    expect(bare.extensions.map((extension) => extension.oid).sort()).toEqual(
+      [BASIC_CONSTRAINTS_OID, KEY_USAGE_OID, '2.5.29.14', '2.5.29.35'].sort(),
     )
+  })
 
-    // EU extensions land in the DER
-    expect(dscCert.getExtension(x509.ExtendedKeyUsageExtension)?.usages).toContain(TEST_EKU_OID)
-    expect(dscCert.getExtension(x509.CertificatePolicyExtension)?.policies).toContain(TEST_POLICY_OID)
-    expect(dscCert.subjectName.getField(ORGANIZATION_IDENTIFIER_OID)).toContain(ORG_ID)
+  test('Credo validates [DSC] against its IACA, and an mdoc signed with the DSC verifies only with that IACA', async () => {
+    const issuer = await iaca()
+    const unrelated = await iaca('Unrelated IACA')
+    const { certificate } = await dsc(issuer, {
+      extendedKeyUsage: { oids: [MDL_DOCUMENT_SIGNER_EKU_OID], critical: true },
+      certificatePolicyOids: [TEST_POLICY_OID],
+      authorityInfoAccessCaIssuers: AIA_URL,
+    })
 
-    // Chain linkage: DSC.AKI == IACA.SKI, and the DSC signature verifies against the IACA key
-    const dscAki = dscCert.getExtension(x509.AuthorityKeyIdentifierExtension)
-    const iacaSki = iacaCert.getExtension(x509.SubjectKeyIdentifierExtension)
-    expect(dscAki?.keyId).toBe(iacaSki?.keyId)
-    expect(dscAki?.keyId).toBe(ecKeyIdentifierHex(iaca.jwk))
-    expect(await dscCert.verify({ publicKey: iaca.keys.publicKey, signatureOnly: true }, crypto)).toBe(true)
+    await expect(
+      agent.x509.validateCertificateChain({
+        certificateChain: [base64(certificate)],
+        trustedCertificates: [base64(issuer.certificate)],
+      }),
+    ).resolves.toHaveLength(2)
+    await expect(
+      agent.x509.validateCertificateChain({
+        certificateChain: [base64(certificate)],
+        trustedCertificates: [base64(unrelated.certificate)],
+      }),
+    ).rejects.toThrow('No trusted certificate was found')
+
+    const holderKey = await createKey()
+    const signed = await agent.mdoc.sign({
+      docType: 'org.iso.18013.5.1.mDL',
+      validityInfo: { validUntil: new Date(Date.now() + MS_PER_DAY) },
+      namespaces: { 'org.iso.18013.5.1': { family_name: 'Lovelace', given_name: 'Ada' } },
+      issuerCertificate: certificate,
+      holderKey: holderKey.publicJwk,
+    })
+    const mdoc = Mdoc.fromBase64Url(signed.base64Url)
+
+    await expect(agent.mdoc.verify(mdoc, { trustedCertificates: [base64(issuer.certificate)] })).resolves.toEqual({
+      isValid: true,
+    })
+    await expect(
+      agent.mdoc.verify(mdoc, { trustedCertificates: [base64(unrelated.certificate)] }),
+    ).resolves.toMatchObject({ isValid: false })
+  })
+
+  test('a signature the KMS returns as a pooled Node Buffer still yields a DSC that validates', async () => {
+    const issuer = await iaca()
+    const sign = agent.kms.sign.bind(agent.kms)
+    vi.spyOn(agent.kms, 'sign').mockImplementation(async (options) => {
+      const result = await sign(options)
+      const pooled = Buffer.from(result.signature)
+      expect(pooled.buffer.byteLength).toBeGreaterThan(pooled.length)
+      return { ...result, signature: pooled }
+    })
+
+    const { certificate } = await dsc(issuer)
+
+    expect(agent.kms.sign).toHaveBeenCalled()
+    await expect(
+      agent.x509.validateCertificateChain({
+        certificateChain: [base64(certificate)],
+        trustedCertificates: [base64(issuer.certificate)],
+      }),
+    ).resolves.toHaveLength(2)
   })
 })

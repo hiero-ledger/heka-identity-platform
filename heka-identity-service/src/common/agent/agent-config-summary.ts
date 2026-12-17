@@ -24,7 +24,6 @@ export interface AgentConfigSummary {
   indyBesu: { chainId: number; network: string; nodeAddress: string }
   hedera: { network: string; operatorId: string }
   askarStore: { databaseType?: string; host?: string }
-  mdlIssuer: { certificateConfigured: boolean; keyId?: string }
   credentialsConfiguration: Record<string, { credentials: string[]; networks: string[] }>
 }
 
@@ -63,10 +62,6 @@ export function summarizeAgentConfig(config: ConfigType<typeof AgentConfig>): Ag
     askarStore: {
       databaseType: database?.type,
       host: database?.type === 'postgres' ? database.config.host : undefined,
-    },
-    mdlIssuer: {
-      certificateConfigured: Boolean(config.mdlIssuerCertificate),
-      keyId: config.mdlIssuerPrivateKeyJwk?.kid,
     },
     credentialsConfiguration: Object.fromEntries(
       Object.entries(config.credentialsConfiguration).map(([protocol, { credentials, networks }]) => [
