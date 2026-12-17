@@ -2,8 +2,8 @@ import type { GenericRecord } from '@credo-ts/core'
 
 /**
  * The **global IACA registry**: every tenant's public IACA certificate mirrored (by
- * `MdocIssuerCaService`) into the root agent's generic records, so service-wide consumers — the VICAL
- * builder and the verifier trust provider — can enumerate the tenants' issuer anchors without opening
+ * `MdocIssuerCaService`) into the root agent's generic records, so service-wide consumers — the scheme
+ * trust lists and the verifier trust provider — can enumerate the tenants' issuer anchors without opening
  * tenant stores. Only public certificates live here.
  */
 export const IACA_REGISTRY_RECORD_TYPE = 'mdoc-iaca-registry'

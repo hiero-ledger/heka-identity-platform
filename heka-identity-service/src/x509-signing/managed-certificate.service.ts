@@ -53,13 +53,12 @@ interface ManagedCertificateContent {
 /**
  * Shared lifecycle for **managed signing certificates**: a KMS P-256 key + a service-root-signed leaf,
  * persisted as a GenericRecord and returned as an `[leaf, root]` chain with the leaf's `keyId` bound.
- * Shared by every service-root-signed identity (SD-JWT VC issuer, OID4VCI access cert, VICAL and
- * scheme-trust-list signers).
+ * Shared by every service-root-signed identity (the SD-JWT VC issuer and the scheme-trust-list signer).
  *
  * Lifecycle invariants:
  * - **Single record** per (store, recordType, tags). Renewal rotates the key + certificate **into the
  *   existing record** — never a second record — while preserving caller-owned extra content fields
- *   (e.g. the VICAL `issueID` counter). Superseded certificates need no retention: every consumer
+ *   (e.g. the scheme trust lists' sequence counters). Superseded certificates need no retention: every consumer
  *   embeds its chain in the signed artifact (x5c / x5chain), so verification never looks them up.
  * - **Keys are never deleted on renewal**: token status lists and SD-JWT VC offers pinned to the old key
  *   keep signing with it.

@@ -1,6 +1,6 @@
 import { DidJwk, Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
 import { createMock } from '@golevelup/ts-vitest'
-import { BadRequestException, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
+import { NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 
 import { Agent, TenantAgent } from 'common/agent'
 
@@ -23,8 +23,6 @@ describe('X509SignerService', () => {
   const mockGlobalSave = vi.fn()
   const mockGlobalCreateKey = vi.fn()
   const mockGlobalCreateCertificate = vi.fn()
-  const mockCreateCsr = vi.fn()
-  const mockGetPublicKey = vi.fn()
 
   let globalAgent: Agent
 
@@ -48,8 +46,8 @@ describe('X509SignerService', () => {
     service = new X509SignerService(globalAgent)
 
     tenantAgent = createMock<TenantAgent>({
-      kms: { createKey: mockCreateKey, deleteKey: mockDeleteKey, getPublicKey: mockGetPublicKey },
-      x509: { createCertificate: mockCreateCertificate, createCertificateSigningRequest: mockCreateCsr },
+      kms: { createKey: mockCreateKey, deleteKey: mockDeleteKey },
+      x509: { createCertificate: mockCreateCertificate },
       dids: { create: mockDidsCreate },
       genericRecords: {
         save: mockSave,
@@ -300,100 +298,18 @@ describe('X509SignerService', () => {
       mockGlobalCreateCertificate.mockResolvedValue(leaf)
 
       const result = await service.issueServiceRootSignedCertificate({
-        subjectPublicKey: { marker: 'vical-pub' } as never,
-        commonName: 'Heka VICAL Signer',
+        subjectPublicKey: { marker: 'leaf-pub' } as never,
+        commonName: 'Heka Scheme Trust List Signer',
       })
 
       const opts = mockGlobalCreateCertificate.mock.calls[0][0]
       expect(opts.authorityKey).toEqual({ marker: 'root-pub' }) // signed by the root key
-      expect(opts.subjectPublicKey).toEqual({ marker: 'vical-pub' }) // caller key is the subject
-      expect(opts.subject).toMatchObject({ commonName: 'Heka VICAL Signer' })
+      expect(opts.subjectPublicKey).toEqual({ marker: 'leaf-pub' }) // caller key is the subject
+      expect(opts.subject).toMatchObject({ commonName: 'Heka Scheme Trust List Signer' })
       expect(opts.extensions.keyUsage).toEqual({ usages: [X509KeyUsage.DigitalSignature], markAsCritical: true })
       expect(opts.extensions.basicConstraints).toEqual({ ca: false })
       expect(mockGlobalCreateKey).not.toHaveBeenCalled() // reuses the existing root
       expect(result).toEqual({ certificate: leaf, rootCertificateBase64: 'ROOTB64' })
-    })
-  })
-
-  describe('createSigningCsr', () => {
-    test('creates a tenant key and returns a CSR PEM + keyId', async () => {
-      vi.spyOn(Kms.PublicJwk, 'fromPublicJwk').mockReturnValue({})
-      mockCreateKey.mockResolvedValue({ keyId: 'csr-key', publicJwk: {} })
-      const csrObj = { toString: vi.fn().mockReturnValue('-----BEGIN CERTIFICATE REQUEST-----') }
-      mockCreateCsr.mockResolvedValue(csrObj)
-
-      const result = await service.createSigningCsr(tenantAgent, { sanDnsName: 'verifier.example.com' })
-
-      expect(result.keyId).toBe('csr-key')
-      expect(result.csrPem).toContain('CERTIFICATE REQUEST')
-      const csrOpts = mockCreateCsr.mock.calls[0][0]
-      expect(csrOpts.extensions.subjectAlternativeName).toEqual({
-        name: [{ type: 'dns', value: 'verifier.example.com' }],
-      })
-    })
-  })
-
-  describe('importSignedCertificate', () => {
-    const leafPublicJwk = { marker: 'leaf-public-jwk' }
-    const leaf = () => ({
-      keyId: undefined as string | undefined,
-      publicJwk: leafPublicJwk,
-      sanDnsNames: ['verifier.example.com'],
-      data: { notAfter: new Date('2030-01-01T00:00:00Z') },
-      getThumbprintInHex: vi.fn().mockResolvedValue('leaffp'),
-      toString: vi.fn().mockReturnValue('LEAFB64'),
-    })
-
-    beforeEach(() => {
-      mockGetPublicKey.mockResolvedValue({ kty: 'EC', crv: 'P-256', x: 'x', y: 'y', kid: 'csr-key' })
-      // The KMS key wraps to a PublicJwk whose `equals` decides the binding check.
-      vi.spyOn(Kms.PublicJwk, 'fromPublicJwk').mockReturnValue({
-        equals: (other: unknown) => other === leafPublicJwk,
-      })
-    })
-
-    test('binds the keyId to the signed leaf and persists it as an x509_san_dns identity', async () => {
-      const parsedLeaf = leaf()
-      vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockReturnValue(parsedLeaf as never)
-      mockFindAllByQuery.mockResolvedValue([]) // no existing default
-      mockSave.mockImplementation(({ content }) => ({ id: 'imp-1', content }))
-
-      const identity = await service.importSignedCertificate(tenantAgent, {
-        keyId: 'csr-key',
-        certificate: '-----BEGIN CERTIFICATE-----',
-      })
-
-      expect(mockGetPublicKey).toHaveBeenCalledWith({ keyId: 'csr-key' })
-      expect(parsedLeaf.keyId).toBe('csr-key')
-      expect(identity).toMatchObject({
-        id: 'imp-1',
-        clientIdPrefix: 'x509_san_dns',
-        keyId: 'csr-key',
-        sanDnsName: 'verifier.example.com',
-      })
-      expect(mockSave.mock.calls[0][0].content.certificateBase64).toBe('LEAFB64')
-    })
-
-    test('rejects a certificate whose subject key is not the tenant key it is bound to', async () => {
-      vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockReturnValue({
-        ...leaf(),
-        publicJwk: { marker: 'someone-elses-key' },
-      } as never)
-
-      await expect(
-        service.importSignedCertificate(tenantAgent, { keyId: 'csr-key', certificate: 'LEAF' }),
-      ).rejects.toThrow(BadRequestException)
-      expect(mockSave).not.toHaveBeenCalled()
-    })
-
-    test('rejects an import for a key the tenant store does not hold', async () => {
-      vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockReturnValue(leaf() as never)
-      mockGetPublicKey.mockResolvedValue(null)
-
-      await expect(
-        service.importSignedCertificate(tenantAgent, { keyId: 'unknown-key', certificate: 'LEAF' }),
-      ).rejects.toThrow(BadRequestException)
-      expect(mockSave).not.toHaveBeenCalled()
     })
   })
 

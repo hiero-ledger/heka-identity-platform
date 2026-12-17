@@ -16,7 +16,7 @@ const NOT_CONFIGURED_MESSAGE =
 /**
  * Provisions and loads the per-tenant **SD-JWT VC x5c issuer** certificate (HAIP, opt-in).
  * The cert is a leaf signed by the service root CA
- * (so the wallet trusts the same root it uses for the VICAL), carrying the configured issuer **domain**
+ * (so the wallet trusts the same root it uses for the scheme trust lists), carrying the configured issuer **domain**
  * as a dNSName SAN; the credential `iss` is `https://<domain>`, whose host must match that SAN.
  *
  * This is a **distinct trust domain** from the mdoc IACA/DSC chain and from the verifier request-signing

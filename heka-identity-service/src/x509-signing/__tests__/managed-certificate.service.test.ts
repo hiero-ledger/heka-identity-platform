@@ -113,7 +113,7 @@ describe('ManagedCertificateService', () => {
         certificateBase64: 'OLD_B64',
         rootCertificateBase64: 'ROOT_B64',
         notAfter: SOON,
-        issueID: 7, // caller-owned extra field (VICAL counter pattern)
+        issueID: 7, // caller-owned extra field (a counter kept beside the certificate)
       },
     }
     records = [existing]

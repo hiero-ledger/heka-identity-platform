@@ -13,7 +13,6 @@ import { IACA_MAX_VALIDITY_DAYS, resolveProfile } from './certificate-profiles'
 import { buildEuDsc, buildEuIaca } from './eu-certificate-builder'
 import { IACA_REGISTRY_RECORD_TYPE, readIacaRegistry } from './iaca-registry'
 import { MdocDsc, MdocIaca, ProvisionIacaOptions } from './mdoc-issuer-ca.types'
-import { VicalService } from './vical.service'
 
 const IACA_RECORD_TYPE = 'mdoc-iaca'
 const DSC_RECORD_TYPE = 'mdoc-dsc'
@@ -45,7 +44,8 @@ type StoredDsc = Omit<MdocDsc, 'id'>
  * anchor that signs short-lived **DSCs**, and the current DSC used to sign every issued MSO.
  *
  * Keys live in the tenant's Askar store; the IACA signs the DSC inside the tenant agent. The public IACA
- * cert is mirrored to the global store so the VICAL builder can aggregate across the isolated tenant stores.
+ * cert is mirrored to the global store so the scheme trust lists and the verifier trust anchors can
+ * aggregate across the isolated tenant stores.
  *
  * The OpenID4VCI credential mapper reaches {@link loadCurrentDsc} per request (it has only an
  * `AgentContext`), so every method here is keyed on `AgentContext` rather than a `TenantAgent` —
@@ -60,7 +60,6 @@ export class MdocIssuerCaService {
   // The global (agency) agent holds the cross-tenant IACA registry — distinct from any tenant store.
   public constructor(
     @Inject(AGENT_TOKEN) private readonly agent: Agent,
-    private readonly vicalService: VicalService,
     @Inject(ExpressConfig.KEY)
     private readonly appConfig: ConfigType<typeof ExpressConfig>,
   ) {}
@@ -172,8 +171,6 @@ export class MdocIssuerCaService {
     })
 
     await this.mirrorIacaToRegistry(agentContext, content)
-    // A new tenant anchor changed the trust list — rebuild the VICAL on the next fetch.
-    this.vicalService.invalidate()
     return { id: record.id, ...content }
   }
 
@@ -343,9 +340,9 @@ export class MdocIssuerCaService {
   }
 
   /**
-   * Mirror the tenant's public IACA cert to the global registry (keyed by context id), so the VICAL
-   * builder can enumerate per-tenant anchors across isolated tenant stores. Keys never leave the
-   * tenant store — only the public certificate is copied.
+   * Mirror the tenant's public IACA cert to the global registry (keyed by context id), so the scheme
+   * trust lists and the verifier trust anchors can enumerate per-tenant anchors across isolated tenant
+   * stores. Keys never leave the tenant store — only the public certificate is copied.
    */
   private async mirrorIacaToRegistry(agentContext: AgentContext, iaca: StoredIaca): Promise<void> {
     const tenantContextId = agentContext.contextCorrelationId

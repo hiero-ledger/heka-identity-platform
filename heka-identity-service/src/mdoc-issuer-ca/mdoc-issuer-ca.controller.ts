@@ -91,7 +91,7 @@ export class MdocIssuerCaController {
   }
 
   /**
-   * Get the tenant IACA certificate — the wallet trust anchor (also published via the VICAL).
+   * Get the tenant IACA certificate — the wallet trust anchor (also published in the scheme trust list).
    * 404 until provisioned.
    */
   @ApiOperation({ summary: 'Get the tenant IACA certificate' })

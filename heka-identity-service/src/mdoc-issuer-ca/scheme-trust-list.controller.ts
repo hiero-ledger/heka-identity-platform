@@ -11,7 +11,7 @@ import { SCHEME_LIST_IDS, SchemeTrustListService } from './scheme-trust-list.ser
  * operator for (`/trust-list/eaa-providers`: the tenants' and partners' issuer certificates;
  * `/trust-list/wrpac-providers`: the service root as access-certificate authority) plus a discovery
  * index. Tenant-less and **unauthenticated** — the lists carry only public key material signed by the
- * list signer, and wallets fetch them before any session (mirrors the VICAL endpoint).
+ * list signer, and wallets fetch them before any session.
  */
 @ApiTags('Trust lists')
 @Controller('trust-list')

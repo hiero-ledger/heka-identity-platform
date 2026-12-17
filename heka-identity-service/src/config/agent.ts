@@ -123,14 +123,6 @@ export default registerAs('agent', () => {
   // FIXME: Add `indybesu` DID method once we get public network deployed
   const didMethods = parseDidMethods(process.env)
 
-  // x509_san_dns provisioning mode for X.509 request signing: `private_ca` issues leaves under the
-  // service-wide root CA; `csr` defers to external-CA issuance via the /x509/signers/csr + /import
-  // endpoints. Unknown values fail fast at startup.
-  const x509SanDnsMode = (process.env.X509_SAN_DNS_MODE ?? 'private_ca') as 'private_ca' | 'csr'
-  if (!['private_ca', 'csr'].includes(x509SanDnsMode)) {
-    throw new Error(`X509_SAN_DNS_MODE has an unknown value '${x509SanDnsMode}' (allowed: private_ca, csr)`)
-  }
-
   const mdocIssuerCountry = process.env.MDOC_ISSUER_COUNTRY ?? 'US'
   const mdocIssuerAuthority = process.env.MDOC_ISSUER_AUTHORITY ?? 'Heka'
   const mdocDefaultDocType = process.env.MDOC_DEFAULT_DOCTYPE ?? 'org.iso.18013.5.1.mDL'
@@ -161,8 +153,6 @@ export default registerAs('agent', () => {
   // with their OJEU-published signer certificates). Invalid JSON / shape fails fast at startup.
   const trustListPointers = parseTrustListPointers(process.env.TRUST_LIST_POINTERS ?? '')
 
-  // Publish the ISO 18013-5 VICAL at GET /vical (off by default; see VicalService).
-  const vicalEnabled = (process.env.VICAL_ENABLED ?? 'false') === 'true'
   // Optional comma-separated narrowing of EU_TL_ISSUER_SERVICE_TYPES (validated at startup, see
   // mdoc-issuer-ca/eu-service-types.ts).
   const euTrustedListServiceTypes = process.env.EU_TRUSTED_LIST_SERVICE_TYPES ?? ''
@@ -226,12 +216,6 @@ export default registerAs('agent', () => {
   // a dNSName SAN and the credential `iss` is `https://<domain>`. Required only when a credential offer
   // opts into x5c issuance.
   const sdJwtVcIssuerDomain = process.env.SD_JWT_VC_ISSUER_DOMAIN ?? ''
-
-  // Publish an OID4VCI `signed_metadata` JWT (carrying an `x5c` chain) in the credential-issuer
-  // metadata so the wallet can authenticate the issuer at issuance.
-  const oid4vciSignedMetadataEnabled = (process.env.OID4VCI_SIGNED_METADATA_ENABLED ?? 'false') === 'true'
-  // Optional CN + dNSName SAN for the access cert (HAIP-style iss-host binding); empty = default CN, no SAN.
-  const oid4vciAccessCertificateDomain = process.env.OID4VCI_ACCESS_CERTIFICATE_DOMAIN ?? ''
 
   const indyEndorserSeed = process.env.INDY_ENDORSER_SEED ?? INSECURE_DEFAULTS.INDY_ENDORSER_SEED
   //const indyEndorserId = process.env.INDY_ENDORSER_ID ?? ''
@@ -328,7 +312,6 @@ export default registerAs('agent', () => {
     oidConfig,
     didCommConfig,
     didMethods,
-    x509SanDnsMode,
     mdocIssuerCountry,
     mdocIssuerAuthority,
     mdocDefaultDocType,
@@ -338,7 +321,6 @@ export default registerAs('agent', () => {
     trustListSchemeOperator,
     trustListPartnerCertificates,
     trustListPointers,
-    vicalEnabled,
     euTrustedListServiceTypes,
     euLotlUrl,
     euLotlSignerCertificates,
@@ -349,8 +331,6 @@ export default registerAs('agent', () => {
     verifierTrustSources,
     verifierTrustRefreshSeconds,
     sdJwtVcIssuerDomain,
-    oid4vciSignedMetadataEnabled,
-    oid4vciAccessCertificateDomain,
     indyEndorserSeed,
     indyEndorserDid,
     indyEndorseDidChanges,

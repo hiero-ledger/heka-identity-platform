@@ -58,7 +58,7 @@ const SIGNER_RECORD_TYPE = 'scheme-trust-list-signer'
 const SIGNER_COMMON_NAME = 'Heka Scheme Trust List Signer'
 const SIGNER_VALIDITY_DAYS = 365
 const MS_PER_DAY = 24 * 60 * 60 * 1000
-// Lists are re-signed weekly at the latest (mirrors the VICAL cadence) and immediately when their content
+// Lists are re-signed weekly at the latest and immediately when their content
 // changes; well inside the 6-month maximum LoTE validity (ETSI TS 119 602).
 const NEXT_UPDATE_DAYS = 7
 // TS 119 612 §5.5.4 'granted' status URI, kept on the generic-profile entries (the EU profiles omit the
@@ -92,8 +92,7 @@ function toPemCertificate(base64Der: string): string {
  *    issuer leaves from the SD-JWT issuer registry; one entity per tenant) plus the operator-curated
  *    partner anchors (`TRUST_LIST_PARTNER_CERTIFICATES`), all as `EAA/Issuance` services;
  *  - `wrpac-providers` — the service root CA as the scheme's access-certificate authority
- *    (`WRPAC/Issuance`): it anchors the verifiers' request-signing leaves and the issuers' stand-in
- *    access certificates.
+ *    (`WRPAC/Issuance`): it anchors the verifiers' request-signing leaves.
  *
  * Nothing derived from an upstream (EU) list is ever republished — the wallet consumes those directly;
  * the `/trust-list` index only carries discovery **pointers** to them. Each entry carries a

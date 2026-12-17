@@ -30,11 +30,8 @@ import { RoleGuard, Roles } from 'common/authz'
 import { InjectLogger, Logger } from 'common/logger'
 
 import {
-  CreateX509CsrDto,
-  ImportSignedCertificateDto,
   ProvisionX509SignerDto,
   RotateX509SignerDto,
-  X509CsrDto,
   X509RootCertificateDto,
   X509SignerDto,
 } from './dto/x509-signer.dto'
@@ -119,56 +116,8 @@ export class X509SignerController {
     return root
   }
 
-  /**
-   * Create a CSR for a fresh tenant key (external-CA / x509_san_dns alternative). Submit the returned
-   * CSR to your CA, then mount the signed leaf via POST /import using the returned keyId.
-   */
-  @ApiOperation({ summary: 'Create a CSR for external-CA x509_san_dns issuance' })
-  @ApiOkResponse({ description: 'CSR + keyId', type: X509CsrDto })
-  @ApiBadRequestResponse({ description: 'Bad Request' })
-  @ApiUnauthorizedResponse({ description: 'Unauthorized' })
-  @Post('csr')
-  @HttpCode(HttpStatus.OK)
-  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Verifier)
-  public async createCsr(
-    @ReqTenantAgent() tenantAgent: TenantAgent,
-    @Body() req: CreateX509CsrDto,
-  ): Promise<X509CsrDto> {
-    const logger = this.logger.child('createCsr', { req })
-    logger.trace('>')
-
-    const csr = await this.x509SignerService.createSigningCsr(tenantAgent, req)
-
-    logger.trace('<')
-    return csr
-  }
-
-  /**
-   * Mount an externally-signed certificate (for a key created via POST /csr) as a signer.
-   */
-  @ApiOperation({ summary: 'Import an externally-signed X.509 certificate' })
-  @ApiOkResponse({ description: 'Signer', type: X509SignerDto })
-  @ApiBadRequestResponse({ description: 'Bad Request' })
-  @ApiUnauthorizedResponse({ description: 'Unauthorized' })
-  @ApiUnprocessableEntityResponse({ description: 'Unprocessable Entity' })
-  @Post('import')
-  @HttpCode(HttpStatus.OK)
-  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Verifier)
-  public async importCertificate(
-    @ReqTenantAgent() tenantAgent: TenantAgent,
-    @Body() req: ImportSignedCertificateDto,
-  ): Promise<X509SignerDto> {
-    const logger = this.logger.child('importCertificate')
-    logger.trace('>')
-
-    const identity = await this.x509SignerService.importSignedCertificate(tenantAgent, req)
-
-    logger.trace('<')
-    return X509SignerDto.fromSigner(identity)
-  }
-
   // ── Lifecycle ──────────────────────────────────────────────────────────────
-  // Declared after the literal `root-certificate`/`csr`/`import` routes so those win over `:id`.
+  // Declared after the literal `root-certificate` route so it wins over `:id`.
 
   /**
    * Get a single signer by id (includes expiry observability fields).

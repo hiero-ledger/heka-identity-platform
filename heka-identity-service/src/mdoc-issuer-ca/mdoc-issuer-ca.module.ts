@@ -11,16 +11,13 @@ import { MDOC_ISSUER_CA_SERVICE, VERIFIER_TRUST_ANCHOR_SERVICE } from './mdoc-is
 import { SchemeTrustListController } from './scheme-trust-list.controller'
 import { SchemeTrustListService } from './scheme-trust-list.service'
 import { VerifierTrustAnchorService } from './verifier-trust-anchor.service'
-import { VicalController } from './vical.controller'
-import { VicalService } from './vical.service'
 
 @Module({
-  // X509SigningModule provides X509SignerService — the VICAL + scheme-list signers are leaves under its service root CA.
+  // X509SigningModule provides X509SignerService — the scheme-list signer is a leaf under its service root CA.
   imports: [AgentModule, X509SigningModule],
-  controllers: [MdocIssuerCaController, IacaCertificatePublicController, VicalController, SchemeTrustListController],
+  controllers: [MdocIssuerCaController, IacaCertificatePublicController, SchemeTrustListController],
   providers: [
     MdocIssuerCaService,
-    VicalService,
     EuTrustAnchorIngestionService,
     SchemeTrustListService,
     VerifierTrustAnchorService,
@@ -33,7 +30,6 @@ import { VicalService } from './vical.service'
   exports: [
     MdocIssuerCaService,
     MDOC_ISSUER_CA_SERVICE,
-    VicalService,
     EuTrustAnchorIngestionService,
     SchemeTrustListService,
     VerifierTrustAnchorService,

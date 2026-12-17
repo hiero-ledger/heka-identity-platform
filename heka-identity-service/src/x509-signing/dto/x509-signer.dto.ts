@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
-import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min } from 'class-validator'
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator'
 
 import {
   X509_CLIENT_ID_PREFIXES,
@@ -114,53 +114,6 @@ export class X509RootCertificateDto {
 
   @ApiProperty({ description: 'Hex SHA-256 thumbprint of the root CA certificate.' })
   public fingerprint!: string
-}
-
-export class CreateX509CsrDto {
-  @ApiPropertyOptional({ description: 'SAN dNSName for the leaf (the verifier domain).' })
-  @IsOptional()
-  @IsString()
-  public sanDnsName?: string
-
-  @ApiPropertyOptional({ description: 'Certificate subject common name.' })
-  @IsOptional()
-  @IsString()
-  public commonName?: string
-}
-
-export class X509CsrDto {
-  @ApiProperty({ description: 'KMS key id — pass back to /import to bind the CA-signed certificate.' })
-  public keyId!: string
-
-  @ApiProperty({ description: 'PEM-encoded certificate signing request to submit to your CA.' })
-  public csrPem!: string
-}
-
-export class ImportSignedCertificateDto {
-  @ApiProperty({ description: 'keyId returned by /csr.' })
-  @IsString()
-  @IsNotEmpty()
-  public keyId!: string
-
-  @ApiProperty({ description: 'The CA-signed leaf certificate (PEM or base64 DER).' })
-  @IsString()
-  @IsNotEmpty()
-  public certificate!: string
-
-  @ApiPropertyOptional({ enum: [...X509_CLIENT_ID_PREFIXES], default: 'x509_san_dns' })
-  @IsOptional()
-  @IsIn(X509_CLIENT_ID_PREFIXES)
-  public clientIdPrefix?: X509ClientIdPrefix
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  public sanDnsName?: string
-
-  @ApiPropertyOptional({ default: true })
-  @IsOptional()
-  @IsBoolean()
-  public makeDefault?: boolean
 }
 
 export class RotateX509SignerDto {

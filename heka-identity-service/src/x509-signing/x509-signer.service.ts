@@ -1,11 +1,5 @@
 import { DidJwk, GenericRecord, JwkDidCreateOptions, Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
-import {
-  BadRequestException,
-  Inject,
-  Injectable,
-  NotFoundException,
-  UnprocessableEntityException,
-} from '@nestjs/common'
+import { Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 
 import { Agent, AGENT_TOKEN, TenantAgent } from 'common/agent'
 
@@ -34,8 +28,7 @@ type StoredRootCa = { keyId: string; certificateBase64: string; createdAt: strin
  * A fresh P-256 key is projected into both a signing certificate and a did:jwk that
  * share one KMS keyId. Identities are persisted in the tenant agent's `genericRecords` (Askar,
  * per-tenant). `x509_hash` identities are **self-signed** leaves the wallet pins directly;
- * `x509_san_dns` leaves are issued under the service-wide root CA (`private_ca`, default) or by an
- * external CA via the CSR/import flow (`csr`).
+ * `x509_san_dns` leaves are issued under the service-wide root CA.
  */
 @Injectable()
 export class X509SignerService {
@@ -99,75 +92,6 @@ export class X509SignerService {
   }
 
   /**
-   * Create a CSR for a fresh tenant P-256 key — the external-CA alternative for x509_san_dns. The
-   * caller submits the returned CSR to their CA, then mounts the signed leaf via
-   * `importSignedCertificate` using the returned `keyId`.
-   */
-  public async createSigningCsr(
-    tenantAgent: TenantAgent,
-    options: { sanDnsName?: string; commonName?: string } = {},
-  ): Promise<{ keyId: string; csrPem: string }> {
-    const key = await tenantAgent.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
-    const subjectPublicKey = Kms.PublicJwk.fromPublicJwk(key.publicJwk)
-    const csr = await tenantAgent.x509.createCertificateSigningRequest({
-      subjectPublicKey,
-      subject: { commonName: options.commonName ?? options.sanDnsName ?? 'Heka Verifier Request Signer' },
-      extensions: {
-        keyUsage: { usages: [X509KeyUsage.DigitalSignature], markAsCritical: true },
-        ...(options.sanDnsName
-          ? { subjectAlternativeName: { name: [{ type: 'dns', value: options.sanDnsName }] } }
-          : {}),
-      },
-    })
-    return { keyId: key.keyId, csrPem: csr.toString('pem') }
-  }
-
-  /**
-   * Mount an externally-signed certificate for a key previously created via `createSigningCsr`, and
-   * persist it as a signer. `certificate` is the signed leaf (PEM or base64 DER); its
-   * public key must correspond to `keyId`. The wallet must trust the external CA root separately.
-   */
-  public async importSignedCertificate(
-    tenantAgent: TenantAgent,
-    {
-      keyId,
-      certificate,
-      clientIdPrefix = 'x509_san_dns',
-      sanDnsName,
-      makeDefault,
-    }: {
-      keyId: string
-      certificate: string
-      clientIdPrefix?: X509ClientIdPrefix
-      sanDnsName?: string
-      makeDefault?: boolean
-    },
-  ): Promise<X509Signer> {
-    const leaf = X509Certificate.fromEncodedCertificate(certificate)
-    // The certificate must certify the tenant key it is being bound to: an unrelated leaf (someone
-    // else's certificate, or one issued for a different CSR) would otherwise be presented as this
-    // tenant's signer while every request is signed with `keyId`.
-    const boundKey = await tenantAgent.kms.getPublicKey({ keyId })
-    if (!boundKey || boundKey.kty === 'oct') {
-      throw new BadRequestException(`No asymmetric key '${keyId}' exists in the tenant key store`)
-    }
-    if (!Kms.PublicJwk.fromPublicJwk(boundKey).equals(leaf.publicJwk)) {
-      throw new BadRequestException(
-        `The certificate's subject public key does not match key '${keyId}' (the CSR key it must certify)`,
-      )
-    }
-    leaf.keyId = keyId
-    return this.persistSigner(tenantAgent, {
-      certificate: leaf,
-      keyId,
-      clientIdPrefix,
-      sanDnsName: sanDnsName ?? leaf.sanDnsNames[0],
-      notAfter: leaf.data.notAfter,
-      makeDefault,
-    })
-  }
-
-  /**
    * Load a signing certificate ready for use as an `x5c` request signer: the stored certificate is
    * parsed and its KMS keyId re-attached (`fromEncodedCertificate` does not restore it). Throws when
    * no matching identity has been provisioned — there is no silent provisioning. An explicit
@@ -223,9 +147,8 @@ export class X509SignerService {
    * Rotate a signer: reissue a fresh key + certificate carrying the same clientIdPrefix,
    * SAN, common name and did projection, inheriting the default flag, then retire the old record and
    * its KMS key. Returns the new identity — for `x509_hash` its new fingerprint must be pushed to the
-   * wallet trust list in lockstep; for `x509_san_dns` (private CA / external CA) the leaf re-chains to
-   * the same root, so no wallet change is needed. Rotating an external-CA identity
-   * provisioned in `csr` mode is rejected (provision throws) — reissue via the CSR/import flow.
+   * wallet trust list in lockstep; for `x509_san_dns` the leaf re-chains to the same service root, so
+   * no wallet change is needed.
    */
   public async rotate(
     tenantAgent: TenantAgent,
@@ -278,9 +201,8 @@ export class X509SignerService {
   /**
    * Issue a certificate for `subjectPublicKey` signed by the service-wide root CA (global store) — a
    * generic service leaf distinct from the request-signing x509_san_dns leaves. Used by
-   * `ManagedCertificateService` for every service-root-signed identity (VICAL and scheme-trust-list signers,
-   * SD-JWT VC issuer, OID4VCI access certificate), so a wallet that trusts the one
-   * long-lived service root can verify the VICAL.
+   * `ManagedCertificateService` for every service-root-signed identity (the scheme-trust-list signer and
+   * the SD-JWT VC issuer), so a wallet that trusts the one long-lived service root can verify them.
    * Returns the leaf (keyId NOT attached — the caller owns the subject key) and the root cert
    * (base64 DER) for assembling an x5chain.
    */
@@ -318,9 +240,8 @@ export class X509SignerService {
   }
 
   /**
-   * Build the leaf certificate for a new signer, honoring X509_SAN_DNS_MODE for the
-   * x509_san_dns prefix: `private_ca` (default) issues under the service root; `csr` rejects (use the
-   * CSR endpoints). x509_hash is always a self-signed leaf.
+   * Build the leaf certificate for a new signer: an x509_san_dns leaf is issued under the service
+   * root; x509_hash is always a self-signed leaf.
    */
   private async createLeafCertificate({
     tenantAgent,
@@ -338,13 +259,6 @@ export class X509SignerService {
     notAfter: Date
   }): Promise<X509Certificate> {
     if (clientIdPrefix === 'x509_san_dns') {
-      const mode = this.agent.agencyConfig.x509SanDnsMode ?? 'private_ca'
-      if (mode === 'csr') {
-        throw new UnprocessableEntityException(
-          'x509_san_dns is configured for an external CA (X509_SAN_DNS_MODE=csr); provision via ' +
-            'POST /x509/signers/csr then /import',
-        )
-      }
       return this.issueRootSignedRequestSignerLeaf({ subjectPublicKey, options, notBefore, notAfter })
     }
 
@@ -363,7 +277,7 @@ export class X509SignerService {
 
   /**
    * Persist a signer to the tenant's genericRecords: resolve default-per-prefix (clearing
-   * any prior default), compute the fingerprint, and save. Shared by provision and import.
+   * any prior default), compute the fingerprint, and save.
    */
   private async persistSigner(
     tenantAgent: TenantAgent,

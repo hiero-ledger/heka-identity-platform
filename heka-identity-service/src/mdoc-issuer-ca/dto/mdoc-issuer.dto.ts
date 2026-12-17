@@ -90,7 +90,7 @@ export class MdocIacaDto {
   @ApiProperty({ description: 'Hex SHA-256 thumbprint of the IACA certificate.' })
   public fingerprint!: string
 
-  @ApiProperty({ description: 'Base64 DER IACA certificate — the wallet trust anchor (published via the VICAL).' })
+  @ApiProperty({ description: 'Base64 DER IACA certificate — the wallet trust anchor (in the scheme trust list).' })
   public certificateBase64!: string
 
   @ApiProperty()
@@ -99,7 +99,7 @@ export class MdocIacaDto {
   @ApiProperty({ description: 'ISO 3166-1 alpha-2 country code.' })
   public country!: string
 
-  @ApiProperty({ description: 'Issuing authority name (VICAL issuingAuthority).' })
+  @ApiProperty({ description: 'Issuing authority name.' })
   public authorityName!: string
 
   @ApiProperty({ description: 'Default mdoc docType this IACA is authoritative for.' })

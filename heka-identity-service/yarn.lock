@@ -138,23 +138,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@cbor-extract/cbor-extract-darwin-arm64@npm:2.2.3":
-  version: 2.2.3
-  resolution: "@cbor-extract/cbor-extract-darwin-arm64@npm:2.2.3"
-  conditions: os=darwin & cpu=arm64
-  languageName: node
-  linkType: hard
-
 "@cbor-extract/cbor-extract-darwin-x64@npm:2.2.2":
   version: 2.2.2
   resolution: "@cbor-extract/cbor-extract-darwin-x64@npm:2.2.2"
-  conditions: os=darwin & cpu=x64
-  languageName: node
-  linkType: hard
-
-"@cbor-extract/cbor-extract-darwin-x64@npm:2.2.3":
-  version: 2.2.3
-  resolution: "@cbor-extract/cbor-extract-darwin-x64@npm:2.2.3"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
@@ -166,23 +152,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@cbor-extract/cbor-extract-linux-arm64@npm:2.2.3":
-  version: 2.2.3
-  resolution: "@cbor-extract/cbor-extract-linux-arm64@npm:2.2.3"
-  conditions: os=linux & cpu=arm64
-  languageName: node
-  linkType: hard
-
 "@cbor-extract/cbor-extract-linux-arm@npm:2.2.2":
   version: 2.2.2
   resolution: "@cbor-extract/cbor-extract-linux-arm@npm:2.2.2"
-  conditions: os=linux & cpu=arm
-  languageName: node
-  linkType: hard
-
-"@cbor-extract/cbor-extract-linux-arm@npm:2.2.3":
-  version: 2.2.3
-  resolution: "@cbor-extract/cbor-extract-linux-arm@npm:2.2.3"
   conditions: os=linux & cpu=arm
   languageName: node
   linkType: hard
@@ -194,23 +166,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@cbor-extract/cbor-extract-linux-x64@npm:2.2.3":
-  version: 2.2.3
-  resolution: "@cbor-extract/cbor-extract-linux-x64@npm:2.2.3"
-  conditions: os=linux & cpu=x64
-  languageName: node
-  linkType: hard
-
 "@cbor-extract/cbor-extract-win32-x64@npm:2.2.2":
   version: 2.2.2
   resolution: "@cbor-extract/cbor-extract-win32-x64@npm:2.2.2"
-  conditions: os=win32 & cpu=x64
-  languageName: node
-  linkType: hard
-
-"@cbor-extract/cbor-extract-win32-x64@npm:2.2.3":
-  version: 2.2.3
-  resolution: "@cbor-extract/cbor-extract-win32-x64@npm:2.2.3"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
@@ -4426,37 +4384,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"cbor-extract@npm:^2.2.3":
-  version: 2.2.3
-  resolution: "cbor-extract@npm:2.2.3"
-  dependencies:
-    "@cbor-extract/cbor-extract-darwin-arm64": "npm:2.2.3"
-    "@cbor-extract/cbor-extract-darwin-x64": "npm:2.2.3"
-    "@cbor-extract/cbor-extract-linux-arm": "npm:2.2.3"
-    "@cbor-extract/cbor-extract-linux-arm64": "npm:2.2.3"
-    "@cbor-extract/cbor-extract-linux-x64": "npm:2.2.3"
-    "@cbor-extract/cbor-extract-win32-x64": "npm:2.2.3"
-    node-gyp: "npm:latest"
-    node-gyp-build-optional-packages: "npm:5.1.1"
-  dependenciesMeta:
-    "@cbor-extract/cbor-extract-darwin-arm64":
-      optional: true
-    "@cbor-extract/cbor-extract-darwin-x64":
-      optional: true
-    "@cbor-extract/cbor-extract-linux-arm":
-      optional: true
-    "@cbor-extract/cbor-extract-linux-arm64":
-      optional: true
-    "@cbor-extract/cbor-extract-linux-x64":
-      optional: true
-    "@cbor-extract/cbor-extract-win32-x64":
-      optional: true
-  bin:
-    download-cbor-prebuilds: bin/download-prebuilds.js
-  checksum: 10c0/5c799c442a37ace16638937fd0fe07a691e011d31e3bb8e37b8e7b1714d246031cfbfa03d83bfa7c0db889aa983d4c7da7ef3d188e944c165a78af07eee0bfd5
-  languageName: node
-  linkType: hard
-
 "cbor-x@npm:^1.6.0":
   version: 1.6.6
   resolution: "cbor-x@npm:1.6.6"
@@ -4466,18 +4393,6 @@ __metadata:
     cbor-extract:
       optional: true
   checksum: 10c0/674e952750dad24f8546a84e7fde3955bcf601397d7d40337f0d222d98d2e9ebe463b33694380f3330942a0ec607a8ddee02358fe023d3706722273cf963b73b
-  languageName: node
-  linkType: hard
-
-"cbor-x@npm:^1.6.4":
-  version: 1.6.9
-  resolution: "cbor-x@npm:1.6.9"
-  dependencies:
-    cbor-extract: "npm:^2.2.3"
-  dependenciesMeta:
-    cbor-extract:
-      optional: true
-  checksum: 10c0/6b123d60dacfb956ec7b8d91de15e59e963a09f8d9f3a1b7a64ecf48d19c1288e7ef3e0c3feaa6f6acfa996c0aaa009bc05826729af15538accdff8fb8c9e03b
   languageName: node
   linkType: hard
 
@@ -6239,7 +6154,6 @@ __metadata:
     "@xmldom/xmldom": "npm:^0.9.12"
     async-mutex: "npm:0.5.0"
     axios: "npm:1.20.0"
-    cbor-x: "npm:^1.6.4"
     chalk: "npm:4.1.2"
     class-transformer: "npm:0.5.1"
     class-validator: "npm:0.15.1"

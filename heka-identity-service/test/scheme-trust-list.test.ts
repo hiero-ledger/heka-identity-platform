@@ -107,9 +107,5 @@ describe('Scheme trust lists', () => {
     ).toBe(false)
 
     await request(app).get('/trust-list/qtsp-providers').expect(404)
-
-    // The ISO VICAL export is optional and off by default: EUDI-shaped consumers use the scheme
-    // lists above, which publish the same IACA registry.
-    await request(app).get('/vical').expect(404)
   })
 })

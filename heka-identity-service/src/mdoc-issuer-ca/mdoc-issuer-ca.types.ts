@@ -2,7 +2,7 @@
  * Per-tenant mdoc (ISO 18013-5) issuer PKI. Each tenant is its own issuing authority: a self-signed
  * IACA (the trust anchor) signs short-lived Document Signer Certificates (DSCs), and a DSC signs the
  * Mobile Security Object (MSO) of every issued mdoc. The IACA is distributed to wallets via the Heka
- * trust list (VICAL); the DSC travels in the MSO `x5chain`.
+ * scheme trust list; the DSC travels in the MSO `x5chain`.
  */
 
 /** A per-tenant IACA — the ISO 18013-5 trust anchor (self-signed CA). One per tenant. */
@@ -16,11 +16,11 @@ export interface MdocIaca {
   fingerprint: string
   /** Certificate subject/issuer common name. */
   commonName: string
-  /** ISO 3166-1 alpha-2 country code carried in the cert subject and the VICAL entry. */
+  /** ISO 3166-1 alpha-2 country code carried in the cert subject and the scheme trust list entry. */
   country: string
-  /** Issuing authority name (VICAL `issuingAuthority`); also the cert O (EU profiles) / OU (mDL profile). */
+  /** Issuing authority name (the scheme trust list entity); also the cert O (EU profiles) / OU (mDL profile). */
   authorityName: string
-  /** Default mdoc docType this IACA is authoritative for (VICAL `docType`), e.g. the mDL docType. */
+  /** Default mdoc docType this IACA is authoritative for (scheme trust list `docTypes`), e.g. the mDL docType. */
   docType: string
   /** Certificate profile this IACA was minted under (`'mdl-us'` | `'mdl-eu'` | `'eudi-pid'` | `'eudi-eaa'`). Absent on legacy records → mDL. */
   profile?: string
