@@ -10,7 +10,7 @@ export class SchemeTrustListEntryDto {
   @ApiProperty({ description: 'Relative location of the signed list', example: '/trust-list/eaa-providers' })
   public path!: string
 
-  @ApiProperty({ description: 'Media type of the signed list', example: 'application/trustlist+jwt' })
+  @ApiProperty({ description: 'Media type of the signed list', example: 'application/jose' })
   public mimeType!: string
 }
 

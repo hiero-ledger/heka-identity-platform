@@ -1,9 +1,9 @@
-import type { LoTEDocument } from '@owf/eudi-lote'
+import type { LoteDocument } from '@owf/eudi-lote'
 
 import { webcrypto } from 'node:crypto'
 
 import { createMock } from '@golevelup/ts-vitest'
-import { createLoTE, signLoTE } from '@owf/eudi-lote'
+import { createLote, signLote as signLoteDocument } from '@owf/eudi-lote'
 import * as x509 from '@peculiar/x509'
 
 import { Agent } from 'common/agent'
@@ -43,8 +43,8 @@ async function makeCert(cn: string): Promise<Cert> {
 type SchemeFields = { LoTESequenceNumber?: number; NextUpdate?: string }
 
 /** Build a LoTE document listing the given anchors as PID-issuance providers (or the given service type). */
-function loteFixture(anchors: Anchor[], scheme: SchemeFields = {}): LoTEDocument {
-  return createLoTE(
+function loteFixture(anchors: Anchor[], scheme: SchemeFields = {}): LoteDocument {
+  return createLote(
     { SchemeOperatorName: [{ lang: 'en', value: 'Test Scheme Operator' }], ...scheme },
     anchors.map((anchor, index) => ({
       TrustedEntityInformation: {
@@ -68,8 +68,8 @@ function loteFixture(anchors: Anchor[], scheme: SchemeFields = {}): LoTEDocument
 }
 
 /** Sign a LoTE fixture with `signer`'s webcrypto key, carrying its cert in the x5c header. */
-async function signLote(document: LoTEDocument, signer: Cert): Promise<string> {
-  const { jws } = await signLoTE({
+async function signLote(document: LoteDocument, signer: Cert): Promise<string> {
+  const { jws } = await signLoteDocument({
     lote: document,
     keyId: 'fixture-signer',
     certificates: [`-----BEGIN CERTIFICATE-----\n${signer.base64}\n-----END CERTIFICATE-----`],

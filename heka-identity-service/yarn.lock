@@ -2119,7 +2119,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@noble/hashes@npm:^2.2.0":
+"@noble/hashes@npm:^2.4.0":
   version: 2.5.0
   resolution: "@noble/hashes@npm:2.5.0"
   checksum: 10c0/107dc0923367948e8ef08a61c1c86c60577ad355e6a551602c65cc63bbbc394c8be99ceb9d9615d4a2b4d990696df04ef7def58340ed64cef4e1357091ffb150
@@ -2230,13 +2230,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@owf/crypto@npm:0.3.2":
-  version: 0.3.2
-  resolution: "@owf/crypto@npm:0.3.2"
+"@owf/crypto@npm:^0.9.0":
+  version: 0.9.0
+  resolution: "@owf/crypto@npm:0.9.0"
   dependencies:
-    "@noble/hashes": "npm:^2.2.0"
-    "@owf/identity-common": "npm:0.3.2"
-  checksum: 10c0/ca96e9692801b15a18811db8f6d6650256a105739d9148b8242dcc03000240d96fcec34a8dec1cb6ba98305a1eff63933754228eb89b2c9f12195249ea22c022
+    "@noble/hashes": "npm:^2.4.0"
+    "@owf/identity-common": "npm:0.9.0"
+  checksum: 10c0/ced9488636a7001ee87aa6e70a8a080f731969bc6ff19f48567a40a46b4abced7c1af1a628028f4913d661db1b280d211cb8f81e9166d3ed8eaaa363685632db
   languageName: node
   linkType: hard
 
@@ -2250,21 +2250,26 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@owf/eudi-lote@npm:0.3.2":
-  version: 0.3.2
-  resolution: "@owf/eudi-lote@npm:0.3.2"
+"@owf/eudi-jades@npm:0.8.0":
+  version: 0.8.0
+  resolution: "@owf/eudi-jades@npm:0.8.0"
   dependencies:
-    "@owf/crypto": "npm:0.3.2"
-    "@owf/identity-common": "npm:0.3.2"
-    zod: "npm:^4.4.3"
-  checksum: 10c0/a9a5e9c61003e92cb0fa0e0a15e62b7c2b743a2f9085e5b6e28bf5b6c15bbac5bf5cff07ff582ce747067d220c1e542d816d4217b88b142c8d9f58f5878c448b
+    "@owf/crypto": "npm:^0.9.0"
+    "@owf/identity-common": "npm:^0.9.0"
+    "@owf/jose": "npm:^0.9.0"
+    zod: "npm:^4.6.7"
+  checksum: 10c0/4057b5c25a38249d8d2602034b1bdb46f8dc580b8d17bb869b5865a7b582f28a79a2dc213d66b8ff972a4878ca37cb5df59cc6d27951549b38249aa4ca47f332
   languageName: node
   linkType: hard
 
-"@owf/identity-common@npm:0.3.2":
-  version: 0.3.2
-  resolution: "@owf/identity-common@npm:0.3.2"
-  checksum: 10c0/e6f5c20f468e0c683aa0ca31a9000350aee6f04e2f6a7cbdc6fa9287a2bdea6ec00a1eb463c4468a250476e6f64ab65cc9420cc61786c1b8c7acf64c1542face
+"@owf/eudi-lote@npm:0.8.0":
+  version: 0.8.0
+  resolution: "@owf/eudi-lote@npm:0.8.0"
+  dependencies:
+    "@owf/crypto": "npm:^0.9.0"
+    "@owf/identity-common": "npm:^0.9.0"
+    zod: "npm:^4.6.7"
+  checksum: 10c0/5347687fa5410c35bdc9b169353ed9b49f68f7aaddfd389d4f9dcb289d2228fa4f1ada05c941bab9184717e729a8b6bb983b2d2587f4eaf51f77aac0fe3c1284
   languageName: node
   linkType: hard
 
@@ -2275,12 +2280,22 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@owf/identity-common@npm:0.9.0":
+"@owf/identity-common@npm:0.9.0, @owf/identity-common@npm:^0.9.0":
   version: 0.9.0
   resolution: "@owf/identity-common@npm:0.9.0"
   dependencies:
     zod: "npm:^4.6.7"
   checksum: 10c0/e664c7fe9f22e3837ed75e9786c0076a94cd1846f5a70e80b7f6316bd63912b0a9a90629cdf2880629b72afc39d66bb2a8117ee880893b9ec2e0287e112a34fa
+  languageName: node
+  linkType: hard
+
+"@owf/jose@npm:^0.9.0":
+  version: 0.9.0
+  resolution: "@owf/jose@npm:0.9.0"
+  dependencies:
+    "@owf/identity-common": "npm:0.9.0"
+    zod: "npm:^4.6.7"
+  checksum: 10c0/731609224fe4b31cc11c110826b4b21767ce2298a78dfa8337a179cb65948701a33f2b161fe8f97d61511ff50810c562f98e8d45eb5d1d308cf38fcfaad64707
   languageName: node
   linkType: hard
 
@@ -6231,7 +6246,8 @@ __metadata:
     "@openwallet-foundation/askar-nodejs": "npm:0.6.0"
     "@openwallet-foundation/askar-shared": "npm:0.6.0"
     "@owf/eudi-access-certificate": "npm:0.8.0"
-    "@owf/eudi-lote": "npm:0.3.2"
+    "@owf/eudi-jades": "npm:0.8.0"
+    "@owf/eudi-lote": "npm:0.8.0"
     "@owf/token-status-list": "npm:0.4.2"
     "@owf/x509": "npm:0.9.0"
     "@peculiar/asn1-schema": "npm:2.11.1"
@@ -10086,7 +10102,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"zod@npm:4.6.7, zod@npm:^4.4.3, zod@npm:^4.6.5, zod@npm:^4.6.7":
+"zod@npm:4.6.7, zod@npm:^4.6.5, zod@npm:^4.6.7":
   version: 4.6.7
   resolution: "zod@npm:4.6.7"
   checksum: 10c0/4ce2eb14034317b7254e347ca37b5ad591cf8333147030cf05b9b5d31692d45073f7f2747aa50cf8c6b29012194d2b22978cecc89969cf34a0d18e89d0ee7d7b

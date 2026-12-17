@@ -1,8 +1,10 @@
-import type { GenericRecord } from '@credo-ts/core'
+import type { GenericRecord, Kms } from '@credo-ts/core'
 import type { TrustedEntity, TrustedEntityService } from '@owf/eudi-lote'
 
+import { TypedArrayEncoder } from '@credo-ts/core'
 import { Inject, Injectable, NotFoundException } from '@nestjs/common'
-import { assertValidLoTE, createLoTE, signLoTE } from '@owf/eudi-lote'
+import { signJades } from '@owf/eudi-jades'
+import { assertValidLote, createLote, service as loteService } from '@owf/eudi-lote'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
 import { InjectLogger, Logger } from 'common/logger'
@@ -11,25 +13,20 @@ import { ManagedCertificateService, X509SignerService } from 'x509-signing'
 
 import { parseConfiguredAnchors } from './certificate-list'
 import { SchemeTrustListIndexDto } from './dto/scheme-trust-list.dto'
-import { EU_LOTE_SERVICE_TYPE } from './eu-service-types'
+import { EU_LOTE_SERVICE_TYPE, EU_TL_SERVICE_TYPE } from './eu-service-types'
 import { readIacaRegistry } from './iaca-registry'
 
 /** The scheme lists this service publishes, one per entity role (mirrors the one-list-per-type EU model). */
 export const SCHEME_LIST_IDS = ['eaa-providers', 'wrpac-providers'] as const
 export type SchemeListId = (typeof SCHEME_LIST_IDS)[number]
 
-/** Media type of a signed list (compact JWS, `typ: trustlist+jwt`). */
-export const TRUST_LIST_MIME_TYPE = 'application/trustlist+jwt'
-
-const EU_TE_INFORMATION_URI_PREFIX: Record<SchemeListId, string> = {
-  'eaa-providers': 'http://uri.etsi.org/19602/ListOfTrustedEntities/EAAProvider/',
-  'wrpac-providers': 'http://uri.etsi.org/19602/ListOfTrustedEntities/WRPACProvider/',
-}
+/** Media type of a signed list: a compact JWS (RFC 7515), which is what a compact JAdES signature is. */
+export const TRUST_LIST_MIME_TYPE = 'application/jose'
 
 /**
  * Heka **scheme identifiers**. This is a *scheme operator's* list (Heka vouching for its own
  * ecosystem), NOT a Commission list: the EU `LoTEType` / `StatusDeterminationApproach` /
- * `SchemeTypeCommunityRules` URIs are deliberately not claimed, only the EU service-type vocabulary is.
+ * `SchemeTypeCommunityRules` URIs are deliberately not claimed, only the ETSI service-type vocabulary is.
  */
 export const HEKA_LOTE = {
   type: {
@@ -74,23 +71,17 @@ interface CachedList {
 
 interface TenantEntry {
   name: string
-  country: string
   services: TrustedEntityService[]
 }
 
-/** Wrap base64 DER in PEM armor (the form `signLoTE`'s `certificates` option expects). */
-function toPemCertificate(base64Der: string): string {
-  return `-----BEGIN CERTIFICATE-----\n${base64Der}\n-----END CERTIFICATE-----`
-}
-
 /**
- * Publishes the **Heka scheme trust lists** — ETSI TS 119 602 LoTE JWTs (`typ: trustlist+jwt`, ES256,
- * `x5c` = a dedicated list-signer leaf under the service root CA) of the anchors **Heka is scheme
- * operator for**, one list per entity role:
+ * Publishes the **Heka scheme trust lists** — ETSI TS 119 602 LoTEs signed as compact JAdES Baseline B
+ * signatures (ES256, `x5c` = a dedicated list-signer leaf under the service root CA) of the anchors
+ * **Heka is scheme operator for**, one list per entity role:
  *
  *  - `eaa-providers` — the tenants' issuer certificates (mdoc IACAs from the IACA registry, SD-JWT VC
  *    issuer leaves from the SD-JWT issuer registry; one entity per tenant) plus the operator-curated
- *    partner anchors (`TRUST_LIST_PARTNER_CERTIFICATES`), all as `EAA/Issuance` services;
+ *    partner anchors (`TRUST_LIST_PARTNER_CERTIFICATES`), all as TS 119 612 `EAA` services;
  *  - `wrpac-providers` — the service root CA as the scheme's access-certificate authority
  *    (`WRPAC/Issuance`): it anchors the verifiers' request-signing leaves.
  *
@@ -158,7 +149,7 @@ export class SchemeTrustListService {
     const now = new Date()
     const operator = this.agent.agencyConfig.trustListSchemeOperator
 
-    const lote = createLoTE(
+    const lote = createLote(
       {
         LoTEType: HEKA_LOTE.type[listId],
         SchemeOperatorName: [{ lang: LANG, value: operator }],
@@ -172,26 +163,26 @@ export class SchemeTrustListService {
       entities,
     )
     // Never publish a list that does not validate against the TS 119 602 schema.
-    assertValidLoTE(lote)
+    assertValidLote(lote)
 
-    const signed = await signLoTE({
-      lote,
-      keyId: signer.keyId,
-      algorithm: 'ES256',
-      certificates: signer.chainBase64.map(toPemCertificate), // x5c: the signer leaf, without the service root
-      signer: async (data) => {
+    // TS 119 602 signs a list as a compact JAdES Baseline B signature: the package writes `alg`, `x5c` and the
+    // claimed signing time `iat`, and no `typ`.
+    const { jws } = await signJades({
+      payload: lote,
+      signer: { method: 'x5c', alg: 'ES256', x5c: signer.chainBase64 }, // the signer leaf, without the service root
+      signJwsCallback: async (_jwsSigner, { signingInputBytes }) => {
         const { signature } = await this.agent.kms.sign({
           keyId: signer.keyId,
           algorithm: 'ES256',
-          data: Buffer.from(data, 'utf8'),
+          data: signingInputBytes,
         })
-        return Buffer.from(signature).toString('base64url')
+        return { signature: TypedArrayEncoder.toBase64Url(signature), signerJwk: signer.publicJwk }
       },
     })
 
-    this.cache.set(listId, { jws: signed.jws, contentKey, expiresAtMs: now.getTime() + NEXT_UPDATE_DAYS * MS_PER_DAY })
+    this.cache.set(listId, { jws, contentKey, expiresAtMs: now.getTime() + NEXT_UPDATE_DAYS * MS_PER_DAY })
     this.logger.info({ listId, sequenceNumber, entities: entities.length }, 'Scheme trust list rebuilt')
-    return signed.jws
+    return jws
   }
 
   // ── Entities ───────────────────────────────────────────────────────────────
@@ -202,21 +193,20 @@ export class SchemeTrustListService {
 
   /** One entity per tenant (IACA and/or SD-JWT issuer certificates) + one per curated partner anchor. */
   private async eaaProviderEntities(): Promise<TrustedEntity[]> {
-    const defaultCountry = this.agent.agencyConfig.mdocIssuerCountry
     const byTenant = new Map<string, TenantEntry>()
-    const tenantEntry = (tenantContextId: string, name: string, country: string): TenantEntry => {
+    const tenantEntry = (tenantContextId: string, name: string): TenantEntry => {
       let entry = byTenant.get(tenantContextId)
       if (!entry) {
-        entry = { name, country, services: [] }
+        entry = { name, services: [] }
         byTenant.set(tenantContextId, entry)
       }
       return entry
     }
 
     for (const iaca of await readIacaRegistry(this.agent)) {
-      const entry = tenantEntry(iaca.tenantContextId ?? iaca.certificateBase64, iaca.authorityName, iaca.country)
+      const entry = tenantEntry(iaca.tenantContextId ?? iaca.certificateBase64, iaca.authorityName)
       entry.services.push(
-        this.service('mdoc issuer CA (IACA)', EU_LOTE_SERVICE_TYPE.eaaIssuance, iaca.certificateBase64, {
+        this.service('mdoc issuer CA (IACA)', EU_TL_SERVICE_TYPE.eaa, iaca.certificateBase64, {
           origin: 'tenant',
           formats: ['mso_mdoc'],
           docTypes: [iaca.docType],
@@ -224,34 +214,22 @@ export class SchemeTrustListService {
       )
     }
     for (const issuer of await readSdJwtIssuerRegistry(this.agent)) {
-      const entry = tenantEntry(issuer.tenantContextId, issuer.issuerUrl, defaultCountry)
+      const entry = tenantEntry(issuer.tenantContextId, issuer.issuerUrl)
       entry.services.push(
-        this.service(
-          `SD-JWT VC issuer (${issuer.issuerUrl})`,
-          EU_LOTE_SERVICE_TYPE.eaaIssuance,
-          issuer.certificateBase64,
-          {
-            origin: 'tenant',
-            formats: ['dc+sd-jwt'],
-          },
-        ),
+        this.service(`SD-JWT VC issuer (${issuer.issuerUrl})`, EU_TL_SERVICE_TYPE.eaa, issuer.certificateBase64, {
+          origin: 'tenant',
+          formats: ['dc+sd-jwt'],
+        }),
       )
     }
 
-    const entities: TrustedEntity[] = [...byTenant.values()].map((entry) =>
-      this.entity(entry.name, 'eaa-providers', entry.country, entry.services),
-    )
+    const entities: TrustedEntity[] = [...byTenant.values()].map((entry) => this.entity(entry.name, entry.services))
     for (const certificate of parseConfiguredAnchors(this.agent.agencyConfig.trustListPartnerCertificates)) {
       entities.push(
-        this.entity(certificate.data.subject || 'Partner issuer CA', 'eaa-providers', defaultCountry, [
-          this.service(
-            'Partner issuer CA trust anchor',
-            EU_LOTE_SERVICE_TYPE.eaaIssuance,
-            certificate.toString('base64'),
-            {
-              origin: 'partner',
-            },
-          ),
+        this.entity(certificate.data.subject || 'Partner issuer CA', [
+          this.service('Partner issuer CA trust anchor', EU_TL_SERVICE_TYPE.eaa, certificate.toString('base64'), {
+            origin: 'partner',
+          }),
         ]),
       )
     }
@@ -262,9 +240,8 @@ export class SchemeTrustListService {
   private async wrpacProviderEntities(): Promise<TrustedEntity[]> {
     const root = await this.x509SignerService.getServiceRootCertificate()
     if (!root) return []
-    const { trustListSchemeOperator, mdocIssuerCountry } = this.agent.agencyConfig
     return [
-      this.entity(trustListSchemeOperator, 'wrpac-providers', mdocIssuerCountry, [
+      this.entity(this.agent.agencyConfig.trustListSchemeOperator, [
         this.service(
           'Access certificate authority (service root CA)',
           EU_LOTE_SERVICE_TYPE.wrpacIssuance,
@@ -277,14 +254,12 @@ export class SchemeTrustListService {
     ]
   }
 
-  private entity(name: string, listId: SchemeListId, country: string, services: TrustedEntityService[]): TrustedEntity {
+  private entity(name: string, services: TrustedEntityService[]): TrustedEntity {
     return {
       TrustedEntityInformation: {
         TEName: [{ lang: LANG, value: name }],
         // Contact details are not part of the registries — empty arrays are the schema-valid "not provided".
         TEAddress: { TEPostalAddress: [], TEElectronicAddress: [] },
-        // EU convention: <profile prefix><2-letter country code>.
-        TEInformationURI: [{ lang: LANG, uriValue: `${EU_TE_INFORMATION_URI_PREFIX[listId]}${country.toUpperCase()}` }],
       },
       TrustedEntityServices: services,
     }
@@ -297,16 +272,13 @@ export class SchemeTrustListService {
     membership: Omit<SchemeMembershipExtension, 'type'>,
   ): TrustedEntityService {
     const extension: SchemeMembershipExtension = { type: HEKA_LOTE.membershipExtension, ...membership }
-    return {
-      ServiceInformation: {
-        ServiceName: [{ lang: LANG, value: name }],
-        ServiceTypeIdentifier: serviceType,
-        ServiceStatus: GRANTED_STATUS_URI,
-        StatusStartingTime: new Date().toISOString(),
-        ServiceDigitalIdentity: { X509Certificates: [{ val: certificateBase64 }] },
-        ServiceInformationExtensions: [extension],
-      },
-    }
+    return loteService()
+      .name(name, LANG)
+      .type(serviceType)
+      .status(GRANTED_STATUS_URI)
+      .addCertificate(certificateBase64)
+      .addExtension(extension)
+      .build()
   }
 
   /** Stable key of a list's content (the certificates it vouches for), so unchanged content is served from cache. */
@@ -330,7 +302,12 @@ export class SchemeTrustListService {
    * auto-renewed) by {@link ManagedCertificateService} under the global agent's root context. The
    * backing record also carries the per-list LoTE sequence counters (preserved across renewals).
    */
-  private async ensureSigner(): Promise<{ keyId: string; chainBase64: string[]; record: GenericRecord }> {
+  private async ensureSigner(): Promise<{
+    keyId: string
+    publicJwk: Kms.KmsJwkPublic
+    chainBase64: string[]
+    record: GenericRecord
+  }> {
     const managed = await this.managedCertificateService.ensureCertificate(this.agent.context, {
       recordType: SIGNER_RECORD_TYPE,
       commonName: SIGNER_COMMON_NAME,
@@ -338,6 +315,7 @@ export class SchemeTrustListService {
     })
     return {
       keyId: managed.keyId,
+      publicJwk: managed.certificate.publicJwk.toJson(),
       chainBase64: managed.chain.map((certificate) => certificate.toString('base64')),
       record: managed.record,
     }

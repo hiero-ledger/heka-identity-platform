@@ -1,36 +1,20 @@
-import type { GenericRecord } from '@credo-ts/core'
-
-import { webcrypto } from 'node:crypto'
-
+import { Kms, TypedArrayEncoder, X509Certificate } from '@credo-ts/core'
 import { createMock } from '@golevelup/ts-vitest'
-import { Key, KeyAlgorithm } from '@openwallet-foundation/askar-nodejs'
-import * as x509 from '@peculiar/x509'
+import { verifyJades } from '@owf/eudi-jades'
+import { validateLote } from '@owf/eudi-lote'
 
 import { Agent } from 'common/agent'
 import { Logger } from 'common/logger'
 import { SDJWT_ISSUER_REGISTRY_RECORD_TYPE } from 'sdjwt-vc-issuer'
-import { ManagedCertificate, ManagedCertificateService, X509SignerService } from 'x509-signing'
+import { ManagedCertificateService, X509SignerService } from 'x509-signing'
 
+import { startInMemoryAgent } from '../../__tests__/in-memory-agent'
 import { EU_LOTE_SERVICE_TYPE } from '../eu-service-types'
 import { IACA_REGISTRY_RECORD_TYPE } from '../iaca-registry'
 import { HEKA_LOTE, SchemeTrustListService } from '../scheme-trust-list.service'
 
-const crypto = webcrypto as unknown as Crypto
-x509.cryptoProvider.set(crypto)
-
-const generateCertB64 = async (commonName: string): Promise<string> => {
-  const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
-  const cert = await x509.X509CertificateGenerator.createSelfSigned(
-    {
-      keys,
-      name: `CN=${commonName}`,
-      notBefore: new Date('2026-01-01T00:00:00Z'),
-      notAfter: new Date('2031-01-01T00:00:00Z'),
-    },
-    crypto,
-  )
-  return Buffer.from(cert.rawData).toString('base64')
-}
+/** The TS 119 612 service type of a provider of electronic attestations of attributes. */
+const EAA_SERVICE_TYPE = 'http://uri.etsi.org/TrstSvc/Svctype/EAA'
 
 type Service = {
   ServiceInformation: {
@@ -42,111 +26,152 @@ type Service = {
   }
 }
 type Entity = {
-  TrustedEntityInformation: { TEName: { value: string }[]; TEInformationURI?: { uriValue: string }[] }
+  TrustedEntityInformation: { TEName: { value: string }[] }
   TrustedEntityServices: Service[]
 }
 
+const decodePart = (jws: string, index: 0 | 1) =>
+  JSON.parse(Buffer.from(jws.split('.')[index], 'base64url').toString('utf8')) as unknown
+const decodeHeader = (jws: string) => decodePart(jws, 0) as Record<string, unknown>
 const decodePayload = (jws: string) =>
-  JSON.parse(Buffer.from(jws.split('.')[1], 'base64url').toString('utf8')) as {
-    LoTE: { ListAndSchemeInformation: Record<string, unknown>; TrustedEntitiesList: Entity[] }
+  decodePart(jws, 1) as {
+    LoTE: { ListAndSchemeInformation: Record<string, unknown>; TrustedEntitiesList?: Entity[] }
   }
-const servicesOf = (jws: string): Service[] =>
-  decodePayload(jws).LoTE.TrustedEntitiesList.flatMap((entity) => entity.TrustedEntityServices)
+const entitiesOf = (jws: string): Entity[] => decodePayload(jws).LoTE.TrustedEntitiesList ?? []
+const servicesOf = (jws: string): Service[] => entitiesOf(jws).flatMap((entity) => entity.TrustedEntityServices)
 const certsOf = (jws: string): string[] =>
   servicesOf(jws).flatMap((service) =>
     (service.ServiceInformation.ServiceDigitalIdentity?.X509Certificates ?? []).map((certificate) => certificate.val),
   )
 
+type IacaEntry = { tenantContextId: string; certificateBase64: string; authorityName: string; docType: string }
+type SdJwtIssuerEntry = { tenantContextId: string; certificateBase64: string; issuerUrl: string }
+
+/**
+ * Real keys, certificates and records in an in-memory Askar store: the service root, the list signer's leaf
+ * and its key are the service's own, and the registries are generic records as their writers leave them.
+ */
 describe('SchemeTrustListService — the Heka scheme trust lists', () => {
-  let leafB64: string
-  let rootB64: string
+  const agents: Agent[] = []
   let iacaA: string
   let iacaB: string
   let sdJwtA: string
   let sdJwtA2: string
   let partner: string
-  let signingKey: Key
+
+  const selfSigned = async (agent: Agent, commonName: string): Promise<string> => {
+    const key = await agent.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
+    const certificate = await agent.x509.createCertificate({
+      authorityKey: Kms.PublicJwk.fromPublicJwk(key.publicJwk),
+      issuer: { commonName },
+    })
+    return certificate.toString('base64')
+  }
 
   beforeAll(async () => {
-    leafB64 = await generateCertB64('Heka Scheme Trust List Signer')
-    rootB64 = await generateCertB64('Heka Service Root CA')
-    iacaA = await generateCertB64('Tenant A IACA')
-    iacaB = await generateCertB64('Tenant B IACA')
-    sdJwtA = await generateCertB64('Tenant A SD-JWT issuer')
-    sdJwtA2 = await generateCertB64('Tenant A second SD-JWT issuer')
-    partner = await generateCertB64('Partner Issuer CA')
+    const fixtures = await startInMemoryAgent()
+    iacaA = await selfSigned(fixtures, 'Tenant A IACA')
+    iacaB = await selfSigned(fixtures, 'Tenant B IACA')
+    sdJwtA = await selfSigned(fixtures, 'Tenant A SD-JWT issuer')
+    sdJwtA2 = await selfSigned(fixtures, 'Tenant A second SD-JWT issuer')
+    partner = await selfSigned(fixtures, 'Partner Issuer CA')
+    await fixtures.shutdown()
   })
 
-  const record = (content: Record<string, unknown>): GenericRecord => ({ content }) as unknown as GenericRecord
+  afterEach(async () => {
+    for (const agent of agents.splice(0)) await agent.shutdown()
+  })
 
-  const build = (
+  const build = async (
     options: {
-      iacas?: {
-        tenantContextId: string
-        certificateBase64: string
-        authorityName: string
-        country: string
-        docType: string
-      }[]
-      sdJwtIssuers?: { tenantContextId: string; certificateBase64: string; issuerUrl: string }[]
+      iacas?: IacaEntry[]
+      sdJwtIssuers?: SdJwtIssuerEntry[]
       partnerCertificates?: string
-      serviceRoot?: string | null
       pointers?: { location: string; signerCertificates: string[] }[]
     } = {},
   ) => {
-    signingKey = Key.generate(KeyAlgorithm.EcSecp256r1)
-    const registries = {
-      [IACA_REGISTRY_RECORD_TYPE]: (options.iacas ?? []).map(record),
-      [SDJWT_ISSUER_REGISTRY_RECORD_TYPE]: (options.sdJwtIssuers ?? []).map(record),
+    const agent = await startInMemoryAgent({
+      trustListSchemeOperator: 'Heka',
+      trustListPartnerCertificates: options.partnerCertificates ?? '',
+      trustListPointers: options.pointers ?? [],
+    })
+    agents.push(agent)
+    const addIaca = (iaca: IacaEntry) =>
+      agent.genericRecords.save({
+        content: { ...iaca, country: 'DE' },
+        tags: { recordType: IACA_REGISTRY_RECORD_TYPE },
+      })
+    for (const iaca of options.iacas ?? []) await addIaca(iaca)
+    for (const issuer of options.sdJwtIssuers ?? []) {
+      await agent.genericRecords.save({ content: issuer, tags: { recordType: SDJWT_ISSUER_REGISTRY_RECORD_TYPE } })
     }
-    const findAllByQuery = vi.fn(({ recordType }: { recordType: string }) =>
-      Promise.resolve(registries[recordType as keyof typeof registries] ?? []),
-    )
-    const agent = createMock<Agent>({
-      agencyConfig: {
-        trustListSchemeOperator: 'Heka',
-        trustListPartnerCertificates: options.partnerCertificates ?? '',
-        trustListPointers: options.pointers ?? [],
-        mdocIssuerCountry: 'US',
-      },
-      kms: {
-        // Back the KMS sign with a real askar P-256 key (raw r‖s ES256 signature, as JWS expects).
-        sign: vi.fn(({ data }: { data: Uint8Array }) =>
-          Promise.resolve({ signature: signingKey.signMessage({ message: Buffer.from(data) }) }),
-        ),
-      },
-      genericRecords: { findAllByQuery, update: vi.fn() },
-    } as unknown as Partial<Agent>)
-    const managed: ManagedCertificateService = createMock<ManagedCertificateService>()
-    vi.mocked(managed.ensureCertificate).mockResolvedValue({
-      keyId: 'list-key',
-      chain: [{ toString: () => leafB64 }],
-      root: { toString: () => rootB64 },
-      record: { id: 'signer-rec', content: {} },
-    } as unknown as ManagedCertificate)
-    const x509SignerService: X509SignerService = createMock<X509SignerService>()
-    vi.mocked(x509SignerService.getServiceRootCertificate).mockResolvedValue(
-      options.serviceRoot === null ? null : { certificateBase64: options.serviceRoot ?? rootB64, fingerprint: 'fp' },
-    )
+    const x509SignerService = new X509SignerService(agent)
+    const managed = new ManagedCertificateService(x509SignerService, createMock<Logger>())
     const service = new SchemeTrustListService(agent, managed, x509SignerService, createMock<Logger>())
-    return { service, registries, findAllByQuery }
+    const serviceRoot = async () => {
+      const root = await x509SignerService.getServiceRootCertificate()
+      if (!root) throw new Error('The service root does not exist yet')
+      return X509Certificate.fromEncodedCertificate(root.certificateBase64)
+    }
+    return { agent, service, addIaca, serviceRoot }
   }
 
-  test('eaa-providers: one entity per tenant (IACA + SD-JWT issuers), partners tagged as such, EU EAA service type throughout', async () => {
-    const { service } = build({
+  /** A `verifyJades` callback that verifies the signature with the key of `certificate`, whatever the JWS names. */
+  const verifiedWithKeyOf =
+    (agent: Agent, certificate: X509Certificate): Parameters<typeof verifyJades>[0]['verifyJwsCallback'] =>
+    async (_signer, { signingInputBytes, signature }) => {
+      const publicJwk = certificate.publicJwk.toJson()
+      const { verified } = await agent.kms.verify({
+        key: { publicJwk },
+        algorithm: 'ES256',
+        data: signingInputBytes,
+        signature: TypedArrayEncoder.fromBase64Url(signature),
+      })
+      return verified ? { verified, signerJwk: publicJwk } : { verified }
+    }
+
+  test('a list is a compact JAdES signature by the list signer leaf: schema-valid, no typ, x5c without the root', async () => {
+    const { agent, service, serviceRoot } = await build({
+      iacas: [{ tenantContextId: 'tenant-a', certificateBase64: iacaA, authorityName: 'Tenant A', docType: 'd' }],
+    })
+    const jws = await service.getList('eaa-providers')
+    const root = await serviceRoot()
+
+    const header = decodeHeader(jws)
+    expect(header).toEqual({ alg: 'ES256', x5c: [expect.any(String)], iat: expect.any(Number) })
+    const leaf = X509Certificate.fromEncodedCertificate((header.x5c as string[])[0])
+    expect(leaf.subject).toBe('CN=Heka Scheme Trust List Signer')
+    expect(leaf.issuer).toBe(root.subject) // not self-signed: the service root issued it
+    await expect(
+      agent.x509.validateCertificateChain({
+        certificateChain: [leaf.toString('base64')],
+        trustedCertificates: [root.toString('base64')],
+      }),
+    ).resolves.toHaveLength(2)
+
+    // The 0.8.0 schema in strict mode
+    expect(validateLote(decodePayload(jws))).toMatchObject({ valid: true, issues: [] })
+
+    const verified = await verifyJades({ jws, verifyJwsCallback: verifiedWithKeyOf(agent, leaf) })
+    expect(verified.signer).toMatchObject({ method: 'x5c', x5c: [leaf.toString('base64')] })
+    await expect(verifyJades({ jws, verifyJwsCallback: verifiedWithKeyOf(agent, root) })).rejects.toThrow(
+      'Error during verification of the JWS.',
+    )
+  })
+
+  test('eaa-providers: one entity per tenant (IACA + SD-JWT issuers), partners tagged as such, the TS 119 612 EAA service type throughout', async () => {
+    const { service, serviceRoot } = await build({
       iacas: [
         {
           tenantContextId: 'tenant-a',
           certificateBase64: iacaA,
           authorityName: 'Tenant A',
-          country: 'DE',
           docType: 'org.iso.18013.5.1.mDL',
         },
         {
           tenantContextId: 'tenant-b',
           certificateBase64: iacaB,
           authorityName: 'Tenant B',
-          country: 'FR',
           docType: 'eu.europa.ec.eudi.pid.1',
         },
       ],
@@ -157,11 +182,6 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
       partnerCertificates: partner,
     })
     const jws = await service.getList('eaa-providers')
-    const [h, p, s] = jws.split('.')
-
-    const header = JSON.parse(Buffer.from(h, 'base64url').toString('utf8'))
-    expect(header).toMatchObject({ alg: 'ES256', typ: 'trustlist+jwt', kid: 'list-key' })
-    expect(header.x5c).toEqual([leafB64]) // the signer leaf; the service root is the reader's pinned anchor
 
     const { LoTE } = decodePayload(jws)
     expect(LoTE.ListAndSchemeInformation).toMatchObject({
@@ -171,30 +191,35 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
       LoTESequenceNumber: 1,
     })
 
-    expect(LoTE.TrustedEntitiesList).toHaveLength(3) // tenant-a, tenant-b, partner
-    const tenantA = LoTE.TrustedEntitiesList.find(
-      (entity) => entity.TrustedEntityInformation.TEName[0].value === 'Tenant A',
+    const entities = entitiesOf(jws)
+    expect(new Set(entities.map((entity) => entity.TrustedEntityInformation.TEName[0].value))).toEqual(
+      new Set(['Tenant A', 'Tenant B', 'CN=Partner Issuer CA']),
     )
+    const tenantA = entities.find((entity) => entity.TrustedEntityInformation.TEName[0].value === 'Tenant A')
     // the IACA and one service per SD-JWT VC issuer of the tenant, named by the issuer URL
-    expect(tenantA?.TrustedEntityServices.map((entry) => entry.ServiceInformation.ServiceName?.[0].value)).toEqual([
-      'mdoc issuer CA (IACA)',
-      'SD-JWT VC issuer (https://heka.example/oid4vci/issuer-1)',
-      'SD-JWT VC issuer (https://heka.example/oid4vci/issuer-2)',
-    ])
-    expect(tenantA?.TrustedEntityInformation.TEInformationURI?.[0].uriValue).toBe(
-      'http://uri.etsi.org/19602/ListOfTrustedEntities/EAAProvider/DE',
-    )
-    const services = servicesOf(jws)
     expect(
-      services.every((entry) => entry.ServiceInformation.ServiceTypeIdentifier === EU_LOTE_SERVICE_TYPE.eaaIssuance),
-    ).toBe(true)
+      new Set(tenantA?.TrustedEntityServices.map((entry) => entry.ServiceInformation.ServiceName?.[0].value)),
+    ).toEqual(
+      new Set([
+        'mdoc issuer CA (IACA)',
+        'SD-JWT VC issuer (https://heka.example/oid4vci/issuer-1)',
+        'SD-JWT VC issuer (https://heka.example/oid4vci/issuer-2)',
+      ]),
+    )
+    // the EU-profile `TEInformationURI` values are no Heka claim to make
+    for (const entity of entities) expect(entity.TrustedEntityInformation).not.toHaveProperty('TEInformationURI')
+
+    const services = servicesOf(jws)
+    expect(services.map((entry) => entry.ServiceInformation.ServiceTypeIdentifier)).toEqual(
+      Array(5).fill(EAA_SERVICE_TYPE),
+    )
     expect(new Set(certsOf(jws))).toEqual(new Set([iacaA, iacaB, sdJwtA, sdJwtA2, partner]))
 
     const membership = (certificate: string) =>
       services.find(
         (entry) => entry.ServiceInformation.ServiceDigitalIdentity?.X509Certificates?.[0].val === certificate,
       )?.ServiceInformation.ServiceInformationExtensions?.[0]
-    expect(membership(iacaA)).toMatchObject({
+    expect(membership(iacaA)).toEqual({
       type: HEKA_LOTE.membershipExtension,
       origin: 'tenant',
       formats: ['mso_mdoc'],
@@ -203,66 +228,55 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     expect(membership(sdJwtA)).toMatchObject({ origin: 'tenant', formats: ['dc+sd-jwt'] })
     expect(membership(partner)).toMatchObject({ origin: 'partner' })
     // never the service root among the issuer anchors
-    expect(certsOf(jws)).not.toContain(rootB64)
-
-    // The signature verifies over the JWS signing input (`header.payload`).
-    expect(
-      signingKey.verifySignature({ message: Buffer.from(`${h}.${p}`, 'utf8'), signature: Buffer.from(s, 'base64url') }),
-    ).toBe(true)
+    expect(certsOf(jws)).not.toContain((await serviceRoot()).toString('base64'))
   })
 
   test('wrpac-providers: the service root as the scheme access-certificate authority; empty until the root exists', async () => {
-    const { service } = build({ serviceRoot: rootB64 })
+    const { service, serviceRoot } = await build()
+    // The root comes into being with the list signer, after the first list's entities were collected
+    expect(entitiesOf(await service.getList('wrpac-providers'))).toEqual([])
+
     const jws = await service.getList('wrpac-providers')
     const services = servicesOf(jws)
     expect(services).toHaveLength(1)
     expect(services[0].ServiceInformation.ServiceTypeIdentifier).toBe(EU_LOTE_SERVICE_TYPE.wrpacIssuance)
-    expect(certsOf(jws)).toEqual([rootB64])
+    expect(services[0].ServiceInformation.ServiceTypeIdentifier).toBe(
+      'http://uri.etsi.org/19602/SvcType/WRPAC/Issuance',
+    )
+    expect(certsOf(jws)).toEqual([(await serviceRoot()).toString('base64')])
     expect(services[0].ServiceInformation.ServiceInformationExtensions?.[0]).toMatchObject({ origin: 'operator' })
-    expect(decodePayload(jws).LoTE.ListAndSchemeInformation.LoTEType).toBe(HEKA_LOTE.type['wrpac-providers'])
-
-    const noRoot = build({ serviceRoot: null })
-    expect(decodePayload(await noRoot.service.getList('wrpac-providers')).LoTE.TrustedEntitiesList).toEqual([])
+    expect(entitiesOf(jws)[0].TrustedEntityInformation).not.toHaveProperty('TEInformationURI')
+    expect(decodePayload(jws).LoTE.ListAndSchemeInformation).toMatchObject({
+      LoTEType: HEKA_LOTE.type['wrpac-providers'],
+      LoTESequenceNumber: 2,
+    })
+    expect(validateLote(decodePayload(jws))).toMatchObject({ valid: true, issues: [] })
   })
 
-  test('nothing is republished: no ingestion of upstream lists is involved, an empty scheme yields an empty signed list', async () => {
-    const { service } = build()
-    expect(decodePayload(await service.getList('eaa-providers')).LoTE.TrustedEntitiesList).toEqual([])
+  test('nothing is republished: no ingestion of upstream lists is involved, an empty scheme yields a list without entities', async () => {
+    const { service } = await build()
+    const jws = await service.getList('eaa-providers')
+    expect(entitiesOf(jws)).toEqual([])
+    expect(validateLote(decodePayload(jws))).toMatchObject({ valid: true })
   })
 
   test('caches while the content is unchanged and rebuilds (next sequence number) when a tenant is added', async () => {
-    const { service, registries } = build({
-      iacas: [
-        {
-          tenantContextId: 'tenant-a',
-          certificateBase64: iacaA,
-          authorityName: 'Tenant A',
-          country: 'DE',
-          docType: 'd',
-        },
-      ],
+    const { service, addIaca } = await build({
+      iacas: [{ tenantContextId: 'tenant-a', certificateBase64: iacaA, authorityName: 'Tenant A', docType: 'd' }],
     })
     const first = await service.getList('eaa-providers')
     expect(await service.getList('eaa-providers')).toBe(first)
 
-    registries[IACA_REGISTRY_RECORD_TYPE].push(
-      record({
-        tenantContextId: 'tenant-b',
-        certificateBase64: iacaB,
-        authorityName: 'Tenant B',
-        country: 'FR',
-        docType: 'd',
-      }),
-    )
+    await addIaca({ tenantContextId: 'tenant-b', certificateBase64: iacaB, authorityName: 'Tenant B', docType: 'd' })
     const second = await service.getList('eaa-providers')
     expect(second).not.toBe(first)
     expect(decodePayload(second).LoTE.ListAndSchemeInformation.LoTESequenceNumber).toBe(2)
     expect(new Set(certsOf(second))).toEqual(new Set([iacaA, iacaB]))
   })
 
-  test('index lists both scheme lists and the configured external pointers; unknown ids are 404', async () => {
+  test('index lists both scheme lists as application/jose and the configured external pointers; unknown ids are 404', async () => {
     const pointer = { location: 'https://ec.example/lote/pid-providers.jwt', signerCertificates: ['COMMISSION'] }
-    const { service } = build({ pointers: [pointer] })
+    const { service } = await build({ pointers: [pointer] })
     expect(service.getIndex()).toEqual({
       schemeOperator: 'Heka',
       lists: [
@@ -270,13 +284,13 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
           id: 'eaa-providers',
           loteType: HEKA_LOTE.type['eaa-providers'],
           path: '/trust-list/eaa-providers',
-          mimeType: 'application/trustlist+jwt',
+          mimeType: 'application/jose',
         },
         {
           id: 'wrpac-providers',
           loteType: HEKA_LOTE.type['wrpac-providers'],
           path: '/trust-list/wrpac-providers',
-          mimeType: 'application/trustlist+jwt',
+          mimeType: 'application/jose',
         },
       ],
       pointers: [pointer],

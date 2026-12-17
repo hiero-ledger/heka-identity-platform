@@ -1,6 +1,6 @@
 import { X509Certificate } from '@credo-ts/core'
 import { Inject, Injectable } from '@nestjs/common'
-import { assertValidLoTE } from '@owf/eudi-lote'
+import { assertValidLote } from '@owf/eudi-lote'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
 import { InjectLogger, Logger } from 'common/logger'
@@ -173,7 +173,7 @@ export class EuTrustAnchorIngestionService {
         const jws = await this.fetchTrustDocument(url, `LoTE ${url}`, this.limits.loteBytes)
         const decoded = decodeLoteJws(jws)
         await this.verifyLoteSignature(decoded, pinnedSigners)
-        assertValidLoTE(decoded.payload)
+        assertValidLote(decoded.payload)
         this.checkFreshnessAndRecordSequence(url, `LoTE ${url}`, readLoteListInfo(decoded.payload))
         anchors.push(
           ...extractLoteAnchors(decoded.payload, { serviceTypes }).map((base64) =>

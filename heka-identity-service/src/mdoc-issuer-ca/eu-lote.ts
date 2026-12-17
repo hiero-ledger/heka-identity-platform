@@ -1,4 +1,4 @@
-import type { LoTEDocument } from '@owf/eudi-lote'
+import type { LoteDocument } from '@owf/eudi-lote'
 
 import { EU_LOTE_ISSUER_SERVICE_TYPES } from './eu-service-types'
 import { ListIssueInfo } from './eu-trusted-list-parser'
@@ -12,10 +12,10 @@ import { ListIssueInfo } from './eu-trusted-list-parser'
  *
  * SECURITY: `decodeLoteJws` performs NO signature verification and `extractLoteAnchors` trusts its
  * input — the caller MUST verify the JWS signature against a pinned signer and schema-validate the
- * payload (`assertValidLoTE`) before trusting anything returned here.
+ * payload (`assertValidLote`) before trusting anything returned here.
  */
 
-/** JWT `typ` of a signed LoTE (as emitted by `@owf/eudi-lote`'s `signLoTE`). */
+/** JWT `typ` of a signed LoTE (as emitted by `@owf/eudi-lote`'s `signLote`). */
 export const LOTE_JWT_TYP = 'trustlist+jwt'
 
 export interface DecodedLoteJws {
@@ -45,7 +45,7 @@ export function decodeLoteJws(jws: string): DecodedLoteJws {
 }
 
 /** Read the sequence number, issue time and `NextUpdate` of a schema-validated LoTE document. */
-export function readLoteListInfo(document: LoTEDocument): ListIssueInfo {
+export function readLoteListInfo(document: LoteDocument): ListIssueInfo {
   const info = document.LoTE.ListAndSchemeInformation
   const parse = (value: unknown): Date | undefined => {
     if (typeof value !== 'string') return undefined
@@ -85,7 +85,7 @@ function isGrantedOrUnstated(status: string | undefined): boolean {
  * ServiceDigitalIdentity.X509Certificates[].val`, gated on the service type (see
  * {@link ExtractLoteAnchorOptions.serviceTypes}).
  */
-export function extractLoteAnchors(document: LoTEDocument, options: ExtractLoteAnchorOptions = {}): string[] {
+export function extractLoteAnchors(document: LoteDocument, options: ExtractLoteAnchorOptions = {}): string[] {
   const allowedTypes = options.serviceTypes ?? EU_LOTE_ISSUER_SERVICE_TYPES
   const anchors: string[] = []
 

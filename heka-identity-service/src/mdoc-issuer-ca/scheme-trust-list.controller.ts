@@ -4,7 +4,7 @@ import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiParam, ApiTags } f
 import { InjectLogger, Logger } from 'common/logger'
 
 import { SchemeTrustListIndexDto } from './dto/scheme-trust-list.dto'
-import { SCHEME_LIST_IDS, SchemeTrustListService } from './scheme-trust-list.service'
+import { SCHEME_LIST_IDS, SchemeTrustListService, TRUST_LIST_MIME_TYPE } from './scheme-trust-list.service'
 
 /**
  * Serves the Heka **scheme trust lists** — ETSI TS 119 602 LoTE JWTs of the anchors Heka is scheme
@@ -31,12 +31,12 @@ export class SchemeTrustListController {
     return this.schemeTrustListService.getIndex()
   }
 
-  @ApiOperation({ summary: 'Get one Heka scheme trust list (ETSI TS 119 602 LoTE JWT — compact JWS/ES256)' })
+  @ApiOperation({ summary: 'Get one Heka scheme trust list (ETSI TS 119 602 LoTE — compact JAdES signature, ES256)' })
   @ApiParam({ name: 'listId', enum: SCHEME_LIST_IDS, description: 'Which scheme list' })
-  @ApiOkResponse({ description: 'The signed list (application/trustlist+jwt, typ trustlist+jwt)' })
+  @ApiOkResponse({ description: 'The signed list (application/jose, a compact JWS)' })
   @ApiNotFoundResponse({ description: 'Unknown list id' })
   @Get(':listId')
-  @Header('Content-Type', 'application/trustlist+jwt')
+  @Header('Content-Type', TRUST_LIST_MIME_TYPE)
   public async getList(@Param('listId') listId: string): Promise<string> {
     const logger = this.logger.child('getList', { listId })
     logger.trace('>')
