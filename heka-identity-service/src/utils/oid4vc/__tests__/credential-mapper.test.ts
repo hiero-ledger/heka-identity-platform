@@ -90,13 +90,32 @@ describe('createCredentialRequestToCredentialMapper', () => {
       expect(credential.validityInfo).toBeDefined()
       expect(credential.validityInfo).not.toHaveProperty('validFrom')
       expect(credential.validityInfo).not.toHaveProperty('signed')
+      // The mdoc validity of 365 days, inside the DSC's validity (which ends in 2031)
       const validUntil = credential.validityInfo?.validUntil as Date
       expect(validUntil).toBeInstanceOf(Date)
-      expect(validUntil.getTime() - before).toBeGreaterThan(ONE_YEAR_MS - 2 * ONE_DAY_MS)
-      expect(validUntil.getTime() - before).toBeLessThan(ONE_YEAR_MS + 2 * ONE_DAY_MS)
+      expect(validUntil.getTime() - before).toBeGreaterThanOrEqual(ONE_YEAR_MS)
+      expect(validUntil.getTime() - Date.now()).toBeLessThanOrEqual(ONE_YEAR_MS)
 
       expect(credential.issuerCertificate).toBe(mdocIssuerCertificate)
       expect(getMdocIssuerCertificate).toHaveBeenCalledWith(agentContext)
+    })
+
+    test("caps validUntil at the DSC's notAfter when the DSC ends sooner", async () => {
+      const notAfter = new Date(Date.now() + 30 * ONE_DAY_MS)
+      const shortLived = X509Certificate.fromEncodedCertificate(
+        (await createTestCertificate('Tenant DSC that ends with its IACA', { notAfter })).base64,
+      )
+      shortLived.keyId = 'tenant-dsc-key'
+      getMdocIssuerCertificate.mockResolvedValue(shortLived)
+
+      const result = await createMapper()(mapperOptions(mdocMetadata(), [{ method: 'jwk', jwk: holderJwk }]))
+
+      if (result.type !== 'credentials' || result.format !== ClaimFormat.MsoMdoc) {
+        throw new Error(`Unexpected result format: ${JSON.stringify(result)}`)
+      }
+      expect(result.credentials[0].validityInfo?.validUntil).toEqual(shortLived.data.notAfter)
+      // the certificate keeps whole seconds
+      expect(Math.abs(shortLived.data.notAfter.getTime() - notAfter.getTime())).toBeLessThan(1000)
     })
 
     test('fails when the tenant has no mdoc issuer certificate', async () => {

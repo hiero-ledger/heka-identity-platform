@@ -83,7 +83,7 @@ describe('VerifierTrustAnchorService: whom the service trusts as a relying party
     options: {
       serviceRoot?: string | null
       registry?: string[]
-      partnerCertificates?: string
+      partnerCertificates?: string[]
       pidTypes?: string[]
       lotl?: EuListIngestion
       lote?: EuListIngestion
@@ -94,7 +94,7 @@ describe('VerifierTrustAnchorService: whom the service trusts as a relying party
       agencyConfig: {
         verifierTrustSources: sources,
         verifierTrustRefreshSeconds: options.refreshSeconds ?? 86400,
-        trustListPartnerCertificates: options.partnerCertificates ?? partnerA,
+        trustListPartnerCertificates: options.partnerCertificates ?? [partnerA],
         euPidCredentialTypes: options.pidTypes ?? [PID_DOCTYPE, PID_VCT],
       },
       genericRecords: {
@@ -178,7 +178,7 @@ describe('VerifierTrustAnchorService: whom the service trusts as a relying party
     })
 
     test('with no issuer from any source gets an empty list, which Credo rejects, and never `undefined`', async () => {
-      const empty = build(['registry', 'config'], { registry: [], serviceRoot: null, partnerCertificates: '' })
+      const empty = build(['registry', 'config'], { registry: [], serviceRoot: null, partnerCertificates: [] })
       expect(await empty.trustedFor(mdoc(MDL_DOCTYPE))).toEqual([])
       expect(await empty.trustedFor(sdJwtVc(DIPLOMA_VCT))).toEqual([])
 
@@ -214,19 +214,11 @@ describe('VerifierTrustAnchorService: whom the service trusts as a relying party
 
   describe('config', () => {
     test('each partner certificate is an entry for every credential type', async () => {
-      const { trustedFor } = build(['config'], { partnerCertificates: `${partnerA},${partnerB},${partnerA}` })
+      const { trustedFor } = build(['config'], { partnerCertificates: [partnerA, partnerB, partnerA] })
 
       for (const credential of [mdoc(MDL_DOCTYPE), mdoc(PID_DOCTYPE), sdJwtVc(DIPLOMA_VCT), sdJwtVc(PID_VCT)]) {
         expect(await trustedFor(credential)).toEqual([issuer([partnerA]), issuer([partnerB])])
       }
-    })
-
-    test('a value that is not a certificate fails when the service is created, naming the variable', () => {
-      expect(() => build(['config'], { partnerCertificates: 'bm90IGEgY2VydGlmaWNhdGU=' })).toThrow(
-        /TRUST_LIST_PARTNER_CERTIFICATES/,
-      )
-      // The value is not read when the source is off
-      expect(() => build(['registry'], { partnerCertificates: 'bm90IGEgY2VydGlmaWNhdGU=' })).not.toThrow()
     })
   })
 

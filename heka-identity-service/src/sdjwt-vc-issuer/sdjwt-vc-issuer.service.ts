@@ -1,7 +1,8 @@
 import type { AgentContext, X509Certificate } from '@credo-ts/core'
 
 import { getDomainFromUrl } from '@credo-ts/core'
-import { Inject, Injectable } from '@nestjs/common'
+import { ConflictException, Inject, Injectable } from '@nestjs/common'
+import { Mutex } from 'async-mutex'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
 import { ManagedCertificateService } from 'x509-signing'
@@ -19,11 +20,16 @@ const RECORD_TYPE = 'sdjwt-vc-issuer'
  * This is a **distinct trust domain** from the mdoc IACA/DSC chain and from the verifier request-signing
  * leaves: a plain DigitalSignature leaf, **no** MdlDs EKU.
  *
- * Key/cert lifecycle (provision, 30-day renewal, locking) is delegated to {@link ManagedCertificateService};
- * the record is keyed by the issuer identifier, so every issuer of a tenant has its own identity.
+ * Key/cert lifecycle (provision, 30-day renewal) is delegated to {@link ManagedCertificateService}; the record is
+ * keyed by the issuer identifier, so every issuer of a tenant has its own identity. An issuer identifier has one
+ * holder across tenants: the scheme trust list names one issuer per `iss`.
  */
 @Injectable()
 export class SdJwtVcIssuerService {
+  // The holder check, the certificate and its registry entry of one issuer identifier run under one lock, across
+  // tenants: two first calls would otherwise leave two registry entries, or two holders of one identifier.
+  private readonly issuerMutexes = new Map<string, Mutex>()
+
   public constructor(
     @Inject(AGENT_TOKEN) private readonly agent: Agent,
     private readonly managedCertificateService: ManagedCertificateService,
@@ -32,20 +38,55 @@ export class SdJwtVcIssuerService {
   /**
    * The x5c chain (the issuer leaf, without the service root) and the `iss` for signing an SD-JWT VC of
    * the issuer whose credential issuer identifier (`credential_issuer` of its metadata) is `issuerUrl`.
-   * Lazily provisions/reissues the certificate.
+   * Lazily provisions/reissues the certificate. Refused with a 409 when another tenant holds `issuerUrl` in the
+   * registry: no certificate is issued then.
    */
-  public async loadIssuerCertificateChain(
+  public loadIssuerCertificateChain(
     agentContext: AgentContext,
     issuerUrl: string,
   ): Promise<{ certificateChain: X509Certificate[]; issuerUrl: string }> {
-    const { chain } = await this.managedCertificateService.ensureCertificate(agentContext, {
-      recordType: RECORD_TYPE,
-      tags: { issuerUrl },
-      commonName: getDomainFromUrl(issuerUrl),
-      sanUri: issuerUrl,
+    return this.runExclusiveForIssuer(issuerUrl, async () => {
+      await this.assertNoOtherHolder(agentContext.contextCorrelationId, issuerUrl)
+      const { chain } = await this.managedCertificateService.ensureCertificate(agentContext, {
+        recordType: RECORD_TYPE,
+        tags: { issuerUrl },
+        commonName: getDomainFromUrl(issuerUrl),
+        sanUri: issuerUrl,
+      })
+      await this.mirrorToRegistry(agentContext, issuerUrl, chain[0])
+      return { certificateChain: chain, issuerUrl }
     })
-    await this.mirrorToRegistry(agentContext, issuerUrl, chain[0])
-    return { certificateChain: chain, issuerUrl }
+  }
+
+  /** A certificate names its issuer identifier as SAN URI; a second tenant's certificate would make it ambiguous. */
+  private async assertNoOtherHolder(tenantContextId: string, issuerUrl: string): Promise<void> {
+    const entries = await this.agent.genericRecords.findAllByQuery({
+      recordType: SDJWT_ISSUER_REGISTRY_RECORD_TYPE,
+      issuerUrl,
+    })
+    const held = entries.some(
+      (entry) => (entry.content as unknown as SdJwtIssuerRegistryEntry).tenantContextId !== tenantContextId,
+    )
+    if (held) {
+      throw new ConflictException(
+        `The credential issuer identifier ${issuerUrl} belongs to an issuer of another wallet, so no SD-JWT VC issuer certificate can name it. Use another issuer id.`,
+      )
+    }
+  }
+
+  private async runExclusiveForIssuer<T>(issuerUrl: string, operation: () => Promise<T>): Promise<T> {
+    let mutex = this.issuerMutexes.get(issuerUrl)
+    if (!mutex) {
+      mutex = new Mutex()
+      this.issuerMutexes.set(issuerUrl, mutex)
+    }
+    try {
+      return await mutex.runExclusive(operation)
+    } finally {
+      if (!mutex.isLocked()) {
+        this.issuerMutexes.delete(issuerUrl)
+      }
+    }
   }
 
   /**

@@ -3,13 +3,14 @@ import type { AgentContext, GenericRecord } from '@credo-ts/core'
 import { createHash } from 'node:crypto'
 
 import { GenericRecordsApi, Kms, X509Api, X509Certificate, X509ExtendedKeyUsage, X509KeyUsage } from '@credo-ts/core'
-import { BadRequestException, Inject, Injectable } from '@nestjs/common'
+import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common'
 import { ConfigType } from '@nestjs/config'
+import { Mutex } from 'async-mutex'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
 import ExpressConfig from 'config/express'
 
-import { IACA_MAX_VALIDITY_DAYS, resolveProfile } from './certificate-profiles'
+import { IACA_MAX_VALIDITY_DAYS, MDOC_VALIDITY_DAYS, resolveProfile } from './certificate-profiles'
 import { buildEuDsc, buildEuIaca } from './eu-certificate-builder'
 import { IACA_REGISTRY_RECORD_TYPE, readIacaRegistry } from './iaca-registry'
 import { MdocDsc, MdocIaca, ProvisionIacaOptions } from './mdoc-issuer-ca.types'
@@ -20,8 +21,8 @@ const DSC_RECORD_TYPE = 'mdoc-dsc'
 const MS_PER_DAY = 24 * 60 * 60 * 1000
 // Back-date notBefore to tolerate clock skew between issuer and holder.
 const CLOCK_SKEW_MS = 5 * 60 * 1000
-// Reissue the DSC this long before it expires so the mapper always signs with a valid leaf.
-const DSC_RENEW_BEFORE_MS = 30 * MS_PER_DAY
+// A DSC is replaced once it has less than an mdoc's validity left, so an mdoc it signs never outlives it.
+const MDOC_VALIDITY_MS = MDOC_VALIDITY_DAYS * MS_PER_DAY
 
 const NOT_PROVISIONED_MESSAGE =
   'No mdoc issuer is provisioned for this tenant. Provision one via POST /mdoc-issuers ' +
@@ -38,6 +39,24 @@ const EU_CERTIFICATE_POLICY_REQUIRED_MESSAGE =
 
 type StoredIaca = Omit<MdocIaca, 'id'>
 type StoredDsc = Omit<MdocDsc, 'id'>
+
+/** Whether a provisioning option is named: an absent or `null` value leaves the default in place. */
+const isNamed = (value: unknown): boolean => value !== undefined && value !== null
+
+/** The resolved name of a profile option (`mdl` is `mdl-us`), or `undefined` for an unknown one. */
+function profileName(profile: string): string | undefined {
+  try {
+    return resolveProfile(profile).name
+  } catch {
+    return undefined
+  }
+}
+
+/** The validity an IACA was provisioned with: its `notAfter` is that many whole days after its `createdAt`. */
+function provisionedValidityDays(iaca: MdocIaca): number | undefined {
+  const days = (Date.parse(iaca.notAfter) - Date.parse(iaca.createdAt)) / MS_PER_DAY
+  return Number.isInteger(days) ? days : undefined
+}
 
 /**
  * Provisions and loads each tenant's mdoc (ISO 18013-5) issuer PKI: a self-signed **IACA** trust
@@ -56,6 +75,9 @@ export class MdocIssuerCaService {
   // Serializes the "load-or-reissue current DSC" critical section per tenant so two concurrent
   // issuance requests near expiry (or on first issuance) don't both mint a DSC. Keyed by context id.
   private readonly dscLocks = new Map<string, Promise<MdocDsc>>()
+  // One IACA per tenant: `prepare-wallet`, which the web UI calls on every visit, and `POST /mdoc-issuers` may run at
+  // once, so the find-or-create runs under a lock per tenant. Keyed by context id.
+  private readonly iacaMutexes = new Map<string, Mutex>()
 
   // The global (agency) agent holds the cross-tenant IACA registry — distinct from any tenant store.
   public constructor(
@@ -84,17 +106,22 @@ export class MdocIssuerCaService {
   }
 
   /**
-   * Find-or-create the tenant's single IACA (idempotent). Mints a P-256 key + self-signed CA
-   * certificate in the tenant store and mirrors the public cert to the global registry. NOTE:
-   * find-or-create is not atomic — concurrent first-time provisions could race; acceptable for an
-   * infrequent admin / prepare-wallet action.
+   * Find-or-create the tenant's single IACA, under a lock per tenant. Mints a P-256 key + self-signed CA certificate in
+   * the tenant store and mirrors the public cert to the global registry. The values of `options` apply when the IACA
+   * is created: an existing IACA is returned when every value `options` names equals its own, and a request that names
+   * another value is refused with a 409, since an IACA can't be replaced.
    */
-  public async provisionIaca(agentContext: AgentContext, options: ProvisionIacaOptions = {}): Promise<MdocIaca> {
-    const existing = await this.findIacaRecord(agentContext)
-    if (existing) {
-      return this.toIaca(existing)
-    }
+  public provisionIaca(agentContext: AgentContext, options: ProvisionIacaOptions = {}): Promise<MdocIaca> {
+    return this.runExclusiveForTenant(agentContext.contextCorrelationId, async () => {
+      const existing = await this.findIacaRecord(agentContext)
+      if (!existing) return this.createIaca(agentContext, options)
+      const iaca = this.toIaca(existing)
+      this.assertProvisionedWith(iaca, options)
+      return iaca
+    })
+  }
 
+  private async createIaca(agentContext: AgentContext, options: ProvisionIacaOptions): Promise<MdocIaca> {
     const profile = resolveProfile(options.profile ?? this.agent.agencyConfig.mdocIssuerProfile)
     const country = options.country ?? this.agent.agencyConfig.mdocIssuerCountry
     const authorityName = options.authorityName ?? this.agent.agencyConfig.mdocIssuerAuthority
@@ -104,9 +131,14 @@ export class MdocIssuerCaService {
     const certificatePolicyOid = options.certificatePolicyOid ?? this.agent.agencyConfig.mdocIssuerCertificatePolicyOid
     const commonName = options.commonName ?? `${authorityName} ${profile.credentialLabel} IACA`
     const validityDays = options.validityDays ?? profile.iacaValidityDays
-    if (!Number.isInteger(validityDays) || validityDays < 1 || validityDays > IACA_MAX_VALIDITY_DAYS) {
+    // An IACA that ends before one DSC lifetime would leave the tenant without an issuer: an IACA can't be replaced.
+    if (
+      !Number.isInteger(validityDays) ||
+      validityDays < profile.dscValidityDays ||
+      validityDays > IACA_MAX_VALIDITY_DAYS
+    ) {
       throw new BadRequestException(
-        `IACA validityDays must be a whole number of days between 1 and ${IACA_MAX_VALIDITY_DAYS} (ISO 18013-5 / AAMVA cap)`,
+        `IACA validityDays must be a whole number of days between ${profile.dscValidityDays} (one DSC lifetime) and ${IACA_MAX_VALIDITY_DAYS} (ISO 18013-5 / AAMVA cap)`,
       )
     }
 
@@ -189,11 +221,19 @@ export class MdocIssuerCaService {
   /**
    * Issue a fresh DSC signed by the tenant IACA and mark it current (retaining prior DSCs — mdocs
    * already issued embed their DSC in the MSO `x5chain`, and the IACA stays the anchor). Throws a
-   * 400 when the tenant has no IACA (no silent mint). Also the explicit "rotate DSC" operation.
+   * 400 when the tenant has no IACA (no silent mint) or its IACA has expired. Also the explicit "rotate DSC" operation.
    */
   public async issueDsc(agentContext: AgentContext): Promise<MdocDsc> {
     const iaca = await this.requireProvisioned(agentContext)
     const profile = resolveProfile(iaca.profile)
+
+    const now = Date.now()
+    const iacaNotAfter = new Date(iaca.notAfter)
+    if (iacaNotAfter.getTime() <= now) {
+      throw new BadRequestException(
+        `The mdoc issuer CA (IACA) of this tenant expired on ${iaca.notAfter}: it can sign no DSC, and an IACA can't be replaced.`,
+      )
+    }
 
     const iacaCertificate = X509Certificate.fromEncodedCertificate(iaca.certificateBase64)
     iacaCertificate.keyId = iaca.keyId // bind the IACA key so it can sign the DSC
@@ -202,9 +242,9 @@ export class MdocIssuerCaService {
     const key = await kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
     const subjectPublicKey = Kms.PublicJwk.fromPublicJwk(key.publicJwk)
 
-    const now = Date.now()
     const notBefore = new Date(now - CLOCK_SKEW_MS)
-    const notAfter = new Date(now + profile.dscValidityDays * MS_PER_DAY)
+    // A DSC never outlives its IACA: a verifier validates the whole chain.
+    const notAfter = new Date(Math.min(now + profile.dscValidityDays * MS_PER_DAY, iacaNotAfter.getTime()))
 
     // The IACA key (carrying its keyId) signs; the DSC key is only the subject and never signs here.
     let certificate: X509Certificate
@@ -324,19 +364,27 @@ export class MdocIssuerCaService {
   }
 
   private async resolveCurrentDsc(agentContext: AgentContext): Promise<MdocDsc> {
-    await this.requireProvisioned(agentContext)
+    const iaca = await this.requireProvisioned(agentContext)
     const currentRecord = await this.findCurrentDscRecord(agentContext)
     if (currentRecord) {
       const dsc = this.toDsc(currentRecord)
-      if (!this.needsRenewal(dsc)) {
+      if (!this.needsRenewal(dsc, iaca)) {
         return dsc
       }
     }
     return this.issueDsc(agentContext)
   }
 
-  private needsRenewal(dsc: MdocDsc): boolean {
-    return new Date(dsc.notAfter).getTime() - Date.now() <= DSC_RENEW_BEFORE_MS
+  /**
+   * A DSC signs mdocs while it has at least an mdoc's validity left (about its first 92 days), then it is replaced.
+   * A DSC that ends with its IACA is kept until it expires: a new one would end no later, and the mapper caps the
+   * mdocs it signs at its `notAfter`.
+   */
+  private needsRenewal(dsc: MdocDsc, iaca: MdocIaca): boolean {
+    const notAfter = new Date(dsc.notAfter).getTime()
+    const remaining = notAfter - Date.now()
+    if (remaining <= 0) return true
+    return remaining < MDOC_VALIDITY_MS && notAfter < new Date(iaca.notAfter).getTime()
   }
 
   /**
@@ -370,6 +418,52 @@ export class MdocIssuerCaService {
         content: { ...content },
         tags: { recordType: IACA_REGISTRY_RECORD_TYPE, tenantContextId },
       })
+    }
+  }
+
+  /**
+   * Refuse a request that names a value the existing IACA doesn't have, and say what it has. A value that can't be
+   * compared with what is stored counts as different.
+   */
+  private assertProvisionedWith(iaca: MdocIaca, options: ProvisionIacaOptions): void {
+    const has: Record<keyof ProvisionIacaOptions, string | number | undefined> = {
+      commonName: iaca.commonName,
+      country: iaca.country,
+      authorityName: iaca.authorityName,
+      docType: iaca.docType,
+      validityDays: provisionedValidityDays(iaca),
+      profile: iaca.profile ?? 'mdl-us', // records written before profiles existed are mDL
+      organizationIdentifier: iaca.organizationIdentifier,
+      certificatePolicyOid: iaca.certificatePolicyOid,
+    }
+    const requested = (key: keyof ProvisionIacaOptions) =>
+      key === 'profile' && typeof options.profile === 'string' ? profileName(options.profile) : options[key]
+    const differences = (Object.keys(has) as (keyof ProvisionIacaOptions)[])
+      .filter((key) => isNamed(options[key]) && (has[key] === undefined || requested(key) !== has[key]))
+      .map(
+        (key) =>
+          `${key} is ${has[key] === undefined ? 'not known' : `'${has[key]}'`} (the request names '${options[key]}')`,
+      )
+    if (differences.length > 0) {
+      throw new ConflictException(
+        `This tenant already has an mdoc issuer, and an issuer can't be changed: its ${differences.join(', its ')}. ` +
+          'Send no value, or the values it has.',
+      )
+    }
+  }
+
+  private async runExclusiveForTenant<T>(contextCorrelationId: string, operation: () => Promise<T>): Promise<T> {
+    let mutex = this.iacaMutexes.get(contextCorrelationId)
+    if (!mutex) {
+      mutex = new Mutex()
+      this.iacaMutexes.set(contextCorrelationId, mutex)
+    }
+    try {
+      return await mutex.runExclusive(operation)
+    } finally {
+      if (!mutex.isLocked()) {
+        this.iacaMutexes.delete(contextCorrelationId)
+      }
     }
   }
 

@@ -122,6 +122,8 @@ describe('Scheme trust lists', () => {
       const header = decodeHeader(jws)
       expect(header).toEqual({ alg: 'ES256', x5c: [expect.any(String)], iat: expect.any(Number) })
       const leaf = X509Certificate.fromEncodedCertificate((header.x5c as string[])[0])
+      // ETSI TS 119 612's trusted list signing usage, by which a wallet tells the list signer apart
+      expect(leaf.extendedKeyUsage).toEqual(['0.4.0.2231.3.0'])
       await expect(
         agent.x509.validateCertificateChain({
           certificateChain: [leaf.toString('base64')],

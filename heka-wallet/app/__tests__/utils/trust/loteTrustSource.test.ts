@@ -1,8 +1,7 @@
 jest.mock('@credo-ts/core', () => ({
   X509Certificate: {
-    fromEncodedCertificate: (certificate: string) => ({
-      publicJwk: { toJson: () => jest.requireActual('./loteFixtures').signerPublicJwk(certificate) },
-    }),
+    fromEncodedCertificate: (certificate: string) =>
+      jest.requireActual('./loteFixtures').standInCertificate(certificate),
   },
 }))
 
@@ -21,10 +20,12 @@ import {
   buildList,
   ListOptions,
   nodeCryptoAgent,
+  PINNED_LIST_SIGNER,
   SERVICE_STATUS,
   SERVICE_TYPE,
   signList,
   SignOptions,
+  TENANT_ISSUER_LEAF,
 } from './loteFixtures'
 
 const ANCHOR = 'MIID_ANCHOR'
@@ -186,6 +187,121 @@ describe('reading a list', () => {
       expect(result).toMatchObject({ ok: true, anchorCount: 3 })
       expect(trustAnchorStore.get(issuerSource.id)).toEqual(['NO_STATUS', 'GRANTED', 'NOTIFIED'])
     })
+  })
+})
+
+describe('only a list signer signs a list', () => {
+  const NOW = Date.parse('2026-09-10T12:00:00Z')
+  const DAY_S = 24 * 60 * 60
+
+  /**
+   * The issuer-signed part of an `x5c` SD-JWT VC whose claims are a list: the service root that the default sources
+   * pin also issues every tenant's SD-JWT VC issuer certificate, and a tenant can have the service sign any claims.
+   * A list without entities and with the largest sequence number would take every anchor away and shut the genuine
+   * lists out for good.
+   */
+  const forgedList = (): string =>
+    signList(
+      {
+        ...buildList({ services: [], sequenceNumber: 2147483647 }),
+        vct: 'https://heka.example/vct/anything',
+        iss: 'https://heka.example/oid4vci/issuer-1',
+        iat: NOW / 1000,
+        exp: NOW / 1000 + 365 * DAY_S,
+        cnf: {
+          jwk: {
+            kty: 'EC',
+            crv: 'P-256',
+            x: 'f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU',
+            y: 'x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0',
+          },
+        },
+        _sd_alg: 'sha-256',
+      },
+      { typ: 'dc+sd-jwt', x5c: [TENANT_ISSUER_LEAF] }
+    )
+
+  const refreshAt = (jws: string, cache?: ReturnType<typeof createTrustSourceCache>, agent = nodeCryptoAgent()) =>
+    refreshTrustSource(agent, issuerSource, {
+      fetchImpl: fetchByUrl({ [URL]: jwsResponse(jws) }),
+      now: () => NOW,
+      ...(cache ? { cache } : {}),
+    })
+
+  test('refuses a list whose signer only chains to the pinned root; the anchors and the cache stay, and the next genuine list is accepted', async () => {
+    const cache = createTrustSourceCache(inMemoryTrustCacheStorage())
+    const genuine = buildJws({ sequenceNumber: 5 })
+    expect(await refreshAt(genuine, cache)).toMatchObject({ ok: true, anchorCount: 1 })
+    const agent = nodeCryptoAgent()
+
+    const result = await refreshAt(forgedList(), cache, agent)
+
+    expect(result).toEqual({ sourceId: issuerSource.id, ok: false, reason: 'not-a-list-signer' })
+    // the chain itself was valid: the signer is refused for what it is
+    expect(agent.x509.validateCertificateChain).toHaveBeenCalledWith({
+      certificateChain: [TENANT_ISSUER_LEAF],
+      trustedCertificates: ['ROOT'],
+    })
+    expect(trustAnchorStore.get(issuerSource.id)).toEqual([ANCHOR])
+    expect(await cache.read(issuerSource.id)).toMatchObject({ jws: genuine, sequenceNumber: 5 })
+
+    expect(await refreshAt(buildJws({ sequenceNumber: 6 }), cache)).toMatchObject({ ok: true, anchorCount: 1 })
+    expect(trustAnchorStore.get(issuerSource.id)).toEqual([ANCHOR])
+  })
+
+  test('the same refusal when the forged list comes from the on-device cache', async () => {
+    const cache = createTrustSourceCache(inMemoryTrustCacheStorage())
+    trustAnchorStore.set(issuerSource.id, ['PRESERVED'])
+    await cache.write(issuerSource.id, { jws: forgedList(), fetchedAt: NOW, sequenceNumber: 2147483647 })
+
+    const result = await loadCachedTrustSource(nodeCryptoAgent(), issuerSource, cache, () => NOW)
+
+    expect(result).toEqual({ sourceId: issuerSource.id, ok: false, reason: 'not-a-list-signer' })
+    expect(trustAnchorStore.get(issuerSource.id)).toEqual(['PRESERVED'])
+    expect(await cache.read(issuerSource.id)).toBeUndefined()
+    // its sequence number is no replay baseline
+    expect(await refreshAt(buildJws({ sequenceNumber: 1 }), cache)).toMatchObject({ ok: true, anchorCount: 1 })
+  })
+
+  test('refuses a followed list whose signer only chains to the pointer pins', async () => {
+    const POINTER_URL = 'https://other.example/lote'
+    const primary = buildJws({ pointers: [{ location: POINTER_URL, signers: ['OTHER_ROOT'] }] })
+    const pointed = buildJws({ services: [{ certificate: 'MIID_POINTED' }] }, { x5c: [TENANT_ISSUER_LEAF] })
+
+    const result = await refreshTrustSource(
+      nodeCryptoAgent(),
+      { ...issuerSource, followPointers: true },
+      { fetchImpl: fetchByUrl({ [URL]: jwsResponse(primary), [POINTER_URL]: jwsResponse(pointed) }), now: () => NOW }
+    )
+
+    expect(result).toMatchObject({
+      ok: true,
+      anchorCount: 1,
+      pointers: [{ location: POINTER_URL, ok: false, reason: 'not-a-list-signer' }],
+    })
+    expect(trustAnchorStore.get(issuerSource.id)).toEqual([ANCHOR])
+  })
+
+  test('accepts a list from a signer with the trusted list signing usage under the pinned root', async () => {
+    expect(await refreshAt(buildJws({}, { x5c: ['LIST_SIGNER'] }))).toMatchObject({ ok: true, anchorCount: 1 })
+  })
+
+  test('accepts a list from a signer that is itself pinned, without the usage', async () => {
+    const pinnedSource: TrustSourceConfig = { ...issuerSource, pinnedSigners: ['ROOT', PINNED_LIST_SIGNER] }
+
+    const result = await refreshTrustSource(nodeCryptoAgent(), pinnedSource, {
+      fetchImpl: fetchByUrl({ [URL]: jwsResponse(buildJws({}, { x5c: [PINNED_LIST_SIGNER] })) }),
+      now: () => NOW,
+    })
+
+    expect(result).toMatchObject({ ok: true, anchorCount: 1 })
+    // the same source still refuses a leaf without the usage that is not pinned itself
+    expect(
+      await refreshTrustSource(nodeCryptoAgent(), pinnedSource, {
+        fetchImpl: fetchByUrl({ [URL]: jwsResponse(buildJws({}, { x5c: [TENANT_ISSUER_LEAF] })) }),
+        now: () => NOW,
+      })
+    ).toMatchObject({ ok: false, reason: 'not-a-list-signer' })
   })
 })
 

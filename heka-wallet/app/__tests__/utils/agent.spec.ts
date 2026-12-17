@@ -7,11 +7,14 @@ import {
   getMediatorSource,
   HekaWalletAgent,
   MediatorSource,
+  refreshWalletTrustBeforeOffer,
+  refreshWalletTrustSources,
   scheduleWalletTrustRefresh,
   TRUST_REFRESH_INTERVAL_MS,
   TRUST_SOURCES,
   trySetupMediator,
 } from '../../src/utils/agent'
+import { refreshTrustSources } from '../../src/utils/trust/loteTrustSource'
 
 // utils/agent.ts eagerly imports native/ESM Credo modules and agent setup helpers.
 // Only the mediator and public invitation helpers are tested here, so the rest is mocked out.
@@ -34,6 +37,11 @@ jest.mock('../../src/indy-besu/anoncreds', () => ({ IndyBesuAnoncredsRegistry: j
 jest.mock('../../src/logger', () => ({ CredoLogger: jest.fn() }))
 jest.mock('../../src/utils/did', () => ({ getDidKeyVerificationMethodId: jest.fn() }))
 jest.mock('../../src/utils/revocation/TailsService', () => ({ TailsService: jest.fn() }))
+// The real reader, counted, so a test can see when the trust sources are refreshed
+jest.mock('../../src/utils/trust/loteTrustSource', () => {
+  const actual = jest.requireActual('../../src/utils/trust/loteTrustSource')
+  return { ...actual, refreshTrustSources: jest.fn(actual.refreshTrustSources) }
+})
 
 // Captured before any test fakes timers, to let Node report unhandled promise rejections
 const realSetImmediate = setImmediate
@@ -978,6 +986,36 @@ describe('Agent utils', () => {
       await jest.advanceTimersByTimeAsync(TRUST_REFRESH_INTERVAL_MS)
       expect(onRefresh).toHaveBeenCalledTimes(1)
       expect(jest.getTimerCount()).toBe(1)
+    })
+  })
+
+  describe('refreshWalletTrustBeforeOffer', () => {
+    afterEach(() => jest.useRealTimers())
+
+    it('refreshes before an offer unless a refresh started within the last minute, and never fails the offer', async () => {
+      jest.useFakeTimers()
+      const { mockAgent, agent } = createMockAgent()
+      const walletAgent = agent as unknown as HekaWalletAgent
+      const refreshes = jest.mocked(refreshTrustSources)
+
+      // the refresh at start: the offer right after it reuses it
+      await refreshWalletTrustSources(walletAgent)
+      await refreshWalletTrustBeforeOffer(walletAgent)
+      expect(refreshes).toHaveBeenCalledTimes(1)
+
+      jest.setSystemTime(Date.now() + 60_000)
+      await refreshWalletTrustBeforeOffer(walletAgent)
+      expect(refreshes).toHaveBeenCalledTimes(2)
+      expect(refreshes).toHaveBeenLastCalledWith(
+        walletAgent,
+        TRUST_SOURCES,
+        expect.objectContaining({ cache: expect.anything() })
+      )
+
+      jest.setSystemTime(Date.now() + 60_000)
+      refreshes.mockRejectedValueOnce(new Error('network down'))
+      await expect(refreshWalletTrustBeforeOffer(walletAgent)).resolves.toBeUndefined()
+      expect(mockAgent.config.logger.warn).toHaveBeenCalledWith(expect.stringContaining('(failed)'))
     })
   })
 })

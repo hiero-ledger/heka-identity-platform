@@ -1,4 +1,4 @@
-import { getDomainFromUrl, JsonEncoder, Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
+import { getDomainFromUrl, JsonEncoder, Kms, X509Certificate, X509ExtendedKeyUsage, X509KeyUsage } from '@credo-ts/core'
 import { OpenId4VcModule } from '@credo-ts/openid4vc'
 import { createMock } from '@golevelup/ts-vitest'
 import { NotFoundException, UnprocessableEntityException } from '@nestjs/common'
@@ -14,6 +14,8 @@ import { X509SignerService } from '../x509-signer.service'
 import { X509_CLIENT_ID_PREFIXES } from '../x509-signer.types'
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000
+/** ETSI TS 119 612's `id-tsl-kp-tslSigning`. */
+const TSL_SIGNING_OID = '0.4.0.2231.3.0'
 
 const accessCertificate = {
   subject: {
@@ -112,6 +114,10 @@ describe('certificates under the service root', () => {
 
     test('has no CRL distribution point', () => {
       expect(leaf.crlDistributionPoints).toEqual([])
+    })
+
+    test('does not carry the trusted list signing usage, which only the list signer has', () => {
+      expect(leaf.extendedKeyUsage).not.toContain(TSL_SIGNING_OID)
     })
 
     test('validates in Credo as the chain [leaf] against the service root, and not against another root', async () => {
@@ -285,6 +291,71 @@ describe('certificates under the service root', () => {
       expect(certificate.sanUriNames).toEqual(['https://issuer.example/oid4vci/issuer-1'])
       expect(certificate.sanDnsNames).toEqual([])
     })
+
+    test('has no extended key usage unless it is asked for one', async () => {
+      const { certificate } = await managedCertificateService.ensureCertificate(agent.context, spec)
+
+      expect(certificate.extendedKeyUsage).toEqual([])
+    })
+
+    test('carries the extended key usage it is asked for, an OID outside Credo enum as given', async () => {
+      const { certificate, root } = await managedCertificateService.ensureCertificate(agent.context, {
+        ...spec,
+        recordType: 'test-list-signer',
+        extendedKeyUsages: [TSL_SIGNING_OID as X509ExtendedKeyUsage],
+      })
+
+      expect(certificate.extendedKeyUsage).toEqual([TSL_SIGNING_OID])
+      await expect(
+        agent.x509.validateCertificateChain({
+          certificateChain: [base64(certificate)],
+          trustedCertificates: [base64(root)],
+        }),
+      ).resolves.toHaveLength(2)
+    })
+
+    test('a stored certificate without a usage the spec asks for is replaced in its record, extra content kept', async () => {
+      const recordType = 'test-replaced-signer'
+      const stored = await managedCertificateService.ensureCertificate(agent.context, { ...spec, recordType })
+      stored.record.content = { ...stored.record.content, counter: 41 }
+      await agent.genericRecords.update(stored.record)
+
+      const withUsage = { ...spec, recordType, extendedKeyUsages: [TSL_SIGNING_OID as X509ExtendedKeyUsage] }
+      const replaced = await managedCertificateService.ensureCertificate(agent.context, withUsage)
+
+      expect(replaced.certificate.extendedKeyUsage).toEqual([TSL_SIGNING_OID])
+      expect(replaced.keyId).not.toBe(stored.keyId)
+      expect(replaced.record.id).toBe(stored.record.id)
+      expect(replaced.record.content).toMatchObject({ counter: 41 })
+      expect(await agent.genericRecords.findAllByQuery({ recordType })).toHaveLength(1)
+      // and kept from then on
+      const again = await managedCertificateService.ensureCertificate(agent.context, withUsage)
+      expect(again.keyId).toBe(replaced.keyId)
+    })
+  })
+
+  test('concurrent first certificates of a new service create one root, which every one of them chains to', async () => {
+    const fresh = await startInMemoryAgent()
+    try {
+      const freshService = new X509SignerService(fresh)
+      const subjectPublicKey = async () =>
+        Kms.PublicJwk.fromPublicJwk((await fresh.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })).publicJwk)
+
+      const issued = await Promise.all(
+        [1, 2, 3].map(async (n) =>
+          freshService.issueServiceRootSignedCertificate({
+            subjectPublicKey: await subjectPublicKey(),
+            commonName: `Leaf ${n}`,
+          }),
+        ),
+      )
+
+      expect(await fresh.genericRecords.findAllByQuery({ recordType: 'x509-service-root-ca' })).toHaveLength(1)
+      const root = (await freshService.getServiceRootCertificate())?.certificateBase64
+      expect(new Set(issued.map(({ rootCertificateBase64 }) => rootCertificateBase64))).toEqual(new Set([root]))
+    } finally {
+      await fresh.shutdown()
+    }
   })
 
   test('the service root may sign certificates and CRLs', async () => {

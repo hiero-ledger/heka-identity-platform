@@ -14,7 +14,11 @@ import { SigningKey } from 'ethers'
 import express from 'express'
 
 import { AriesCredentialFormat, ProtocolType } from 'common/types'
-import { normalizeBase64Certificate, parseSignerCertificates } from 'mdoc-issuer-ca/certificate-list'
+import {
+  normalizeBase64Certificate,
+  parseConfiguredAnchors,
+  parseSignerCertificates,
+} from 'mdoc-issuer-ca/certificate-list'
 import { isProfileName, PROFILE_NAMES } from 'mdoc-issuer-ca/certificate-profiles'
 
 import { CredentialsConfiguration } from './credential-configuration'
@@ -75,6 +79,9 @@ export interface EuLoteSource {
 
 const EU_LOTE_SOURCE_KEYS = ['url', 'signerCertificates', 'validation', 'territories']
 
+/** The longest delay of a Node.js timer, 2^31 - 1 ms, in whole seconds. */
+const MAX_TIMER_SECONDS = 2_147_483
+
 /**
  * A list signer certificate of the configuration (a PEM block or base64 DER) as base64 DER. A value that isn't a
  * certificate fails here, at startup: it could never verify a list. Node's parser reads it, not Credo's, which
@@ -85,6 +92,20 @@ function parseListSignerCertificate(value: string, name: string): string {
     return new X509Certificate(Buffer.from(normalizeBase64Certificate(value), 'base64')).raw.toString('base64')
   } catch {
     throw new Error(`${name} holds a value that is not an X.509 certificate (PEM or base64 DER)`)
+  }
+}
+
+/**
+ * The partner issuer anchors as base64 DER. They are issuer anchors of the agents, so Credo's parser reads them, and
+ * they are read here whichever sources are on: the scheme list publishes them too.
+ */
+function parsePartnerCertificates(raw: string): string[] {
+  try {
+    return parseConfiguredAnchors(raw).map((certificate) => certificate.toString('base64'))
+  } catch {
+    throw new Error(
+      'TRUST_LIST_PARTNER_CERTIFICATES holds a value that is not an X.509 certificate (PEM or base64 DER)',
+    )
   }
 }
 
@@ -312,9 +333,9 @@ export default registerAs('agent', () => {
   // The Heka **scheme trust lists** (GET /trust-list/*): TS 119 602 LoTEs of the anchors Heka is scheme
   // operator for — the tenants' issuer certificates (IACA + SD-JWT issuer registries) plus the
   // operator-curated partner anchors below (PEM blocks or comma/whitespace-separated base64 DER; empty by
-  // default).
+  // default), which the `config` verifier source trusts too.
   const trustListSchemeOperator = process.env.TRUST_LIST_SCHEME_OPERATOR || mdocIssuerAuthority
-  const trustListPartnerCertificates = process.env.TRUST_LIST_PARTNER_CERTIFICATES ?? ''
+  const trustListPartnerCertificates = parsePartnerCertificates(process.env.TRUST_LIST_PARTNER_CERTIFICATES ?? '')
   // Optional discovery pointers served in the /trust-list index — a JSON array of
   // { location, signerCertificates: string[], loteType?, schemeOperatorName? } (e.g. the Commission LoTEs
   // with their OJEU-published signer certificates). Invalid JSON / shape fails fast at startup.
@@ -366,6 +387,12 @@ export default registerAs('agent', () => {
   const verifierTrustRefreshSeconds = Number(process.env.VERIFIER_TRUST_REFRESH_SECONDS || '86400')
   if (!Number.isInteger(verifierTrustRefreshSeconds) || verifierTrustRefreshSeconds <= 0) {
     throw new Error('VERIFIER_TRUST_REFRESH_SECONDS must be a positive integer number of seconds')
+  }
+  // A longer delay overflows Node's timer, which then fires at once, again and again
+  if (verifierTrustRefreshSeconds > MAX_TIMER_SECONDS) {
+    throw new Error(
+      `VERIFIER_TRUST_REFRESH_SECONDS is at most ${MAX_TIMER_SECONDS} (about 24 days), the longest delay of a Node.js timer`,
+    )
   }
 
   const accessCertificate = parseAccessCertificateIdentity(process.env)

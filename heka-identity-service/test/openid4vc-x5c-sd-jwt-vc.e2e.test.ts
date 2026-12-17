@@ -224,6 +224,8 @@ describe('E2E SD-JWT VC with an x5c issuer: issuance, verification and revocatio
     // `iss` is the issuer's credential issuer identifier, which its leaf carries as SAN URI
     expect(credential.payload).toMatchObject({ iss: credentialIssuer.credential_issuer, vct: VCT, given_name: 'Ada' })
     expect(leaf.sanUriNames).toContain(credentialIssuer.credential_issuer)
+    // Only the list signer carries the trusted list signing usage: this leaf can't pass as one
+    expect(leaf.extendedKeyUsage).not.toContain('0.4.0.2231.3.0')
     // The scheme list publishes the same leaf as this issuer's anchor
     const eaaProviders = await request(app).get('/trust-list/eaa-providers').expect(200)
     expect(issuerAnchorsIn(eaaProviders.text, credentialIssuer.credential_issuer)).toEqual([x5c[0]])

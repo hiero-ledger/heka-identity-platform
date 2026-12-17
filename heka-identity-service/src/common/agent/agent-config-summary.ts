@@ -1,7 +1,6 @@
 import { ConfigType } from '@nestjs/config'
 
 import AgentConfig from 'config/agent'
-import { parseSignerCertificates } from 'mdoc-issuer-ca/certificate-list'
 
 /**
  * The non-secret part of the agent config that is logged at startup.
@@ -92,7 +91,7 @@ export function summarizeAgentConfig(config: ConfigType<typeof AgentConfig>): Ag
     },
     trustLists: {
       schemeOperator: config.trustListSchemeOperator,
-      partnerCertificates: parseSignerCertificates(config.trustListPartnerCertificates).length,
+      partnerCertificates: config.trustListPartnerCertificates.length,
       pointers: config.trustListPointers.length,
     },
     verifierTrust: {

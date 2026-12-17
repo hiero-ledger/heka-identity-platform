@@ -1,7 +1,7 @@
-import type { GenericRecord, Kms } from '@credo-ts/core'
+import type { GenericRecord, Kms, X509ExtendedKeyUsage } from '@credo-ts/core'
 import type { TrustedEntity, TrustedEntityService } from '@owf/eudi-lote'
 
-import { TypedArrayEncoder } from '@credo-ts/core'
+import { TypedArrayEncoder, X509Certificate } from '@credo-ts/core'
 import { Inject, Injectable, NotFoundException } from '@nestjs/common'
 import { signJades } from '@owf/eudi-jades'
 import { assertValidLote, createLote, service as loteService } from '@owf/eudi-lote'
@@ -12,7 +12,6 @@ import { InjectLogger, Logger } from 'common/logger'
 import { readSdJwtIssuerRegistry } from 'sdjwt-vc-issuer'
 import { ManagedCertificateService, X509SignerService } from 'x509-signing'
 
-import { parseConfiguredAnchors } from './certificate-list'
 import { SchemeTrustListIndexDto } from './dto/scheme-trust-list.dto'
 import { EU_LOTE_SERVICE_TYPE, EU_TL_SERVICE_TYPE } from './eu-service-types'
 import { readIacaRegistry } from './iaca-registry'
@@ -52,6 +51,14 @@ export interface SchemeMembershipExtension {
   docTypes?: string[]
 }
 
+/**
+ * ETSI TS 119 612's extended key usage for trusted list signing, `id-tsl-kp-tslSigning`. The service root also
+ * issues the tenants' issuer certificates and the request signers, so a wallet that trusts the root accepts a list
+ * only from a signer with this usage, and only the list signer's certificate carries it. Credo's enum of extended
+ * key usages lacks the OID; Credo writes it as given.
+ */
+export const TSL_SIGNING_EXTENDED_KEY_USAGE = '0.4.0.2231.3.0' as X509ExtendedKeyUsage
+
 const SIGNER_RECORD_TYPE = 'scheme-trust-list-signer'
 const SIGNER_COMMON_NAME = 'Heka Scheme Trust List Signer'
 const SIGNER_VALIDITY_DAYS = 365
@@ -76,7 +83,8 @@ interface TenantEntry {
 
 /**
  * Publishes the **Heka scheme trust lists** — ETSI TS 119 602 LoTEs signed as compact JAdES Baseline B
- * signatures (ES256, `x5c` = a dedicated list-signer leaf under the service root CA) of the anchors
+ * signatures (ES256, `x5c` = a dedicated list-signer leaf under the service root CA, the only certificate the
+ * service issues with the trusted list signing usage, {@link TSL_SIGNING_EXTENDED_KEY_USAGE}) of the anchors
  * **Heka is scheme operator for**, one list per entity role:
  *
  *  - `eaa-providers` — the tenants' issuer certificates (mdoc IACAs from the IACA registry, SD-JWT VC
@@ -224,10 +232,12 @@ export class SchemeTrustListService {
     }
 
     const entities: TrustedEntity[] = [...byTenant.values()].map((entry) => this.entity(entry.name, entry.services))
-    for (const certificate of parseConfiguredAnchors(this.agent.agencyConfig.trustListPartnerCertificates)) {
+    // Parsed and checked at startup; read again only for the name of the entity
+    for (const certificateBase64 of this.agent.agencyConfig.trustListPartnerCertificates) {
+      const { subject } = X509Certificate.fromEncodedCertificate(certificateBase64).data
       entities.push(
-        this.entity(certificate.data.subject || 'Partner issuer CA', [
-          this.service('Partner issuer CA trust anchor', EU_TL_SERVICE_TYPE.eaa, certificate.toString('base64'), {
+        this.entity(subject || 'Partner issuer CA', [
+          this.service('Partner issuer CA trust anchor', EU_TL_SERVICE_TYPE.eaa, certificateBase64, {
             origin: 'partner',
           }),
         ]),
@@ -300,9 +310,10 @@ export class SchemeTrustListService {
   // ── Signer ─────────────────────────────────────────────────────────────────
 
   /**
-   * The service-wide list signer (global store): a service-root-signed leaf managed (provisioned,
-   * auto-renewed) by {@link ManagedCertificateService} under the global agent's root context. The
-   * backing record also carries the per-list LoTE sequence counters (preserved across renewals).
+   * The service-wide list signer (global store): a service-root-signed leaf with the trusted list signing usage,
+   * managed (provisioned, auto-renewed) by {@link ManagedCertificateService} under the global agent's root context.
+   * A stored signer certificate without that usage is replaced at the next use. The backing record also carries the
+   * per-list LoTE sequence counters (preserved across renewals and replacements).
    */
   private async ensureSigner(): Promise<{
     keyId: string
@@ -313,6 +324,7 @@ export class SchemeTrustListService {
     const managed = await this.managedCertificateService.ensureCertificate(this.agent.context, {
       recordType: SIGNER_RECORD_TYPE,
       commonName: SIGNER_COMMON_NAME,
+      extendedKeyUsages: [TSL_SIGNING_EXTENDED_KEY_USAGE],
       validityDays: SIGNER_VALIDITY_DAYS,
     })
     return {

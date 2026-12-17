@@ -16,7 +16,11 @@ import {
 } from '@credo-ts/openid4vc'
 import { v4 } from 'uuid'
 
+import { MDOC_VALIDITY_DAYS } from 'mdoc-issuer-ca/certificate-profiles'
+
 import { normalizeMdocNamespaces } from './mdoc-namespaces'
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000
 
 /**
  * Ids (absolute) of the verification methods of the document, in document order, that every one of `purposes`
@@ -191,10 +195,11 @@ export const createCredentialRequestToCredentialMapper =
       const holderKey = holderBinding.keys[0]?.jwk
       if (!holderKey) throw new Error('No holder key found for mdoc binding')
 
-      const validUntil = new Date()
-
-      // TODO: Implement actual validity period & VC refresh logic
-      validUntil.setFullYear(validUntil.getFullYear() + 1)
+      // Never after the DSC's notAfter: a verifier validates the chain at the time of presentation. The DSC is replaced
+      // while it still covers a full mdoc validity, so this caps only the mdocs of a DSC that ends with its IACA.
+      const validUntil = new Date(
+        Math.min(Date.now() + MDOC_VALIDITY_DAYS * MS_PER_DAY, issuerCertificate.data.notAfter.getTime()),
+      )
 
       return {
         type: 'credentials' as const,

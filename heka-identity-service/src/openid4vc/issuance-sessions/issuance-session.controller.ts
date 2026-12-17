@@ -50,6 +50,10 @@ export class OpenId4VcIssuanceSessionController {
   @ApiBadRequestResponse({ description: 'Bad Request' })
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
   @ApiUnprocessableEntityResponse({ description: 'Unprocessable Entity' })
+  @ApiConflictResponse({
+    description:
+      'An `x5c` SD-JWT VC offer of an issuer whose credential issuer identifier belongs to an issuer of another wallet',
+  })
   @Post('offer')
   @HttpCode(200)
   @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Issuer)

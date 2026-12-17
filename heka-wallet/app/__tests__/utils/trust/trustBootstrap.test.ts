@@ -2,12 +2,19 @@ jest.mock('@credo-ts/core', () => ({
   X509Certificate: {
     fromEncodedCertificate: jest.fn(() => ({
       publicJwk: { toJson: () => ({ kty: 'EC', crv: 'P-256', x: 'x', y: 'y' }) },
+      // the trusted list signing usage: the signer of every list here is a list signer
+      extendedKeyUsage: ['0.4.0.2231.3.0'],
     })),
   },
 }))
 
 import { TrustVerifyAgent } from '../../../src/utils/trust/loteTrustSource'
-import { bootstrapTrustAnchors, summarizeTrustBootstrap } from '../../../src/utils/trust/trustBootstrap'
+import {
+  awaitTrustRefreshBeforeOffer,
+  bootstrapTrustAnchors,
+  summarizeTrustBootstrap,
+  TRUST_REFRESH_REUSE_MS,
+} from '../../../src/utils/trust/trustBootstrap'
 import { trustAnchorStore } from '../../../src/utils/trust/trustAnchorStore'
 import { createTrustSourceCache, inMemoryTrustCacheStorage } from '../../../src/utils/trust/trustSourceCache'
 import { TrustSourceConfig } from '../../../src/utils/trust/trustSources'
@@ -135,6 +142,80 @@ describe('bootstrapTrustAnchors', () => {
 
     expect(result).toEqual({ loaded: [{ sourceId: 'eaa', ok: false, reason: 'no-pinned-signers' }], refresh: 'none' })
     expect(fetchImpl).not.toHaveBeenCalled()
+  })
+})
+
+describe('awaitTrustRefreshBeforeOffer', () => {
+  const settled = (startedAt: number) => ({ startedAt, done: Promise.resolve([]) })
+
+  test('without a recent refresh: refreshes and waits for it', async () => {
+    let finished = false
+    const refresh = jest.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      finished = true
+    })
+
+    expect(await awaitTrustRefreshBeforeOffer(undefined, refresh, { now: () => NOW })).toBe('refreshed')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(finished).toBe(true)
+
+    // a refresh that started a minute ago or longer is not recent
+    expect(await awaitTrustRefreshBeforeOffer(settled(NOW - TRUST_REFRESH_REUSE_MS), refresh, { now: () => NOW })).toBe(
+      'refreshed'
+    )
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
+  test('skipped within the minute: a refresh that started less than a minute ago is awaited, not repeated', async () => {
+    const refresh = jest.fn(async () => undefined)
+    let inFlightDone = false
+    const inFlight = {
+      startedAt: NOW - 10_000,
+      done: new Promise((resolve) => setTimeout(resolve, 10)).then(() => (inFlightDone = true)),
+    }
+
+    expect(await awaitTrustRefreshBeforeOffer(settled(NOW - 59_000), refresh, { now: () => NOW })).toBe('reused')
+    expect(await awaitTrustRefreshBeforeOffer(inFlight, refresh, { now: () => NOW })).toBe('reused')
+    expect(inFlightDone).toBe(true)
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  test('a refresh that hangs is given up at the bound, and the offer goes on', async () => {
+    const started = Date.now()
+
+    const outcome = await awaitTrustRefreshBeforeOffer(undefined, () => new Promise(() => undefined), {
+      timeoutMs: 30,
+    })
+
+    expect(outcome).toBe('timed-out')
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
+  test('the bound is the bootstrap bound of 3 s unless given', async () => {
+    jest.useFakeTimers()
+    try {
+      let outcome: string | undefined
+      void awaitTrustRefreshBeforeOffer(undefined, () => new Promise(() => undefined)).then((value) => {
+        outcome = value
+      })
+      await jest.advanceTimersByTimeAsync(2999)
+      expect(outcome).toBeUndefined()
+      await jest.advanceTimersByTimeAsync(1)
+      expect(outcome).toBe('timed-out')
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  test('a refresh that fails, or throws, does not fail the offer', async () => {
+    expect(await awaitTrustRefreshBeforeOffer(undefined, () => Promise.reject(new Error('network down')))).toBe(
+      'failed'
+    )
+    expect(
+      await awaitTrustRefreshBeforeOffer(undefined, () => {
+        throw new Error('not initialized')
+      })
+    ).toBe('failed')
   })
 })
 

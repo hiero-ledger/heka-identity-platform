@@ -1,4 +1,4 @@
-import { GenericRecordsApi, Kms, X509Certificate } from '@credo-ts/core'
+import { GenericRecordsApi, Kms, X509Certificate, X509ExtendedKeyUsage } from '@credo-ts/core'
 import { createMock } from '@golevelup/ts-vitest'
 
 import { Logger } from 'common/logger'
@@ -134,6 +134,37 @@ describe('ManagedCertificateService', () => {
     expect(existing.content).toMatchObject({ keyId: 'fresh-key', certificateBase64: 'LEAF_B64', issueID: 7 })
     expect(result.keyId).toBe('fresh-key')
     expect(result.record.id).toBe('rec-1')
+  })
+
+  test('a valid record whose certificate lacks a usage the spec asks for is renewed in place; one that has it is reused', async () => {
+    const LIST_SIGNING = '0.4.0.2231.3.0' as X509ExtendedKeyUsage
+    const existing = {
+      id: 'rec-1',
+      content: { keyId: 'old-key', certificateBase64: 'OLD_B64', rootCertificateBase64: 'R', notAfter: FUTURE, n: 3 },
+    }
+    records = [existing]
+    const withUsage = { ...profile, extendedKeyUsages: [LIST_SIGNING] }
+    vi.mocked(X509Certificate.fromEncodedCertificate).mockImplementation(
+      (encoded) =>
+        ({
+          ...buildCert(),
+          extendedKeyUsage: encoded === 'LEAF_B64' ? [LIST_SIGNING] : [],
+        }) as unknown as X509Certificate,
+    )
+
+    const renewed = await service.ensureCertificate(agentContext, withUsage)
+
+    expect(x509SignerService.issueServiceRootSignedCertificate).toHaveBeenCalledWith(
+      expect.objectContaining({ extendedKeyUsages: [LIST_SIGNING] }),
+    )
+    expect(mockSave).not.toHaveBeenCalled()
+    expect(existing.content).toMatchObject({ keyId: 'fresh-key', certificateBase64: 'LEAF_B64', n: 3 })
+    expect(renewed.keyId).toBe('fresh-key')
+
+    vi.mocked(x509SignerService.issueServiceRootSignedCertificate).mockClear()
+    const reused = await service.ensureCertificate(agentContext, withUsage)
+    expect(x509SignerService.issueServiceRootSignedCertificate).not.toHaveBeenCalled()
+    expect(reused.keyId).toBe('fresh-key')
   })
 
   test('an expired record is renewed too', async () => {

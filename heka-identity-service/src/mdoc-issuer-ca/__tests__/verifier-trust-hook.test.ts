@@ -63,7 +63,7 @@ describe("Verifier trust on Credo's `getTrustedIssuersForVerification` hook", ()
       {
         verifierTrustSources: [],
         verifierTrustRefreshSeconds: 86400,
-        trustListPartnerCertificates: (await createTestCertificate('Unrelated Partner CA')).base64,
+        trustListPartnerCertificates: [(await createTestCertificate('Unrelated Partner CA')).base64],
         euPidCredentialTypes: ['eu.europa.ec.eudi.pid.1', PID_VCT],
         mdocIssuerProfile: 'mdl',
         mdocIssuerCountry: 'US',

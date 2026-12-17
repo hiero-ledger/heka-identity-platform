@@ -104,7 +104,14 @@ export interface CertificateProfile {
 // --- Shipped profiles -------------------------------------------------------------------------------
 
 export const DEFAULT_IACA_VALIDITY_DAYS = 365 * 5 // conservative default; the ISO 18013-5 / AAMVA cap is below
-const DSC_VALIDITY_DAYS = 457 // ISO 18013-5 maximum DSC lifetime; no ETSI cap (see header)
+/** ISO 18013-5 maximum DSC lifetime; no ETSI cap (see header). An IACA lives at least this long. */
+export const DSC_VALIDITY_DAYS = 457
+
+/**
+ * Validity of an issued mdoc. A verifier validates the DSC in the MSO `x5chain` at the time of presentation, so a DSC
+ * signs mdocs only while it has at least this long left; earlier DSCs stay in the mdocs they signed.
+ */
+export const MDOC_VALIDITY_DAYS = 365
 
 /** ISO 18013-5 Annex B / AAMVA: an IACA certificate is valid for at most 9 years (no ETSI cap, see header). */
 export const IACA_MAX_VALIDITY_DAYS = 365 * 9

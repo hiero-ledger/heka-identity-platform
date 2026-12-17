@@ -8,7 +8,8 @@ import { TrustRole, TrustSourceConfig } from './trustSources'
 /**
  * Generic loader for one configured trust source: an **ETSI TS 119 602 List of Trusted Entities** (LoTE), published
  * as a compact JAdES signature (a compact JWS with the signer chain in `x5c`). Fetch → verify (chain pinned to the
- * source's signer certificates, signature with the signer leaf's key) → validate the list with `@owf/eudi-lote` →
+ * source's signer certificates, a leaf that is pinned itself or carries the trusted list signing usage, signature
+ * with the signer leaf's key) → validate the list with `@owf/eudi-lote` →
  * extract the anchors of the source's role → optionally follow the list's in-spec pointers one level → replace the
  * source's slice of the store, which ends at the `NextUpdate` of the lists it came from.
  * Best-effort and total: never throws; a failed source keeps its previously-trusted slice until that slice ends.
@@ -149,6 +150,20 @@ function base64UrlToString(input: string): string {
 const isListSignatureAlgorithm = (alg: unknown): alg is ListSignatureAlgorithm =>
   LIST_SIGNATURE_ALGORITHMS.some((algorithm) => algorithm === alg)
 
+/** ETSI TS 119 612's extended key usage for trusted list signing, `id-tsl-kp-tslSigning`. */
+const TSL_SIGNING_EXTENDED_KEY_USAGE = '0.4.0.2231.3.0'
+
+/**
+ * Whether the leaf of a list's chain may sign a list: it is one of the source's pinned certificates itself, or it
+ * carries the trusted list signing usage. A CA that a source pins can issue other certificates than list signers
+ * (Heka's service root issues every tenant's SD-JWT VC issuer certificate and every request signer), and the
+ * issuer-signed part of a credential is a compact JWS that can carry a list.
+ */
+const isListSigner = (leaf: X509Certificate, pinnedSigners: string[]): boolean =>
+  // Credo's enum of extended key usages lacks this OID; the getter returns every OID as it is in the certificate
+  (leaf.extendedKeyUsage as readonly string[]).includes(TSL_SIGNING_EXTENDED_KEY_USAGE) ||
+  pinnedSigners.some((pinned) => leaf.equal(X509Certificate.fromEncodedCertificate(pinned)))
+
 /** A service counts when it has no `ServiceStatus`, or one that ends in `/granted` or `/notified`. */
 const isActive = (status: string | undefined): boolean =>
   status === undefined || status.endsWith('/granted') || status.endsWith('/notified')
@@ -270,11 +285,12 @@ export async function verifySignedLote(
     }
     const certificateChain = x5c as string[]
 
-    // 1) The list signer must chain to one of the source's pinned certificates.
+    // 1) The list signer must chain to one of the source's pinned certificates, and be a list signer.
     await agent.x509.validateCertificateChain({ certificateChain, trustedCertificates: pinnedSigners })
+    const signerLeaf = X509Certificate.fromEncodedCertificate(certificateChain[0])
+    if (!isListSigner(signerLeaf, pinnedSigners)) return { ok: false, reason: 'not-a-list-signer' }
 
     // 2) The list signature must verify with the signer leaf key over the JWS signing input.
-    const signerLeaf = X509Certificate.fromEncodedCertificate(certificateChain[0])
     const { verified } = await agent.kms.verify({
       key: { publicJwk: signerLeaf.publicJwk.toJson() },
       algorithm: header.alg,

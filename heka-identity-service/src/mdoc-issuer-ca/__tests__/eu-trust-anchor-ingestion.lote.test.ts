@@ -410,7 +410,7 @@ describe('EuTrustAnchorIngestionService: Lists of Trusted Entities (ETSI TS 119 
     beforeAll(async () => {
       agent = await startInMemoryAgent({
         trustListSchemeOperator: 'Heka',
-        trustListPartnerCertificates: other,
+        trustListPartnerCertificates: [other],
         trustListPointers: [],
       })
       iaca = (await createTestCertificate('Tenant IACA')).base64

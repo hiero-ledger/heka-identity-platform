@@ -1,4 +1,5 @@
 import { createMock } from '@golevelup/ts-vitest'
+import { ConflictException } from '@nestjs/common'
 
 import { Agent } from 'common/agent'
 import { Logger } from 'common/logger'
@@ -18,7 +19,7 @@ describe('SdJwtVcIssuerService', () => {
   const leaf = { keyId: 'sdjwt-key', toString: () => 'LEAF-B64', data: { notAfter: new Date('2031-01-01T00:00:00Z') } }
   const managed = { keyId: 'sdjwt-key', certificate: leaf, root: {}, chain: [leaf], record: { id: 'rec-1' } }
 
-  const buildService = (mirrored: { certificateBase64: string; issuerUrl: string }[] = []) => {
+  const buildService = (mirrored: { tenantContextId: string; certificateBase64: string; issuerUrl: string }[] = []) => {
     const genericRecords = {
       findAllByQuery: vi.fn().mockResolvedValue(mirrored.map((content) => ({ content }))),
       save: vi.fn(),
@@ -63,19 +64,42 @@ describe('SdJwtVcIssuerService', () => {
   })
 
   test('does not rewrite the registry mirror when the mirrored certificate is unchanged', async () => {
-    const { service, genericRecords } = buildService([{ certificateBase64: 'LEAF-B64', issuerUrl: ISSUER_URL }])
+    const { service, genericRecords } = buildService([
+      { tenantContextId: 'tenant-1', certificateBase64: 'LEAF-B64', issuerUrl: ISSUER_URL },
+    ])
     await service.loadIssuerCertificateChain(agentContext, ISSUER_URL)
     expect(genericRecords.save).not.toHaveBeenCalled()
     expect(genericRecords.update).not.toHaveBeenCalled()
   })
 
   test('replaces the mirrored certificate of the issuer after a renewal', async () => {
-    const { service, genericRecords } = buildService([{ certificateBase64: 'OLD-LEAF-B64', issuerUrl: ISSUER_URL }])
+    const { service, genericRecords } = buildService([
+      { tenantContextId: 'tenant-1', certificateBase64: 'OLD-LEAF-B64', issuerUrl: ISSUER_URL },
+    ])
     await service.loadIssuerCertificateChain(agentContext, ISSUER_URL)
     expect(genericRecords.save).not.toHaveBeenCalled()
     expect(genericRecords.update).toHaveBeenCalledWith({
       content: expect.objectContaining({ certificateBase64: 'LEAF-B64', issuerUrl: ISSUER_URL }),
     })
+  })
+
+  test('refuses with 409 an issuer URL that another tenant holds, before any certificate', async () => {
+    const { service, genericRecords } = buildService([
+      { tenantContextId: 'tenant-2', certificateBase64: 'OTHER-LEAF-B64', issuerUrl: ISSUER_URL },
+    ])
+
+    const load = service.loadIssuerCertificateChain(agentContext, ISSUER_URL)
+
+    await expect(load).rejects.toThrow(ConflictException)
+    await expect(load).rejects.toThrow(
+      `The credential issuer identifier ${ISSUER_URL} belongs to an issuer of another wallet`,
+    )
+    expect(genericRecords.findAllByQuery).toHaveBeenCalledWith({
+      recordType: SDJWT_ISSUER_REGISTRY_RECORD_TYPE,
+      issuerUrl: ISSUER_URL,
+    })
+    expect(managedCertificateService.ensureCertificate).not.toHaveBeenCalled()
+    expect(genericRecords.save).not.toHaveBeenCalled()
   })
 })
 
@@ -115,6 +139,12 @@ describe('SdJwtVcIssuerService: the issuer certificate and `iss`', () => {
     expect(certificateChain[0].issuer).not.toBe(certificateChain[0].subject)
   })
 
+  test('the leaf does not carry the trusted list signing usage, which only the list signer has', async () => {
+    const { certificateChain } = await service.loadIssuerCertificateChain(agent.context, ISSUER_URL)
+
+    expect(certificateChain[0].extendedKeyUsage).not.toContain('0.4.0.2231.3.0')
+  })
+
   test('two issuers of one wallet get different leaves, each mirrored to the registry', async () => {
     const first = await service.loadIssuerCertificateChain(agent.context, ISSUER_URL)
     const second = await service.loadIssuerCertificateChain(agent.context, OTHER_ISSUER_URL)
@@ -136,6 +166,32 @@ describe('SdJwtVcIssuerService: the issuer certificate and `iss`', () => {
         ])
         .sort(),
     )
+  })
+
+  test('concurrent first calls for an issuer leave one registry entry', async () => {
+    const issuerUrl = 'https://heka.example/oid4vci/issuer-concurrent'
+
+    const results = await Promise.all([1, 2, 3].map(() => service.loadIssuerCertificateChain(agent.context, issuerUrl)))
+
+    const entries = (await readSdJwtIssuerRegistry(agent)).filter((entry) => entry.issuerUrl === issuerUrl)
+    expect(entries).toHaveLength(1)
+    expect(new Set(results.map(({ certificateChain }) => certificateChain[0].toString('base64')))).toEqual(
+      new Set([entries[0].certificateBase64]),
+    )
+  })
+
+  test('an issuer URL that another tenant holds is refused, and no certificate is issued for it', async () => {
+    const issuerUrl = 'https://heka.example/oid4vci/shared-issuer-id'
+    await agent.genericRecords.save({
+      content: { tenantContextId: 'another-tenant', issuerUrl, certificateBase64: 'OTHER', notAfter: '2031-01-01Z' },
+      tags: { recordType: SDJWT_ISSUER_REGISTRY_RECORD_TYPE, tenantContextId: 'another-tenant', issuerUrl },
+    })
+
+    await expect(service.loadIssuerCertificateChain(agent.context, issuerUrl)).rejects.toThrow(ConflictException)
+
+    expect(await agent.genericRecords.findAllByQuery({ recordType: 'sdjwt-vc-issuer', issuerUrl })).toEqual([])
+    const entries = (await readSdJwtIssuerRegistry(agent)).filter((entry) => entry.issuerUrl === issuerUrl)
+    expect(entries.map((entry) => entry.tenantContextId)).toEqual(['another-tenant'])
   })
 
   test('Credo signs with the returned `iss` and verifies the credential against the service root', async () => {

@@ -64,7 +64,12 @@ import {
   TrustSourceRefreshResult,
   TrustVerifyAgent,
 } from './trust/loteTrustSource'
-import { bootstrapTrustAnchors, TrustBootstrapResult } from './trust/trustBootstrap'
+import {
+  awaitTrustRefreshBeforeOffer,
+  bootstrapTrustAnchors,
+  TrustBootstrapResult,
+  TrustRefreshRun,
+} from './trust/trustBootstrap'
 import { composeTrustedCertificates } from './trust/trustComposition'
 import { loadTrustConfiguration } from './trust/trustConfiguration'
 import { createTrustSourceCache } from './trust/trustSourceCache'
@@ -252,6 +257,9 @@ export async function createAgent({ walletSecret, indyLedgers, indyBesuConfig }:
   })
 }
 
+// The latest refresh of this runtime, at start, daily or before an offer: one before an offer reuses a recent one.
+let latestTrustRefresh: TrustRefreshRun | undefined
+
 /**
  * Fetch + verify every configured trust source ({@link TRUST_SOURCES}) and refresh the anchors that
  * `trustedCertificatesForVerification` then trusts. Best-effort: returns one result per source rather
@@ -262,7 +270,20 @@ export async function createAgent({ walletSecret, indyLedgers, indyBesuConfig }:
 export async function refreshWalletTrustSources(agent: HekaWalletAgent): Promise<TrustSourceRefreshResult[]> {
   // The concrete agent satisfies the loose structural TrustVerifyAgent at runtime; the cast bridges the
   // strict Credo KMS/X509 option types to the decoupled (test-friendly) interface.
-  return refreshTrustSources(agent as unknown as TrustVerifyAgent, TRUST_SOURCES, { cache: trustSourceCache })
+  const done = refreshTrustSources(agent as unknown as TrustVerifyAgent, TRUST_SOURCES, { cache: trustSourceCache })
+  latestTrustRefresh = { startedAt: Date.now(), done }
+  return done
+}
+
+/**
+ * Refresh the trust sources before the credentials of an offer are requested, unless a refresh started within the last
+ * minute (see `awaitTrustRefreshBeforeOffer`): bounded to 3 s, and it never fails the offer.
+ */
+export async function refreshWalletTrustBeforeOffer(agent: HekaWalletAgent): Promise<void> {
+  const outcome = await awaitTrustRefreshBeforeOffer(latestTrustRefresh, () => refreshWalletTrustSources(agent))
+  if (outcome === 'timed-out' || outcome === 'failed') {
+    agent.config.logger.warn(`Trust sources not refreshed before the credential request (${outcome}); going on`)
+  }
 }
 
 /** How often the main runtime refreshes the trust sources while the app runs, after the refresh at start. */

@@ -1,4 +1,4 @@
-import type { AgentContext, GenericRecord } from '@credo-ts/core'
+import type { AgentContext, GenericRecord, X509ExtendedKeyUsage } from '@credo-ts/core'
 
 import { GenericRecordsApi, Kms, X509Certificate } from '@credo-ts/core'
 import { Injectable } from '@nestjs/common'
@@ -25,6 +25,11 @@ export interface ManagedCertificateSpec {
   sanDnsName?: string
   /** Optional URI SAN: an SD-JWT VC issuer leaf carries the credentials' `iss` here. */
   sanUri?: string
+  /**
+   * Extended key usages (OIDs) the certificate must carry. A stored certificate without every one of them is
+   * replaced at the next use, as at a renewal.
+   */
+  extendedKeyUsages?: X509ExtendedKeyUsage[]
   /** Certificate validity. Default: `X509SignerService`'s default (365 days). */
   validityDays?: number
   /** Renew this long before `notAfter`. Default: 30 days. */
@@ -110,11 +115,21 @@ export class ManagedCertificateService {
     if (existing) {
       const content = existing.content as unknown as ManagedCertificateContent
       const renewBeforeMs = profile.renewBeforeMs ?? DEFAULT_RENEW_BEFORE_MS
-      if (new Date(content.notAfter).getTime() - Date.now() > renewBeforeMs) {
+      if (
+        new Date(content.notAfter).getTime() - Date.now() > renewBeforeMs &&
+        this.carriesExtendedKeyUsages(content, profile)
+      ) {
         return this.toManagedCertificate(existing, content)
       }
     }
     return this.issueOrRenew(agentContext, profile, existing)
+  }
+
+  private carriesExtendedKeyUsages(content: ManagedCertificateContent, profile: ManagedCertificateSpec): boolean {
+    const required = profile.extendedKeyUsages ?? []
+    if (required.length === 0) return true
+    const usages = X509Certificate.fromEncodedCertificate(content.certificateBase64).extendedKeyUsage
+    return required.every((usage) => usages.includes(usage))
   }
 
   private async issueOrRenew(
@@ -131,6 +146,7 @@ export class ManagedCertificateService {
       commonName: profile.commonName,
       sanDnsName: profile.sanDnsName,
       sanUri: profile.sanUri,
+      ...(profile.extendedKeyUsages ? { extendedKeyUsages: profile.extendedKeyUsages } : {}),
       ...(profile.validityDays !== undefined ? { validityDays: profile.validityDays } : {}),
     })
 

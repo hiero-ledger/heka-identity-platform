@@ -334,6 +334,35 @@ describe('agent config — startup validation', () => {
       }
     })
 
+    it('VERIFIER_TRUST_REFRESH_SECONDS is at most 2147483, the longest delay of a Node.js timer, and says so', () => {
+      process.env.VERIFIER_TRUST_REFRESH_SECONDS = '2147483'
+      expect(agentConfig().verifierTrustRefreshSeconds).toBe(2147483)
+
+      process.env.VERIFIER_TRUST_REFRESH_SECONDS = '2147484'
+      expect(() => agentConfig()).toThrow('VERIFIER_TRUST_REFRESH_SECONDS is at most 2147483')
+    })
+
+    it('TRUST_LIST_PARTNER_CERTIFICATES is parsed at startup whichever sources are on: base64 DER, or a refusal', async () => {
+      const [partnerA, partnerB] = (
+        await Promise.all([createTestCertificate('Partner A'), createTestCertificate('Partner B')])
+      ).map((certificate) => certificate.base64)
+      const pem = `-----BEGIN CERTIFICATE-----\n${partnerB.match(/.{1,64}/g)?.join('\n')}\n-----END CERTIFICATE-----`
+
+      process.env.VERIFIER_TRUST_SOURCES = 'registry'
+      process.env.TRUST_LIST_PARTNER_CERTIFICATES = partnerA
+      expect(agentConfig().trustListPartnerCertificates).toEqual([partnerA])
+      process.env.TRUST_LIST_PARTNER_CERTIFICATES = pem
+      expect(agentConfig().trustListPartnerCertificates).toEqual([partnerB])
+
+      for (const sources of ['registry', 'registry,config']) {
+        process.env.VERIFIER_TRUST_SOURCES = sources
+        process.env.TRUST_LIST_PARTNER_CERTIFICATES = `${partnerA},bm90IGEgY2VydGlmaWNhdGU=`
+        expect(() => agentConfig()).toThrow(
+          'TRUST_LIST_PARTNER_CERTIFICATES holds a value that is not an X.509 certificate',
+        )
+      }
+    })
+
     it('refuses an unknown source', () => {
       process.env.VERIFIER_TRUST_SOURCES = 'registry,vical'
       expect(() => agentConfig()).toThrow(/VERIFIER_TRUST_SOURCES contains an unknown source 'vical'/)

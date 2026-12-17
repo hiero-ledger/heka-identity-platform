@@ -10,7 +10,7 @@ import {
 } from '@credo-ts/openid4vc'
 import { useCallback } from 'react'
 
-import { useHekaAgent } from '../utils/agent'
+import { refreshWalletTrustBeforeOffer, useHekaAgent } from '../utils/agent'
 
 import { extractOpenId4VcCredentialMetadata, setOpenId4VcCredentialMetadata } from './metadata'
 import { resolvePresentationRequest, acceptPresentationRequest } from './openid4vc'
@@ -182,6 +182,9 @@ export const useOpenIdHandlers = () => {
           `Credential configuration '${credentialConfigurationIdToRequest}' uses unsupported format '${offeredCredentialsToRequest[credentialConfigurationIdToRequest].format}'. Supported formats: ${WALLET_SUPPORTED_CREDENTIAL_FORMATS.join(', ')}. Offered credentials: ${offeredCredentialDescriptions}`
         )
       }
+
+      // Credo verifies the credentials it receives: an issuer that joined a trust list since the last refresh must be known
+      await refreshWalletTrustBeforeOffer(agent)
 
       const { credentials } = await agent.openid4vc.holder.requestCredentials({
         resolvedCredentialOffer,

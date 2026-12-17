@@ -1,7 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator'
 
-import { DEFAULT_IACA_VALIDITY_DAYS, IACA_MAX_VALIDITY_DAYS, PROFILE_NAMES, ProfileName } from '../certificate-profiles'
+import {
+  DEFAULT_IACA_VALIDITY_DAYS,
+  DSC_VALIDITY_DAYS,
+  IACA_MAX_VALIDITY_DAYS,
+  PROFILE_NAMES,
+  ProfileName,
+} from '../certificate-profiles'
 import { MdocDsc, MdocIaca } from '../mdoc-issuer-ca.types'
 
 /** Dotted-decimal OID, e.g. `1.3.6.1.4.1.99999.1.1` (EN 319 412-2 §4.3.3 certificate-policy identifier). */
@@ -41,13 +47,13 @@ export class ProvisionIacaDto {
 
   @ApiPropertyOptional({
     default: DEFAULT_IACA_VALIDITY_DAYS,
-    minimum: 1,
+    minimum: DSC_VALIDITY_DAYS,
     maximum: IACA_MAX_VALIDITY_DAYS,
-    description: `IACA validity in whole days, 1..${IACA_MAX_VALIDITY_DAYS} (ISO 18013-5 / AAMVA cap of 9 years).`,
+    description: `IACA validity in whole days, from one DSC lifetime (${DSC_VALIDITY_DAYS}) to ${IACA_MAX_VALIDITY_DAYS} (ISO 18013-5 / AAMVA cap of 9 years).`,
   })
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(DSC_VALIDITY_DAYS)
   @Max(IACA_MAX_VALIDITY_DAYS)
   public validityDays?: number
 

@@ -12,6 +12,7 @@ import {
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -42,13 +43,20 @@ export class MdocIssuerCaController {
   }
 
   /**
-   * Provision the tenant's mdoc issuer: a self-signed IACA (idempotent) and a current DSC. Usually
-   * done automatically during prepare-wallet; this endpoint is the explicit alternative.
+   * Provision the tenant's mdoc issuer: a self-signed IACA and a current DSC. Usually done during prepare-wallet,
+   * with the service defaults; this endpoint is the explicit alternative, and the only way to name other values.
    */
-  @ApiOperation({ summary: 'Provision the tenant mdoc issuer (IACA + current DSC)' })
+  @ApiOperation({
+    summary: 'Provision the tenant mdoc issuer (IACA + current DSC)',
+    description:
+      'The values of the body apply when the issuer is first provisioned. `POST /prepare-wallet` provisions it with ' +
+      'the service defaults. An issuer cannot be replaced: once the tenant has one, an empty body, or a body whose ' +
+      'every value equals what the issuer has, returns it, and a body that names another value is refused with 409.',
+  })
   @ApiOkResponse({ description: 'The mdoc issuer (IACA + DSCs)', type: MdocIssuerDto })
   @ApiBadRequestResponse({ description: 'Bad Request' })
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
+  @ApiConflictResponse({ description: 'The tenant has an mdoc issuer with other values; an issuer cannot be changed' })
   @Post()
   @HttpCode(HttpStatus.OK)
   @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Issuer)

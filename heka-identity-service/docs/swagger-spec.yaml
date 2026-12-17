@@ -1377,6 +1377,9 @@ paths:
           description: Bad Request
         "401":
           description: Unauthorized
+        "409":
+          description: An `x5c` SD-JWT VC offer of an issuer whose credential issuer
+            identifier belongs to an issuer of another wallet
         "422":
           description: Unprocessable Entity
       security: &a33
@@ -2320,6 +2323,11 @@ paths:
       tags: *a53
   /mdoc-issuers:
     post:
+      description: "The values of the body apply when the issuer is first provisioned.
+        `POST /prepare-wallet` provisions it with the service defaults. An
+        issuer cannot be replaced: once the tenant has one, an empty body, or a
+        body whose every value equals what the issuer has, returns it, and a
+        body that names another value is refused with 409."
       operationId: MdocIssuerCaController_provision
       parameters: []
       requestBody:
@@ -2339,6 +2347,9 @@ paths:
           description: Bad Request
         "401":
           description: Unauthorized
+        "409":
+          description: The tenant has an mdoc issuer with other values; an issuer cannot
+            be changed
       security: &a54
         - bearer: []
       summary: Provision the tenant mdoc issuer (IACA + current DSC)
@@ -5025,8 +5036,8 @@ components:
             service as its SAN dNSName.
         makeDefault:
           type: boolean
-          default: true
-          description: Mark as the default for its clientIdPrefix.
+          description: Mark as the default for its clientIdPrefix. Unset, the signer
+            becomes the default only when its clientIdPrefix has none.
         validityDays:
           type: number
           default: 365
@@ -5116,10 +5127,10 @@ components:
         validityDays:
           type: number
           default: 1825
-          minimum: 1
+          minimum: 457
           maximum: 3285
-          description: IACA validity in whole days, 1..3285 (ISO 18013-5 / AAMVA cap of 9
-            years).
+          description: IACA validity in whole days, from one DSC lifetime (457) to 3285
+            (ISO 18013-5 / AAMVA cap of 9 years).
         profile:
           type: string
           enum:

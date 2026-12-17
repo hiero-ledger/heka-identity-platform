@@ -17,6 +17,8 @@ import { HEKA_LOTE, SchemeTrustListService } from '../scheme-trust-list.service'
 const EAA_SERVICE_TYPE = 'http://uri.etsi.org/TrstSvc/Svctype/EAA'
 /** The TS 119 612 (clause 5.5.4) status of a granted service. */
 const GRANTED_STATUS = 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted'
+/** ETSI TS 119 612's `id-tsl-kp-tslSigning`. */
+const TSL_SIGNING_OID = '0.4.0.2231.3.0'
 
 type Service = {
   ServiceInformation: {
@@ -88,13 +90,13 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     options: {
       iacas?: IacaEntry[]
       sdJwtIssuers?: SdJwtIssuerEntry[]
-      partnerCertificates?: string
+      partnerCertificates?: string[]
       pointers?: { location: string; signerCertificates: string[] }[]
     } = {},
   ) => {
     const agent = await startInMemoryAgent({
       trustListSchemeOperator: 'Heka',
-      trustListPartnerCertificates: options.partnerCertificates ?? '',
+      trustListPartnerCertificates: options.partnerCertificates ?? [],
       trustListPointers: options.pointers ?? [],
     })
     agents.push(agent)
@@ -144,6 +146,8 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     const leaf = X509Certificate.fromEncodedCertificate((header.x5c as string[])[0])
     expect(leaf.subject).toBe('CN=Heka Scheme Trust List Signer')
     expect(leaf.issuer).toBe(root.subject) // not self-signed: the service root issued it
+    // what tells the list signer apart from the other certificates under the root
+    expect(leaf.extendedKeyUsage).toEqual([TSL_SIGNING_OID])
     await expect(
       agent.x509.validateCertificateChain({
         certificateChain: [leaf.toString('base64')],
@@ -181,7 +185,7 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
         { tenantContextId: 'tenant-a', certificateBase64: sdJwtA, issuerUrl: 'https://heka.example/oid4vci/issuer-1' },
         { tenantContextId: 'tenant-a', certificateBase64: sdJwtA2, issuerUrl: 'https://heka.example/oid4vci/issuer-2' },
       ],
-      partnerCertificates: partner,
+      partnerCertificates: [partner],
     })
     const jws = await service.getList('eaa-providers')
 
@@ -276,6 +280,31 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     expect(second).not.toBe(first)
     expect(decodePayload(second).LoTE.ListAndSchemeInformation.LoTESequenceNumber).toBe(2)
     expect(new Set(certsOf(second))).toEqual(new Set([iacaA, iacaB]))
+  })
+
+  test('a stored list signer without the trusted list signing usage is replaced, and the sequence numbers continue', async () => {
+    const { agent, service } = await build()
+    // A signer record as a signer without the usage leaves it, with the counters of lists it has signed
+    const managed = new ManagedCertificateService(new X509SignerService(agent), createMock<Logger>())
+    const stored = await managed.ensureCertificate(agent.context, {
+      recordType: 'scheme-trust-list-signer',
+      commonName: 'Heka Scheme Trust List Signer',
+    })
+    expect(stored.certificate.extendedKeyUsage).toEqual([])
+    stored.record.content = { ...stored.record.content, loteSequenceNumbers: { 'eaa-providers': 41 } }
+    await agent.genericRecords.update(stored.record)
+
+    const jws = await service.getList('eaa-providers')
+
+    const leaf = X509Certificate.fromEncodedCertificate((decodeHeader(jws).x5c as string[])[0])
+    expect(leaf.extendedKeyUsage).toEqual([TSL_SIGNING_OID])
+    expect(leaf.equal(stored.certificate)).toBe(false)
+    expect(decodePayload(jws).LoTE.ListAndSchemeInformation.LoTESequenceNumber).toBe(42)
+    const records = await agent.genericRecords.findAllByQuery({ recordType: 'scheme-trust-list-signer' })
+    expect(records.map((record) => record.id)).toEqual([stored.record.id])
+    expect(decodePayload(await service.getList('wrpac-providers')).LoTE.ListAndSchemeInformation).toMatchObject({
+      LoTESequenceNumber: 1,
+    })
   })
 
   test('re-signs an unchanged list a day after its issue, so a served list has six days or more before its NextUpdate', async () => {

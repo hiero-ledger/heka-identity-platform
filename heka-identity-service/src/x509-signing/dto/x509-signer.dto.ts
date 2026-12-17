@@ -18,7 +18,10 @@ export class ProvisionX509SignerDto {
   @IsIn(X509_CLIENT_ID_PREFIXES)
   public clientIdPrefix?: X509ClientIdPrefix
 
-  @ApiPropertyOptional({ default: true, description: 'Mark as the default for its clientIdPrefix.' })
+  @ApiPropertyOptional({
+    description:
+      'Mark as the default for its clientIdPrefix. Unset, the signer becomes the default only when its clientIdPrefix has none.',
+  })
   @IsOptional()
   @IsBoolean()
   public makeDefault?: boolean

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { GenericRecordsApi, Kms, X509Api, X509Certificate, X509ExtendedKeyUsage, X509KeyUsage } from '@credo-ts/core'
 import { createMock } from '@golevelup/ts-vitest'
-import { BadRequestException } from '@nestjs/common'
+import { BadRequestException, ConflictException } from '@nestjs/common'
 
 import { Agent } from 'common/agent'
 
@@ -18,6 +18,7 @@ vi.mock('../eu-certificate-builder', () => ({
 }))
 
 const POLICY_OID = '1.3.6.1.4.1.99999.2'
+const DAY_MS = 24 * 60 * 60 * 1000
 
 describe('MdocIssuerCaService', () => {
   let service: MdocIssuerCaService
@@ -171,9 +172,19 @@ describe('MdocIssuerCaService', () => {
       expect(certOpts.issuer).toMatchObject({ commonName: 'Acme IACA', countryName: 'DE', organizationalUnit: 'Acme' })
     })
 
-    test.each([0, -1, 1.5, 365 * 9 + 1])('rejects validityDays %p before minting anything', async (validityDays) => {
-      await expect(service.provisionIaca(agentContext, { validityDays })).rejects.toThrow(BadRequestException)
-      expect(mockCreateKey).not.toHaveBeenCalled()
+    test.each([0, -1, 1.5, 456, 365 * 9 + 1])(
+      'rejects validityDays %p before minting anything',
+      async (validityDays) => {
+        await expect(service.provisionIaca(agentContext, { validityDays })).rejects.toThrow(BadRequestException)
+        expect(mockCreateKey).not.toHaveBeenCalled()
+      },
+    )
+
+    test('accepts one DSC lifetime, 457 days, as the shortest IACA', async () => {
+      mockCreateCertificate.mockResolvedValue(buildCert())
+      await service.provisionIaca(agentContext, { validityDays: 457 })
+      const { validity } = mockCreateCertificate.mock.calls[0][0] as { validity: { notBefore: Date; notAfter: Date } }
+      expect(validity.notAfter.getTime() - Date.now()).toBeGreaterThan(456 * DAY_MS)
     })
 
     test('accepts the ISO 18013-5 / AAMVA maximum of 9 years', async () => {
@@ -192,6 +203,76 @@ describe('MdocIssuerCaService', () => {
       expect(mockCreateCertificate).not.toHaveBeenCalled()
       expect(iaca).toMatchObject({ id: 'iaca-rec', keyId: 'iaca-key' })
     })
+
+    describe('with an existing IACA', () => {
+      // provisioned for 1826 days: 2026-01-01 to 2031-01-01
+      beforeEach(() => {
+        iacaRecords = [{ id: 'iaca-rec', content: iacaContent({ profile: 'mdl-us' }) }]
+      })
+
+      test('returns it for a body whose every named value equals its own, `mdl` naming `mdl-us`', async () => {
+        const iaca = await service.provisionIaca(agentContext, {
+          commonName: 'Heka mDL IACA',
+          country: 'US',
+          authorityName: 'Heka',
+          docType: 'org.iso.18013.5.1.mDL',
+          validityDays: 1826,
+          profile: 'mdl',
+        })
+
+        expect(iaca).toMatchObject({ id: 'iaca-rec' })
+        expect(mockCreateKey).not.toHaveBeenCalled()
+      })
+
+      test('a null value names nothing', async () => {
+        const options = { country: null, docType: null } as unknown as Record<string, unknown>
+        await expect(service.provisionIaca(agentContext, options)).resolves.toMatchObject({ id: 'iaca-rec' })
+      })
+
+      test.each([
+        ['profile', { profile: 'eudi-eaa' }, "its profile is 'mdl-us' (the request names 'eudi-eaa')"],
+        ['validityDays', { validityDays: 900 }, "its validityDays is '1826' (the request names '900')"],
+        ['docType', { docType: 'eu.europa.ec.eudi.pid.1' }, "its docType is 'org.iso.18013.5.1.mDL'"],
+      ])('refuses a different %s with 409, saying what the issuer has', async (_label, options, message) => {
+        const provision = service.provisionIaca(agentContext, options)
+
+        await expect(provision).rejects.toThrow(ConflictException)
+        await expect(provision).rejects.toThrow(message)
+        await expect(provision).rejects.toThrow("an issuer can't be changed")
+        expect(mockCreateKey).not.toHaveBeenCalled()
+      })
+
+      test('a value it has none of, or one that cannot be compared, counts as different', async () => {
+        await expect(
+          service.provisionIaca(agentContext, { organizationIdentifier: 'VATDE-0123456789' }),
+        ).rejects.toThrow("its organizationIdentifier is not known (the request names 'VATDE-0123456789')")
+
+        // a record whose validity is no whole number of days after its creation
+        iacaRecords = [{ id: 'iaca-rec', content: iacaContent({ createdAt: '2026-01-01T00:00:01.000Z' }) }]
+        await expect(service.provisionIaca(agentContext, { validityDays: 1826 })).rejects.toThrow(ConflictException)
+        // an unknown profile name
+        await expect(service.provisionIaca(agentContext, { profile: 'mdl-xx' })).rejects.toThrow(ConflictException)
+      })
+    })
+
+    test('concurrent first provisions of a tenant create one IACA', async () => {
+      mockCreateCertificate.mockResolvedValue(buildCert())
+      // a key store as slow as a real one, so that both calls look before either saves
+      mockCreateKey.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return { keyId: 'iaca-key', publicJwk: { kty: 'EC', crv: 'P-256' } }
+      })
+
+      const [first, second] = await Promise.all([
+        service.provisionIaca(agentContext),
+        service.provisionIaca(agentContext),
+      ])
+
+      expect(mockCreateKey).toHaveBeenCalledTimes(1)
+      expect(iacaRecords).toHaveLength(1)
+      expect(mockGlobalSave).toHaveBeenCalledTimes(1)
+      expect(second.keyId).toBe(first.keyId)
+    })
   })
 
   describe('issueDsc', () => {
@@ -204,6 +285,38 @@ describe('MdocIssuerCaService', () => {
 
     test('throws 400 when no IACA is provisioned (no silent mint)', async () => {
       await expect(service.issueDsc(agentContext)).rejects.toThrow(BadRequestException)
+      expect(mockCreateCertificate).not.toHaveBeenCalled()
+    })
+
+    test("a DSC never ends after its IACA's notAfter", async () => {
+      const iacaNotAfter = new Date(Date.now() + 200 * DAY_MS).toISOString()
+      iacaRecords = [{ id: 'iaca-rec', content: iacaContent({ notAfter: iacaNotAfter }) }]
+      mockCreateCertificate.mockResolvedValue(buildCert())
+
+      const dsc = await service.issueDsc(agentContext)
+
+      const { validity } = mockCreateCertificate.mock.calls[0][0] as { validity: { notAfter: Date } }
+      expect(validity.notAfter.toISOString()).toBe(iacaNotAfter)
+      expect(dsc.notAfter).toBe(iacaNotAfter)
+    })
+
+    test('a DSC is issued for its full lifetime under an IACA that outlives it', async () => {
+      iacaRecords = [{ id: 'iaca-rec', content: iacaContent() }]
+      mockCreateCertificate.mockResolvedValue(buildCert())
+      const before = Date.now()
+
+      await service.issueDsc(agentContext)
+
+      const { validity } = mockCreateCertificate.mock.calls[0][0] as { validity: { notAfter: Date } }
+      expect(validity.notAfter.getTime()).toBeGreaterThanOrEqual(before + 457 * DAY_MS)
+    })
+
+    test('refuses with 400 under an expired IACA, before minting anything', async () => {
+      iacaRecords = [{ id: 'iaca-rec', content: iacaContent({ notAfter: '2026-01-02T00:00:00.000Z' }) }]
+
+      await expect(service.issueDsc(agentContext)).rejects.toThrow(BadRequestException)
+      await expect(service.issueDsc(agentContext)).rejects.toThrow(/expired on 2026-01-02T00:00:00.000Z/)
+      expect(mockCreateKey).not.toHaveBeenCalled()
       expect(mockCreateCertificate).not.toHaveBeenCalled()
     })
 
@@ -281,7 +394,7 @@ describe('MdocIssuerCaService', () => {
 
     test('reissues when the current DSC is within the renewal window', async () => {
       iacaRecords = [{ id: 'iaca-rec', content: iacaContent() }]
-      const soon = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString() // 5 days out (< 30d)
+      const soon = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString() // 5 days out
       dscRecords = [
         {
           id: 'dsc-rec',
@@ -295,6 +408,55 @@ describe('MdocIssuerCaService', () => {
 
       expect(mockCreateCertificate).toHaveBeenCalledTimes(1) // reissued
       expect(cert.keyId).toBe('dsc-new')
+    })
+
+    test.each([
+      ['366 days', 366, false],
+      ['364 days', 364, true],
+    ])(
+      'a DSC with %s left: replaced only once it no longer covers an mdoc validity of 365 days',
+      async (_label, days, replaced) => {
+        iacaRecords = [{ id: 'iaca-rec', content: iacaContent() }]
+        dscRecords = [
+          {
+            id: 'dsc-rec',
+            content: {
+              keyId: 'dsc-cur',
+              certificateBase64: 'DSC_B64',
+              isCurrent: true,
+              notAfter: new Date(Date.now() + days * DAY_MS).toISOString(),
+            },
+            setTag: vi.fn(),
+          },
+        ]
+        mockCreateCertificate.mockResolvedValue(buildCert())
+
+        const cert = await service.loadCurrentDsc(agentContext)
+
+        expect(mockCreateCertificate).toHaveBeenCalledTimes(replaced ? 1 : 0)
+        expect(cert.keyId).toBe(replaced ? 'dsc-new' : 'dsc-cur')
+      },
+    )
+
+    test('a DSC that ends with its IACA is kept while it is valid, and replaced once it has expired', async () => {
+      const iacaNotAfter = new Date(Date.now() + 100 * DAY_MS).toISOString()
+      iacaRecords = [{ id: 'iaca-rec', content: iacaContent({ notAfter: iacaNotAfter }) }]
+      const current = {
+        id: 'dsc-rec',
+        content: { keyId: 'dsc-cur', certificateBase64: 'DSC_B64', isCurrent: true, notAfter: iacaNotAfter },
+        setTag: vi.fn(),
+      }
+      dscRecords = [current]
+      mockCreateCertificate.mockResolvedValue(buildCert())
+
+      // a new DSC would end no later: no DSC per request
+      expect((await service.loadCurrentDsc(agentContext)).keyId).toBe('dsc-cur')
+      expect((await service.loadCurrentDsc(agentContext)).keyId).toBe('dsc-cur')
+      expect(mockCreateCertificate).not.toHaveBeenCalled()
+
+      current.content.notAfter = new Date(Date.now() - 1000).toISOString()
+      iacaRecords = [{ id: 'iaca-rec', content: iacaContent({ notAfter: current.content.notAfter }) }]
+      await expect(service.loadCurrentDsc(agentContext)).rejects.toThrow(/expired on/)
     })
 
     test('serializes concurrent first-issuance requests so only one DSC is minted', async () => {

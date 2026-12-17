@@ -53,12 +53,13 @@ describe('ProvisionIacaDto', () => {
     },
   )
 
-  test.each([0, -1, 1.5, 365 * 9 + 1])('rejects validityDays %p', async (validityDays) => {
+  test.each([0, -1, 1.5, 456, 365 * 9 + 1])('rejects validityDays %p', async (validityDays) => {
     const { errors } = await validateProvision({ validityDays })
     expect(errors.map((error) => error.property)).toEqual(['validityDays'])
   })
 
-  test.each([1, 365 * 5, 365 * 9])('accepts validityDays %p', async (validityDays) => {
+  // From one DSC lifetime (457 days) up
+  test.each([457, 365 * 5, 365 * 9])('accepts validityDays %p', async (validityDays) => {
     const { errors } = await validateProvision({ validityDays })
     expect(errors).toHaveLength(0)
   })

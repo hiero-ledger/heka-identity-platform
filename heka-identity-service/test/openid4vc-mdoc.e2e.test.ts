@@ -129,6 +129,21 @@ describe('E2E mso_mdoc issuance and presentation', () => {
     const authToken = await createAuthToken(uuid(), Role.Admin)
     const { postDidResponse, publicId, holderPublicJwk, credentialResponse, iaca, dsc } = await issueMdl(authToken)
 
+    // The issuer exists: the same values return it, another value is refused, and the issuer stays as it was
+    await request(app)
+      .post('/mdoc-issuers')
+      .auth(authToken, { type: 'bearer' })
+      .send({ profile: 'mdl', docType: MDL_DOCTYPE })
+      .expect(200)
+    const changed = await request(app)
+      .post('/mdoc-issuers')
+      .auth(authToken, { type: 'bearer' })
+      .send({ profile: 'eudi-eaa' })
+      .expect(409)
+    expect(changed.body.message).toMatch(/an issuer can't be changed: its profile is 'mdl-us'/)
+    const unchanged = await request(app).get('/mdoc-issuers/iaca').auth(authToken, { type: 'bearer' }).expect(200)
+    expect(unchanged.body).toMatchObject({ certificateBase64: iaca, profile: 'mdl-us' })
+
     expect(credentialResponse.credentials).toHaveLength(1)
     const record = credentialResponse.credentials[0].record
     expect(record).toBeInstanceOf(MdocRecord)

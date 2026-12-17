@@ -8,7 +8,8 @@ import type { TrustVerifyAgent } from '../../../src/utils/trust/loteTrustSource'
  * Signed trust lists for the trust tests, built and signed as the Heka identity service publishes them: a LoTE made
  * with `@owf/eudi-lote`, issuer entries of the TS 119 612 `EAA` type with the `granted` status, and a compact JWS with
  * the header `{ alg, x5c: [list signer leaf], iat }` and no `typ`. The certificates are stand-ins: the tests mock
- * Credo's `X509Certificate`, and each stand-in name has its own key pair here ({@link signerPublicJwk}).
+ * Credo's `X509Certificate` ({@link standInCertificate}), and each stand-in name has its own key pair here
+ * ({@link signerPublicJwk}).
  */
 
 export const SERVICE_TYPE = {
@@ -107,6 +108,27 @@ function keyPairOf(certificate: string) {
 /** The public JWK of a stand-in certificate, which the tests' `X509Certificate` mock hands out as its key. */
 export const signerPublicJwk = (certificate: string): JsonWebKey =>
   keyPairOf(certificate).publicKey.export({ format: 'jwk' })
+
+/** ETSI TS 119 612's extended key usage for trusted list signing, `id-tsl-kp-tslSigning`. */
+export const LIST_SIGNING_USAGE = '0.4.0.2231.3.0'
+
+/** A tenant's SD-JWT VC issuer leaf under the service root: it chains to the root but is no list signer. */
+export const TENANT_ISSUER_LEAF = 'TENANT_ISSUER_LEAF'
+/** A list signer that a source pins itself, not a CA above it. */
+export const PINNED_LIST_SIGNER = 'PINNED_LIST_SIGNER'
+const WITHOUT_LIST_SIGNING_USAGE = new Set([TENANT_ISSUER_LEAF, PINNED_LIST_SIGNER])
+
+/**
+ * What the tests' mock of Credo's `X509Certificate.fromEncodedCertificate` returns for a stand-in: its key, its
+ * extended key usages and its DER (the name's bytes). Every stand-in carries the trusted list signing usage, as the
+ * identity service's list signer does, except the two above.
+ */
+export const standInCertificate = (certificate: string) => ({
+  publicJwk: { toJson: () => signerPublicJwk(certificate) },
+  extendedKeyUsage: WITHOUT_LIST_SIGNING_USAGE.has(certificate) ? [] : [LIST_SIGNING_USAGE],
+  rawCertificate: Uint8Array.from(Buffer.from(certificate)),
+  equal: (other: { rawCertificate: Uint8Array }) => Buffer.from(other.rawCertificate).toString() === certificate,
+})
 
 const digestOf = (alg: string | null): string => (alg === 'ES384' ? 'sha384' : 'sha256')
 

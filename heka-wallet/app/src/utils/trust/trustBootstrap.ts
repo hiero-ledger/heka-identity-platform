@@ -80,6 +80,37 @@ export async function bootstrapTrustAnchors(
   return { loaded, refresh: 'none' }
 }
 
+/** A refresh that started this recently is awaited, not repeated, before the credentials of an offer are requested. */
+export const TRUST_REFRESH_REUSE_MS = 60 * 1000
+
+/** One refresh of the trust sources: when it started, and its outcome. */
+export interface TrustRefreshRun {
+  startedAt: number
+  done: Promise<unknown>
+}
+
+/**
+ * Bring the anchors up to date before the wallet requests the credentials of an offer: an issuer that joined a list
+ * since the last refresh (a tenant whose mdoc issuer was provisioned since) is otherwise unknown, and its credential
+ * is refused. Awaits `latest` when it started within {@link TRUST_REFRESH_REUSE_MS}, otherwise a new `refresh()`, for
+ * at most `timeoutMs`. Never throws: on a timeout or an error the offer goes on with the anchors the wallet has, and a
+ * refresh that outlives the bound still completes.
+ */
+export async function awaitTrustRefreshBeforeOffer(
+  latest: TrustRefreshRun | undefined,
+  refresh: () => Promise<unknown>,
+  { now = Date.now, timeoutMs = DEFAULT_TRUST_REFRESH_TIMEOUT_MS }: { now?: () => number; timeoutMs?: number } = {}
+): Promise<'reused' | 'refreshed' | 'timed-out' | 'failed'> {
+  const reused = latest !== undefined && now() - latest.startedAt < TRUST_REFRESH_REUSE_MS
+  try {
+    const outcome = await withTimeout(reused ? latest.done : refresh(), timeoutMs)
+    if (outcome === 'timed-out') return 'timed-out'
+    return reused ? 'reused' : 'refreshed'
+  } catch {
+    return 'failed'
+  }
+}
+
 /** One-line log summary of a bootstrap outcome. */
 export function summarizeTrustBootstrap(result: TrustBootstrapResult): string {
   const cache = result.loaded

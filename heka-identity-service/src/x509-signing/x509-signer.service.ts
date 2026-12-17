@@ -1,8 +1,17 @@
 import { randomBytes } from 'node:crypto'
 
-import { GenericRecord, getDomainFromUrl, Hasher, Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
+import {
+  GenericRecord,
+  getDomainFromUrl,
+  Hasher,
+  Kms,
+  X509Certificate,
+  X509ExtendedKeyUsage,
+  X509KeyUsage,
+} from '@credo-ts/core'
 import { Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 import { createAccessCertificate } from '@owf/eudi-access-certificate'
+import { Mutex } from 'async-mutex'
 
 import { Agent, AGENT_TOKEN, TenantAgent } from 'common/agent'
 
@@ -22,6 +31,10 @@ const ROOT_CA_VALIDITY_DAYS = 365 * 10
 // Back-date notBefore to tolerate clock skew between verifier and holder.
 const CLOCK_SKEW_MS = 5 * 60 * 1000
 const MS_PER_DAY = 24 * 60 * 60 * 1000
+
+// The root is created by the first certificate the service issues, which the public `GET /trust-list/*` can reach:
+// two first requests at once must not create two roots. One lock for the process; it does not cover other instances.
+const SERVICE_ROOT_LOCK = new Mutex()
 
 type StoredSigner = Omit<X509Signer, 'id'>
 type StoredRootCa = { keyId: string; certificateBase64: string; createdAt: string }
@@ -224,6 +237,7 @@ export class X509SignerService {
     sanUri,
     validityDays = DEFAULT_VALIDITY_DAYS,
     keyUsages = [X509KeyUsage.DigitalSignature],
+    extendedKeyUsages = [],
   }: {
     subjectPublicKey: Kms.PublicJwk
     commonName: string
@@ -232,6 +246,8 @@ export class X509SignerService {
     sanUri?: string
     validityDays?: number
     keyUsages?: X509KeyUsage[]
+    /** Extended key usages (OIDs); the leaf has no such extension when there are none. */
+    extendedKeyUsages?: X509ExtendedKeyUsage[]
   }): Promise<{ certificate: X509Certificate; rootCertificateBase64: string }> {
     const rootCa = await this.ensureServiceRootCa()
     const now = Date.now()
@@ -247,6 +263,7 @@ export class X509SignerService {
       validity: { notBefore: new Date(now - CLOCK_SKEW_MS), notAfter: new Date(now + validityDays * MS_PER_DAY) },
       extensions: {
         keyUsage: { usages: keyUsages, markAsCritical: true },
+        ...(extendedKeyUsages.length > 0 ? { extendedKeyUsage: { usages: extendedKeyUsages } } : {}),
         basicConstraints: { ca: false },
         ...(subjectAlternativeNames.length > 0 ? { subjectAlternativeName: { name: subjectAlternativeNames } } : {}),
         authorityKeyIdentifier: { include: true },
@@ -351,10 +368,13 @@ export class X509SignerService {
 
   /**
    * Find-or-create the single service-wide root CA (P-256, self-signed, long-lived) in the global
-   * agent's store. NOTE: find-or-create is not atomic — concurrent first-time provisions could race
-   * to create two roots; acceptable for an infrequent admin action.
+   * agent's store, under the process-wide {@link SERVICE_ROOT_LOCK}.
    */
-  private async ensureServiceRootCa(): Promise<ServiceRootCa> {
+  private ensureServiceRootCa(): Promise<ServiceRootCa> {
+    return SERVICE_ROOT_LOCK.runExclusive(() => this.findOrCreateServiceRootCa())
+  }
+
+  private async findOrCreateServiceRootCa(): Promise<ServiceRootCa> {
     const existing = (await this.agent.genericRecords.findAllByQuery({ recordType: ROOT_CA_RECORD_TYPE }))[0]
     if (existing) {
       const content = existing.content as unknown as StoredRootCa
