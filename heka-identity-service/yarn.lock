@@ -2105,17 +2105,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@noble/hashes@npm:1.8.0, @noble/hashes@npm:^1.1.5":
-  version: 1.8.0
-  resolution: "@noble/hashes@npm:1.8.0"
-  checksum: 10c0/06a0b52c81a6fa7f04d67762e08b2c476a00285858150caeaaff4037356dd5e119f45b2a530f638b77a5eeca013168ec1b655db41bae3236cb2e9d511484fc77
-  languageName: node
-  linkType: hard
-
 "@noble/hashes@npm:2.4.0, @noble/hashes@npm:^2.0.1, @noble/hashes@npm:^2.3.0":
   version: 2.4.0
   resolution: "@noble/hashes@npm:2.4.0"
   checksum: 10c0/f5820a38c52886073a69722a030688ad188bbacb822d01554545371259961c2b916266c57c013c2ce5a0d78aec977142fc68fd2a79be4c97b0644fcee9bb35f6
+  languageName: node
+  linkType: hard
+
+"@noble/hashes@npm:^1.1.5":
+  version: 1.8.0
+  resolution: "@noble/hashes@npm:1.8.0"
+  checksum: 10c0/06a0b52c81a6fa7f04d67762e08b2c476a00285858150caeaaff4037356dd5e119f45b2a530f638b77a5eeca013168ec1b655db41bae3236cb2e9d511484fc77
   languageName: node
   linkType: hard
 
@@ -2270,6 +2270,21 @@ __metadata:
     "@owf/identity-common": "npm:^0.9.0"
     zod: "npm:^4.6.7"
   checksum: 10c0/5347687fa5410c35bdc9b169353ed9b49f68f7aaddfd389d4f9dcb289d2228fa4f1ada05c941bab9184717e729a8b6bb983b2d2587f4eaf51f77aac0fe3c1284
+  languageName: node
+  linkType: hard
+
+"@owf/eudi-tl@npm:0.8.0":
+  version: 0.8.0
+  resolution: "@owf/eudi-tl@npm:0.8.0"
+  dependencies:
+    "@owf/identity-common": "npm:^0.9.0"
+    "@peculiar/asn1-schema": "npm:^3.1.0"
+    "@peculiar/asn1-x509": "npm:^3.1.0"
+    "@xmldom/xmldom": "npm:^0.9.12"
+    xadesjs: "npm:^3.1.0"
+    xpath: "npm:^0.0.36"
+    zod: "npm:^4.6.7"
+  checksum: 10c0/2e4505e4a5e622975c1debe82112e8a22ccf659e48ecc78877054a237303304bba452d457b8205e0f82518248aab56120f20ed763a72a35379d6bfb10063a506
   languageName: node
   linkType: hard
 
@@ -2628,7 +2643,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@peculiar/x509@npm:2.2.0, @peculiar/x509@npm:^2.0.0":
+"@peculiar/x509@npm:^2.0.0":
   version: 2.2.0
   resolution: "@peculiar/x509@npm:2.2.0"
   dependencies:
@@ -4086,6 +4101,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"asn1js@npm:4.1.0, asn1js@npm:^4.1.0":
+  version: 4.1.0
+  resolution: "asn1js@npm:4.1.0"
+  dependencies:
+    "@peculiar/utils": "npm:^4.1.0"
+  checksum: 10c0/4189330ecb9c60082f37b7def309add6e3dea3444d55366594f0cf45307d6537d00225761b175f026f9bfb480f60c7c4b4171b788cdfee7b3153017dbd490651
+  languageName: node
+  linkType: hard
+
 "asn1js@npm:^3.0.10":
   version: 3.0.10
   resolution: "asn1js@npm:3.0.10"
@@ -4094,26 +4118,6 @@ __metadata:
     pvutils: "npm:^1.1.5"
     tslib: "npm:^2.8.1"
   checksum: 10c0/04056106522e4d0db4eb992299bb76d73438bfd59ffd975ac9c1f15d14e7326161dad383c54a5ccfa203b73ae7b7bf4668f42c2fed01e1f4bf79a58de71e4dc6
-  languageName: node
-  linkType: hard
-
-"asn1js@npm:^3.0.6":
-  version: 3.1.0
-  resolution: "asn1js@npm:3.1.0"
-  dependencies:
-    pvtsutils: "npm:^1.3.6"
-    pvutils: "npm:^1.2.0"
-    tslib: "npm:^2.8.1"
-  checksum: 10c0/099916f13b6b696570b73dfd92902dac1d891af8bf8004af388d090d14933a07146bd986c7a0e9bfb3c903eaedaedab807b779048814f304945fc525562d9805
-  languageName: node
-  linkType: hard
-
-"asn1js@npm:^4.1.0":
-  version: 4.1.0
-  resolution: "asn1js@npm:4.1.0"
-  dependencies:
-    "@peculiar/utils": "npm:^4.1.0"
-  checksum: 10c0/4189330ecb9c60082f37b7def309add6e3dea3444d55366594f0cf45307d6537d00225761b175f026f9bfb480f60c7c4b4171b788cdfee7b3153017dbd490651
   languageName: node
   linkType: hard
 
@@ -4387,10 +4391,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"bytestreamjs@npm:^2.0.1":
-  version: 2.0.1
-  resolution: "bytestreamjs@npm:2.0.1"
-  checksum: 10c0/edd66b7ca3f94aae99a1009304a42d82ca4c2085eb934192ff47a81f59215c975dc9d3cd8f23c40a2f43ef5b2fa6f01ace70b10ad247766cec6ec641b89eab48
+"bytestreamjs@npm:^3.0.0":
+  version: 3.0.0
+  resolution: "bytestreamjs@npm:3.0.0"
+  checksum: 10c0/61af0f7cc964d3d5ba664e72a0abf0f3d10fdbb1f45a9cc618f0f93c68a00dd881e09cabe85a9e8da7cd4b0e4c584b2cb657d956c94b7800bc981c503d419d97
   languageName: node
   linkType: hard
 
@@ -6248,10 +6252,10 @@ __metadata:
     "@owf/eudi-access-certificate": "npm:0.8.0"
     "@owf/eudi-jades": "npm:0.8.0"
     "@owf/eudi-lote": "npm:0.8.0"
+    "@owf/eudi-tl": "npm:0.8.0"
     "@owf/token-status-list": "npm:0.4.2"
     "@owf/x509": "npm:0.9.0"
     "@peculiar/asn1-schema": "npm:2.11.1"
-    "@peculiar/x509": "npm:2.2.0"
     "@types/express": "npm:^5.0.0"
     "@types/fs-extra": "npm:^11.0.2"
     "@types/multer": "npm:^1.4.11"
@@ -6261,7 +6265,6 @@ __metadata:
     "@types/uuid": "npm:^9.0.1"
     "@types/ws": "npm:^8.18.1"
     "@vitest/coverage-v8": "npm:^3.2.6"
-    "@xmldom/xmldom": "npm:^0.9.12"
     async-mutex: "npm:0.5.0"
     axios: "npm:1.20.0"
     chalk: "npm:4.1.2"
@@ -6276,7 +6279,6 @@ __metadata:
     ethers: "npm:6.17.0"
     express: "npm:5.2.1"
     express-promise-router: "npm:4.1.1"
-    fast-xml-parser: "npm:^5.3.4"
     fs-extra: "npm:11.3.5"
     globals: "npm:^17.6.0"
     indybesu-vdr: "portal:./indy-besu-vdr-pkg"
@@ -6310,8 +6312,6 @@ __metadata:
     vitest: "npm:^3.2.6"
     vitest-when: "npm:^0.10.0"
     ws: "npm:8.21.0"
-    xadesjs: "npm:^2.6.7"
-    xml-core: "npm:^1.2.5"
     yaml: "npm:2.9.0"
     zod: "npm:4.6.7"
     zstd-napi: "npm:0.0.10"
@@ -7843,17 +7843,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"pkijs@npm:^3.4.0":
-  version: 3.4.3
-  resolution: "pkijs@npm:3.4.3"
+"pkijs@npm:4.0.1":
+  version: 4.0.1
+  resolution: "pkijs@npm:4.0.1"
   dependencies:
-    "@noble/hashes": "npm:1.8.0"
-    asn1js: "npm:^3.0.6"
-    bytestreamjs: "npm:^2.0.1"
-    pvtsutils: "npm:^1.3.6"
-    pvutils: "npm:^1.1.3"
-    tslib: "npm:^2.8.1"
-  checksum: 10c0/918c84e6b2cd3e963a8d98aaa688b155973b10ca686995b55e829810004a0c31a158dd41074f57568b2a5e86f61e5f35cab19d86a2ff9aa9b83ed21d36803fbf
+    "@noble/hashes": "npm:^2.4.0"
+    "@peculiar/utils": "npm:^4.1.0"
+    bytestreamjs: "npm:^3.0.0"
+  peerDependencies:
+    asn1js: ^4.0.0
+  checksum: 10c0/818a44ac45e056bd690b981bd9bb1fe1fc96d297f3b3b2624e24c505fe0bcd86421d3123bb631ef1591ce344be8c8f7b478b034c0cc3a04ad3ae2bcc7447a7fd
   languageName: node
   linkType: hard
 
@@ -8089,7 +8088,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"pvutils@npm:^1.1.3, pvutils@npm:^1.1.5, pvutils@npm:^1.2.0":
+"pvutils@npm:^1.1.3, pvutils@npm:^1.1.5":
   version: 1.2.0
   resolution: "pvutils@npm:1.2.0"
   checksum: 10c0/1206766f0b9947fd44a629e2ed7945fb5d1d8ee0f31f032ec58d60cec2165b0b3afb11bf3727215348bf19132ca34986302680b5930d45b0a0d23745fd54224b
@@ -9928,25 +9927,25 @@ __metadata:
   languageName: node
   linkType: hard
 
-"xadesjs@npm:^2.6.7":
-  version: 2.6.8
-  resolution: "xadesjs@npm:2.6.8"
-  dependencies:
-    xml-core: "npm:^1.2.6"
-    xmldsigjs: "npm:^2.8.8"
-  checksum: 10c0/c05edfc29a3947b42a18ff85f0ee3a1670b0b7d72383878a93ecf40d7c8cc691c4c41b13218bf9e0e92d5d420d989fc0309b490e73e75841f13851dd4cd06598
+"xadesjs@npm:^3.1.0":
+  version: 3.1.0
+  resolution: "xadesjs@npm:3.1.0"
+  peerDependencies:
+    xml-core: ^3.1.0
+    xmldsigjs: ^3.1.0
+  checksum: 10c0/1a6d992edd0c54339ea957d5186cf09d5068724ebf68b5f76ad874524380d98b0619b87528397a8b77b50cf59b2593d617aa2661e10e001c2d48d3dce6d311fa
   languageName: node
   linkType: hard
 
-"xml-core@npm:^1.2.5, xml-core@npm:^1.2.6":
-  version: 1.2.6
-  resolution: "xml-core@npm:1.2.6"
+"xml-core@npm:3.1.0":
+  version: 3.1.0
+  resolution: "xml-core@npm:3.1.0"
   dependencies:
-    tslib: "npm:^2.8.1"
+    "@peculiar/utils": "npm:^4.1.0"
   peerDependencies:
     "@xmldom/xmldom": ^0.9.10
-    xpath: ^0.0.34
-  checksum: 10c0/e2a6ad73760eb5cacbf73eac823495c7ac390915091ea9b4c8b9daddc6d439fe1c2c942ccb31cfa1f6932b4441f3a4e7d16af2c2642111a3dd3e2b9eee314e56
+    xpath: ^0.0.34 || ^0.0.35
+  checksum: 10c0/f067febdef1303d24dfae9d7f43b30de078b47957130ed93e9a6f8aa2f93dd8dcb9e13c36d1f1b0a7a53e078ed7fcfbed3d053e3fa4f56d8a85eb345b45d898a
   languageName: node
   linkType: hard
 
@@ -9974,25 +9973,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"xmldsigjs@npm:^2.8.8":
-  version: 2.8.8
-  resolution: "xmldsigjs@npm:2.8.8"
+"xmldsigjs@npm:3.1.0":
+  version: 3.1.0
+  resolution: "xmldsigjs@npm:3.1.0"
   dependencies:
-    asn1js: "npm:^3.0.6"
-    pkijs: "npm:^3.4.0"
-    pvtsutils: "npm:^1.3.6"
-    pvutils: "npm:^1.1.3"
-    tslib: "npm:^2.8.1"
-    xml-core: "npm:^1.2.6"
-    xpath: "npm:^0.0.34"
-  checksum: 10c0/5f62a679a4dfe08723dce4a27d4458d6974642600a162eff7c07e276dae4bde9789fdb82b8664efcc4bdd81d37ab6dcf915a131f3f5a99f295a4b8fe22e22be3
+    "@peculiar/utils": "npm:^4.1.0"
+  peerDependencies:
+    asn1js: ^4.0.0
+    pkijs: ^4.0.0
+    xml-core: ^3.1.0
+  checksum: 10c0/15371eb9fddd24b8e55ae32ad5309ffd551f541aadb922f5dacf3a0bc86b78efd2501d1cc8c0c4787dbd168aeb2088319bd2574d59222205518cfc2355015381
   languageName: node
   linkType: hard
 
-"xpath@npm:^0.0.34":
-  version: 0.0.34
-  resolution: "xpath@npm:0.0.34"
-  checksum: 10c0/88335108884ca164421f7fed048ef1a18ab3f7b1ae446b627fd3f51fc2396dcce798601c5e426de3bbd55d5940b84cf2326c75cd76620c1b49491283b85de17a
+"xpath@npm:^0.0.36":
+  version: 0.0.36
+  resolution: "xpath@npm:0.0.36"
+  checksum: 10c0/1766ca66a75e83e70a30b3e3da9a046b1d60b9f70d07dafa094fd6ecb586242942c051ff2bf86df04a013c890a802bb07bd8a93b6920b870f2ba79bc83dd293e
   languageName: node
   linkType: hard
 

@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import agentConfig from 'config/agent'
 import { INSECURE_DEFAULTS } from 'config/insecure-defaults'
+
+import { createTestCertificate, RSA_PSS_KEY_CERTIFICATE } from '../../__tests__/test-certificates'
 
 describe('agent config: Indy-Besu endorser key', () => {
   let originalEnv: NodeJS.ProcessEnv
@@ -85,8 +87,13 @@ describe('agent config: Askar store key', () => {
 const EU_ENV = [
   'MDOC_ISSUER_PROFILE',
   'VERIFIER_TRUST_SOURCES',
+  'VERIFIER_TRUST_REFRESH_SECONDS',
   'EU_LOTL_URL',
   'EU_LOTL_SIGNER_CERTIFICATES',
+  'EU_LOTL_SCHEME_TERRITORIES',
+  'EU_LOTE_SOURCES',
+  'EU_PID_CREDENTIAL_TYPES',
+  // No longer read
   'EU_LOTE_URLS',
   'EU_LOTE_SIGNER_CERTIFICATES',
   'EU_TRUSTED_LIST_SERVICE_TYPES',
@@ -124,50 +131,212 @@ describe('agent config — startup validation', () => {
   })
 
   describe('EU verifier trust sources', () => {
-    it('lotl requires EU_LOTL_URL and EU_LOTL_SIGNER_CERTIFICATES', () => {
-      process.env.VERIFIER_TRUST_SOURCES = 'registry,lotl'
-      expect(() => agentConfig()).toThrow(/includes lotl, which requires EU_LOTL_URL and EU_LOTL_SIGNER_CERTIFICATES/)
+    const LOTE_URL = 'https://ec.example/lote/pid-providers.json'
+    let signer: string
+    let otherSigner: string
+    const pem = (certificate: string) => `-----BEGIN CERTIFICATE-----\n${certificate}\n-----END CERTIFICATE-----`
+    const setSources = (...sources: unknown[]) => {
+      process.env.EU_LOTE_SOURCES = JSON.stringify(sources)
+    }
 
-      process.env.EU_LOTL_URL = 'https://ec.europa.eu/tools/lotl/eu-lotl.xml'
-      expect(() => agentConfig()).toThrow(/includes lotl/)
-
-      process.env.EU_LOTL_SIGNER_CERTIFICATES = 'MIIB_COMMISSION'
-      expect(agentConfig().verifierTrustSources).toEqual(['registry', 'lotl'])
+    beforeAll(async () => {
+      ;[signer, otherSigner] = (
+        await Promise.all(['List Signer', 'Other List Signer'].map((name) => createTestCertificate(name)))
+      ).map((certificate) => certificate.base64)
     })
 
-    it('lote requires EU_LOTE_URLS and EU_LOTE_SIGNER_CERTIFICATES', () => {
-      process.env.VERIFIER_TRUST_SOURCES = 'lote'
-      expect(() => agentConfig()).toThrow(/includes lote, which requires EU_LOTE_URLS and EU_LOTE_SIGNER_CERTIFICATES/)
+    it('by default reads no EU list, and refreshes daily when one is enabled', () => {
+      const config = agentConfig()
 
-      process.env.EU_LOTE_URLS = 'https://ec.example/lote/pid-providers.json'
-      process.env.EU_LOTE_SIGNER_CERTIFICATES = 'MIIB_COMMISSION'
-      expect(agentConfig().verifierTrustSources).toEqual(['lote'])
+      expect(config.verifierTrustSources).toEqual(['registry', 'config'])
+      expect(config.verifierTrustRefreshSeconds).toBe(86400)
+      expect(config.euLoteSources).toEqual([])
+      expect(config.euPidCredentialTypes).toEqual(['eu.europa.ec.eudi.pid.1', 'urn:eudi:pid:1'])
     })
 
-    it('the EU variables are not required while their source is off', () => {
-      process.env.VERIFIER_TRUST_SOURCES = 'registry,config'
-      expect(() => agentConfig()).not.toThrow()
+    describe('lotl', () => {
+      it('needs no variable: the URL has a default, and no signer means the set shipped in @owf/eudi-tl', () => {
+        process.env.VERIFIER_TRUST_SOURCES = 'registry,lotl'
+
+        const config = agentConfig()
+
+        expect(config.verifierTrustSources).toEqual(['registry', 'lotl'])
+        expect(config.euLotlUrl).toBe('https://ec.europa.eu/tools/lotl/eu-lotl.xml')
+        expect(config.euLotlSignerCertificates).toEqual([])
+        expect(config.euLotlSchemeTerritories).toEqual([])
+      })
+
+      it('takes its URL, signers (PEM or base64 DER) and territories from the variables', () => {
+        process.env.EU_LOTL_URL = 'https://lotl.example/eu-lotl.xml'
+        process.env.EU_LOTL_SIGNER_CERTIFICATES = `${pem(signer)}\n${pem(otherSigner)}`
+        process.env.EU_LOTL_SCHEME_TERRITORIES = 'DE, FR'
+
+        const config = agentConfig()
+
+        expect(config.euLotlUrl).toBe('https://lotl.example/eu-lotl.xml')
+        expect(config.euLotlSignerCertificates).toEqual([signer, otherSigner])
+        expect(config.euLotlSchemeTerritories).toEqual(['DE', 'FR'])
+
+        process.env.EU_LOTL_SIGNER_CERTIFICATES = `${signer},${otherSigner}`
+        expect(agentConfig().euLotlSignerCertificates).toEqual([signer, otherSigner])
+      })
+
+      it('takes a signer whose key the agents cannot use: a list signer only has to be a certificate', () => {
+        process.env.EU_LOTL_SIGNER_CERTIFICATES = RSA_PSS_KEY_CERTIFICATE
+        process.env.EU_LOTE_SOURCES = JSON.stringify([{ url: LOTE_URL, signerCertificates: [RSA_PSS_KEY_CERTIFICATE] }])
+
+        const config = agentConfig()
+
+        expect(config.euLotlSignerCertificates).toEqual([RSA_PSS_KEY_CERTIFICATE])
+        expect(config.euLoteSources[0].signerCertificates).toEqual([RSA_PSS_KEY_CERTIFICATE])
+      })
+
+      it('refuses a signer that is not a certificate and a URL that is not http(s)', () => {
+        process.env.EU_LOTL_SIGNER_CERTIFICATES = 'MIIB_COMMISSION'
+        expect(() => agentConfig()).toThrow(
+          /EU_LOTL_SIGNER_CERTIFICATES holds a value that is not an X\.509 certificate/,
+        )
+
+        delete process.env.EU_LOTL_SIGNER_CERTIFICATES
+        process.env.EU_LOTL_URL = 'ftp://lotl.example/eu-lotl.xml'
+        expect(() => agentConfig()).toThrow(/EU_LOTL_URL must be an http\(s\) URL/)
+      })
     })
 
-    it('EU_TRUSTED_LIST_SERVICE_TYPES may only narrow to credential-issuer service types', () => {
-      process.env.EU_TRUSTED_LIST_SERVICE_TYPES = 'http://uri.etsi.org/TrstSvc/Svctype/EAA/Q'
-      expect(() => agentConfig()).not.toThrow()
+    describe('lote', () => {
+      it('requires EU_LOTE_SOURCES to name a list', () => {
+        process.env.VERIFIER_TRUST_SOURCES = 'lote'
+        expect(() => agentConfig()).toThrow(/includes lote, which requires EU_LOTE_SOURCES to name at least one list/)
 
-      process.env.EU_TRUSTED_LIST_SERVICE_TYPES =
-        'http://uri.etsi.org/TrstSvc/Svctype/CA/QC, http://uri.etsi.org/TrstSvc/Svctype/TSA/QTST'
-      expect(() => agentConfig()).toThrow(
-        /EU_TRUSTED_LIST_SERVICE_TYPES may only narrow the credential-issuer service types .*not allowed: http:\/\/uri\.etsi\.org\/TrstSvc\/Svctype\/TSA\/QTST/,
-      )
+        process.env.EU_LOTE_SOURCES = '[]'
+        expect(() => agentConfig()).toThrow(/includes lote, which requires EU_LOTE_SOURCES/)
+
+        setSources({ url: LOTE_URL, signerCertificates: [signer] })
+        expect(agentConfig().verifierTrustSources).toEqual(['lote'])
+      })
+
+      it('the variables it had before count for nothing', () => {
+        process.env.VERIFIER_TRUST_SOURCES = 'lote'
+        process.env.EU_LOTE_URLS = LOTE_URL
+        process.env.EU_LOTE_SIGNER_CERTIFICATES = signer
+
+        expect(() => agentConfig()).toThrow(/includes lote, which requires EU_LOTE_SOURCES/)
+      })
+
+      it('a source validates against the EU profiles unless it says `schema`, and pins its own signers', () => {
+        setSources(
+          { url: LOTE_URL, signerCertificates: [pem(signer)] },
+          { url: 'https://de.example/pid.jwt', signerCertificates: [signer, otherSigner], validation: 'schema' },
+          { url: 'https://fr.example/pid.jwt', signerCertificates: [otherSigner], territories: ['FR', 'EU'] },
+        )
+
+        expect(agentConfig().euLoteSources).toEqual([
+          { url: LOTE_URL, signerCertificates: [signer], validation: 'profile' },
+          { url: 'https://de.example/pid.jwt', signerCertificates: [signer, otherSigner], validation: 'schema' },
+          {
+            url: 'https://fr.example/pid.jwt',
+            signerCertificates: [otherSigner],
+            validation: 'profile',
+            territories: ['FR', 'EU'],
+          },
+        ])
+      })
+
+      it.each([
+        ['not JSON', '{', /EU_LOTE_SOURCES must be a JSON array/],
+        ['not an array', '{"url":"https://ec.example"}', /EU_LOTE_SOURCES must be a JSON array/],
+        ['an entry that is no object', '["https://ec.example"]', /EU_LOTE_SOURCES\[0\] must be an object/],
+      ])('refuses a value that is %s', (_name, value, message) => {
+        process.env.EU_LOTE_SOURCES = value
+
+        expect(() => agentConfig()).toThrow(message)
+      })
+
+      it.each([
+        ['no url', { url: undefined }, /EU_LOTE_SOURCES\[1\]\.url must be an http\(s\) URL/],
+        [
+          'a url that is not http(s)',
+          { url: 'file:///etc/list' },
+          /EU_LOTE_SOURCES\[1\]\.url must be an http\(s\) URL/,
+        ],
+        ['no signer', { signerCertificates: undefined }, /\[1\]\.signerCertificates must be a non-empty array/],
+        ['an empty signer list', { signerCertificates: [] }, /\[1\]\.signerCertificates must be a non-empty array/],
+        [
+          'a signer that is no string',
+          { signerCertificates: [1] },
+          /\[1\]\.signerCertificates must be a non-empty array/,
+        ],
+        [
+          'a signer that is no certificate',
+          { signerCertificates: ['MIIB_COMMISSION'] },
+          /\[1\]\.signerCertificates holds a value that is not an X\.509 certificate/,
+        ],
+        ['an unknown validation level', { validation: 'strict' }, /\[1\]\.validation must be "profile" or "schema"/],
+        ['territories that are no list', { territories: 'DE' }, /\[1\]\.territories must be a non-empty array/],
+        ['an empty list of territories', { territories: [] }, /\[1\]\.territories must be a non-empty array/],
+        ['a territory in lower case', { territories: ['de'] }, /\[1\]\.territories must be a non-empty array/],
+        [
+          'territories for a list that is not validated against a profile',
+          { validation: 'schema', territories: ['DE'] },
+          /\[1\]\.territories applies to "profile" validation only/,
+        ],
+        [
+          'a property it does not know',
+          { signerCertificate: 'x', serviceTypes: [] },
+          /\[1\] has unknown properties: signerCertificate, serviceTypes/,
+        ],
+      ])('refuses a source with %s, also while the source is off', (_name, overrides, message) => {
+        setSources(
+          { url: LOTE_URL, signerCertificates: [signer] },
+          { url: 'https://de.example/pid.jwt', signerCertificates: [signer], ...overrides },
+        )
+
+        expect(() => agentConfig()).toThrow(message)
+      })
+
+      it('refuses the same list twice', () => {
+        setSources(
+          { url: LOTE_URL, signerCertificates: [signer] },
+          { url: LOTE_URL, signerCertificates: [otherSigner] },
+        )
+
+        expect(() => agentConfig()).toThrow(
+          /EU_LOTE_SOURCES names https:\/\/ec\.example\/lote\/pid-providers\.json more than once/,
+        )
+      })
     })
 
-    it('EU_LOTE_SERVICE_TYPES may only narrow to credential-issuer service types', () => {
-      process.env.EU_LOTE_SERVICE_TYPES = 'http://uri.etsi.org/19602/SvcType/PID/Issuance'
-      expect(() => agentConfig()).not.toThrow()
-
+    it('the variables that narrowed the service types are gone: which services become anchors is fixed', () => {
+      // Values the narrowing refused
+      process.env.EU_TRUSTED_LIST_SERVICE_TYPES = 'http://uri.etsi.org/TrstSvc/Svctype/TSA/QTST'
       process.env.EU_LOTE_SERVICE_TYPES = 'http://uri.etsi.org/19602/SvcType/WRPAC/Issuance'
-      expect(() => agentConfig()).toThrow(
-        /EU_LOTE_SERVICE_TYPES may only narrow the credential-issuer service types .*not allowed: http:\/\/uri\.etsi\.org\/19602\/SvcType\/WRPAC\/Issuance/,
-      )
+
+      const config = agentConfig()
+
+      expect(Object.keys(config).filter((key) => /serviceTypes|euLoteUrls|euLoteSigner/i.test(key))).toEqual([])
+    })
+
+    it('EU_PID_CREDENTIAL_TYPES replaces the default PID types; an empty value keeps them', () => {
+      process.env.EU_PID_CREDENTIAL_TYPES = 'urn:example:pid, eu.example.pid.1'
+      expect(agentConfig().euPidCredentialTypes).toEqual(['urn:example:pid', 'eu.example.pid.1'])
+
+      process.env.EU_PID_CREDENTIAL_TYPES = ''
+      expect(agentConfig().euPidCredentialTypes).toEqual(['eu.europa.ec.eudi.pid.1', 'urn:eudi:pid:1'])
+    })
+
+    it('VERIFIER_TRUST_REFRESH_SECONDS has to be a positive whole number', () => {
+      process.env.VERIFIER_TRUST_REFRESH_SECONDS = '3600'
+      expect(agentConfig().verifierTrustRefreshSeconds).toBe(3600)
+
+      for (const value of ['0', '-5', '1.5', 'daily']) {
+        process.env.VERIFIER_TRUST_REFRESH_SECONDS = value
+        expect(() => agentConfig()).toThrow(/VERIFIER_TRUST_REFRESH_SECONDS must be a positive integer/)
+      }
+    })
+
+    it('refuses an unknown source', () => {
+      process.env.VERIFIER_TRUST_SOURCES = 'registry,vical'
+      expect(() => agentConfig()).toThrow(/VERIFIER_TRUST_SOURCES contains an unknown source 'vical'/)
     })
   })
 })

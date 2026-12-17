@@ -1,162 +1,172 @@
-import type { AgentContext, X509VerificationContext } from '@credo-ts/core'
+import type { TrustSource } from './verifier-trust-sources/trust-source'
+import type {
+  AgentContext,
+  TrustedIssuersForVerificationContext,
+  TrustedIssuersForVerificationResult,
+  TrustedIssuerX509,
+  VerificationSigner,
+} from '@credo-ts/core'
+import type { OpenId4VcVerificationTypes } from '@credo-ts/openid4vc'
 
-import { Mdoc } from '@credo-ts/core'
+import { ClaimFormat, Mdoc } from '@credo-ts/core'
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
 import { InjectLogger, Logger } from 'common/logger'
 import { X509SignerService } from 'x509-signing'
 
-import { dedupeCertificates } from './certificate-list'
 import { EuTrustAnchorIngestionService } from './eu-trust-anchor-ingestion.service'
-import { readIacaRegistry } from './iaca-registry'
+import { ConfigTrustSource } from './verifier-trust-sources/config-trust-source'
+import { EuListTrustSource } from './verifier-trust-sources/eu-list-trust-source'
+import { RegistryTrustSource } from './verifier-trust-sources/registry-trust-source'
 
 /** The anchor sources the service consults when it verifies credentials in its relying-party role. */
 export type VerifierTrustSource = 'registry' | 'config' | 'lotl' | 'lote'
 export const VERIFIER_TRUST_SOURCES: readonly VerifierTrustSource[] = ['registry', 'config', 'lotl', 'lote']
 
-type EuSource = Extract<VerifierTrustSource, 'lotl' | 'lote'>
+/**
+ * How soon the EU lists are loaded again after a run in which a source could load nothing at all, when the regular
+ * interval is longer: the usual cause is a network that was not up yet, and a day without the lists is a long time.
+ */
+export const TRUST_REFRESH_RETRY_MS = 15 * 60 * 1000
+
+/** What Credo tells its trust hook about one verification, with the verification types of its OpenID4VC module. */
+export type VerificationTrustContext = TrustedIssuersForVerificationContext<
+  VerificationSigner,
+  OpenId4VcVerificationTypes
+>
 
 /**
- * Trust anchors for the identity service **as a Relying Party** — what Credo may trust when the service
- * itself verifies a presented credential (`X509ModuleConfig.getTrustedCertificatesForVerification`).
- * This is the consumer side of the EU lists the EUDI Architecture and Reference Framework (ARF,
- * OIA_13 / OIA_15a/b) requires of every RP, and the only place the tenants' own issuer anchors reach the service's verifier.
+ * Whom the identity service trusts **as a relying party**: the answer to Credo's `getTrustedIssuersForVerification`
+ * hook, which the root agent and every tenant agent ask before they verify a signature.
  *
- * Trust set by verification context (`VERIFIER_TRUST_SOURCES` gates each part):
- *  - **mdoc** (MSO issuer chain): the tenants' IACAs from the global registry (`registry`), the curated
- *    partner (`config`) anchors and the cached EU anchors (`lotl` / `lote`). Never the service root — a
- *    service-root-signed leaf must not be able to forge an MSO.
- *  - **SD-JWT VC / W3C JWT** (`x5c` chains): the service root (`registry`; the tenants' SD-JWT issuer
- *    leaves chain to it), `config` and the EU anchors.
- *  - any other context (request signing, key/client attestations, issuer metadata): `undefined`, i.e.
- *    Credo's globally registered trusted certificates apply unchanged.
+ * - A credential signed under an X.509 certificate chain (an mdoc, an SD-JWT VC with `x5c`) is checked against the
+ *   issuers of the sources that `VERIFIER_TRUST_SOURCES` enables, and against nothing else. With no issuer from any
+ *   source the answer is an empty list, and Credo rejects the credential.
+ * - Everything else is left to Credo: a credential signed with a DID, and the signatures that are not credentials
+ *   (request objects, key and client attestations, issuer metadata, mdoc reader authentication).
  *
- * A credential is never handed back to the global set: with no anchor from any source the result is empty, and
- * Credo rejects the credential.
+ * The sources (`verifier-trust-sources/`): `registry`, the tenants' own issuers; `config`, the partner certificates
+ * of the configuration; `lotl` and `lote`, the EU trust lists. Trust is deployment-wide: an issuer a source trusts is
+ * trusted in every tenant's verifications.
  *
- * The EU sources are fetched **outside the verification path**: a per-source snapshot is refreshed in
- * the background every `VERIFIER_TRUST_REFRESH_SECONDS` and on first use; a failing refresh keeps that
- * source's last good snapshot (graceful degrade, logged), so a Member-State outage never empties trust.
+ * The EU lists are loaded at start and every `VERIFIER_TRUST_REFRESH_SECONDS`, outside the verifications, and after
+ * {@link TRUST_REFRESH_RETRY_MS} when a source could load nothing. Only a verification that arrives before the first
+ * load has finished waits for it.
  */
 @Injectable()
 export class VerifierTrustAnchorService implements OnModuleInit, OnModuleDestroy {
-  private readonly euSnapshots = new Map<EuSource, string[]>()
-  private euRefreshedAtMs = 0
-  private euRefreshing: Promise<void> | null = null
+  /** The enabled sources, in a fixed order: when two of them trust one certificate, the first one's entry applies. */
+  private readonly sources: TrustSource[]
+  private readonly pidCredentialTypes: ReadonlySet<string>
+  private firstLoad: Promise<boolean> | null = null
+  private refreshing: Promise<boolean> | null = null
   private refreshTimer: NodeJS.Timeout | null = null
+  private destroyed = false
 
   public constructor(
     @Inject(AGENT_TOKEN) private readonly agent: Agent,
-    private readonly x509SignerService: X509SignerService,
-    private readonly ingestion: EuTrustAnchorIngestionService,
+    x509SignerService: X509SignerService,
+    ingestion: EuTrustAnchorIngestionService,
     @InjectLogger(VerifierTrustAnchorService) private readonly logger: Logger,
-  ) {}
+  ) {
+    const { verifierTrustSources, trustListPartnerCertificates, euPidCredentialTypes } = agent.agencyConfig
+    const create: Record<VerifierTrustSource, () => TrustSource> = {
+      registry: () => new RegistryTrustSource(agent, x509SignerService),
+      config: () => new ConfigTrustSource(trustListPartnerCertificates),
+      lotl: () => new EuListTrustSource('lotl', () => ingestion.ingestLotl(), logger),
+      lote: () => new EuListTrustSource('lote', () => ingestion.ingestLote(), logger),
+    }
+    this.sources = VERIFIER_TRUST_SOURCES.filter((name) => verifierTrustSources.includes(name)).map((name) =>
+      create[name](),
+    )
+    this.pidCredentialTypes = new Set(euPidCredentialTypes)
+  }
 
   public onModuleInit(): void {
-    if (this.euSources.length === 0) return
-    const intervalMs = this.agent.agencyConfig.verifierTrustRefreshSeconds * 1000
-    // Warm the snapshot so the first verification does not pay for a LoTL traversal, then keep it fresh.
-    void this.refreshEuAnchors().catch(() => undefined)
-    this.refreshTimer = setInterval(() => void this.refreshEuAnchors().catch(() => undefined), intervalMs)
-    this.refreshTimer.unref()
+    if (!this.sources.some((source) => 'refresh' in source)) return
+    // Start loading now, so that the first verification rarely has to wait, and keep the lists fresh from then on
+    void this.scheduleNextAfter(this.loadOnce())
   }
 
   public onModuleDestroy(): void {
+    this.destroyed = true
     if (this.refreshTimer) {
-      clearInterval(this.refreshTimer)
+      clearTimeout(this.refreshTimer)
       this.refreshTimer = null
     }
   }
 
-  /** The configured sources (validated at startup by the agent config). */
-  public get sources(): readonly VerifierTrustSource[] {
-    return this.agent.agencyConfig.verifierTrustSources
-  }
-
   /**
-   * Credo hook: the trusted certificates for one verification, or `undefined` to fall back to the
-   * globally registered ones. Base64 DER strings (Credo also accepts PEM).
+   * Credo's trust hook. For an X.509-signed credential the result is always a list, never `undefined`: Credo would
+   * take `undefined` as "ask the next layer", and there must be none below this one.
    */
-  public async getTrustedCertificatesForVerification(
+  public async getTrustedIssuersForVerification(
     _agentContext: AgentContext,
-    { verification }: X509VerificationContext,
-  ): Promise<string[] | undefined> {
-    if (verification.type !== 'credential') return undefined
+    { signer, verification }: VerificationTrustContext,
+  ): Promise<TrustedIssuersForVerificationResult<TrustedIssuerX509> | undefined> {
+    if (signer.method !== 'x509') return undefined
+    // Credo's OpenID4VP verifier asks about a presented credential as `openId4VpCredential`. For an mdoc that is the
+    // only question it asks, and an answer of `undefined` would leave the mdoc with an empty trust list.
+    if (verification.type !== 'credential' && verification.type !== 'openId4VpCredential') return undefined
 
-    const sources = this.sources
-    const anchors: string[] = []
-    const isMdoc = verification.credential instanceof Mdoc
+    const { credential } = verification
+    const isMdoc = credential instanceof Mdoc
+    // An mdoc's doctype or an SD-JWT VC's vct. Any other credential has no type here and is not a PID.
+    const credentialType = isMdoc
+      ? credential.docType
+      : credential.claimFormat === ClaimFormat.SdJwtDc
+        ? credential.payload.vct
+        : undefined
+    const isPid = typeof credentialType === 'string' && this.pidCredentialTypes.has(credentialType)
 
-    if (isMdoc) {
-      if (sources.includes('registry')) {
-        anchors.push(...(await this.registryIacaAnchors()))
-      }
-    } else if (sources.includes('registry')) {
-      const root = await this.x509SignerService.getServiceRootCertificate()
-      if (root) anchors.push(root.certificateBase64)
+    await this.loadOnce()
+    const trustedIssuers: TrustedIssuerX509[] = []
+    for (const source of this.sources) {
+      trustedIssuers.push(...(await source.trustedIssuers({ isMdoc, isPid })))
     }
-
-    if (sources.includes('config')) {
-      anchors.push(...this.ingestion.anchorsFromConfig().map((certificate) => certificate.toString('base64')))
-    }
-    if (this.euSources.length > 0) {
-      anchors.push(...(await this.euAnchors()))
-    }
-
-    return Array.from(new Set(anchors))
+    return { trustedIssuers }
   }
 
   /**
-   * Refresh every configured EU source. Per source: success replaces its snapshot, failure keeps the
-   * previous one and is logged. Concurrent callers share one in-flight refresh.
+   * Refresh every source that loads from outside, one after the other: an XML list takes a few hundred megabytes
+   * while it is read. Callers at the same time share one run. Never rejects, as verifications wait for the first run.
+   * Resolves to `false` when a source could load nothing at all.
    */
-  public refreshEuAnchors(): Promise<void> {
-    if (this.euRefreshing) return this.euRefreshing
-    this.euRefreshing = this.doRefreshEuAnchors().finally(() => {
-      this.euRefreshing = null
-    })
-    return this.euRefreshing
-  }
-
-  private async doRefreshEuAnchors(): Promise<void> {
-    const failed: { source: EuSource; reason: string }[] = []
-    for (const source of this.euSources) {
-      try {
-        const anchors = await this.ingestion.anchorsFromSource(source)
-        this.euSnapshots.set(
-          source,
-          dedupeCertificates(anchors).map((certificate) => certificate.toString('base64')),
-        )
-      } catch (error) {
-        failed.push({ source, reason: error instanceof Error ? error.message : String(error) })
+  public refresh(): Promise<boolean> {
+    this.refreshing ??= (async () => {
+      let everySourceLoaded = true
+      for (const source of this.sources) {
+        if (!source.refresh) continue
+        // A source keeps what it has when its own refresh fails; this is for a failure it did not foresee
+        const loaded = await source.refresh().catch((error: unknown) => {
+          this.logger.error({ err: error }, 'Verifier trust: a source failed to refresh')
+          return false
+        })
+        everySourceLoaded &&= loaded
       }
-    }
-    this.euRefreshedAtMs = Date.now()
-    if (failed.length > 0) {
-      this.logger.warn(
-        { failed, retained: failed.map((failure) => this.euSnapshots.get(failure.source)?.length ?? 0) },
-        `Verifier trust anchors: ${failed.length}/${this.euSources.length} EU source(s) failed to refresh; keeping last good snapshot(s)`,
-      )
-    }
+      return everySourceLoaded
+    })().finally(() => {
+      this.refreshing = null
+    })
+    return this.refreshing
   }
 
-  private get euSources(): EuSource[] {
-    return this.sources.filter((source): source is EuSource => source === 'lotl' || source === 'lote')
+  /** The first load, which every verification waits for. Later refreshes run beside the verifications. */
+  private loadOnce(): Promise<boolean> {
+    this.firstLoad ??= this.refresh()
+    return this.firstLoad
   }
 
-  /** Current EU anchors: blocks only for the very first load, otherwise serves the snapshot and refreshes stale ones in the background. */
-  private async euAnchors(): Promise<string[]> {
-    if (this.euRefreshedAtMs === 0) {
-      await this.refreshEuAnchors()
-    } else if (Date.now() - this.euRefreshedAtMs > this.agent.agencyConfig.verifierTrustRefreshSeconds * 1000) {
-      void this.refreshEuAnchors().catch(() => undefined)
-    }
-    return this.euSources.flatMap((source) => this.euSnapshots.get(source) ?? [])
-  }
-
-  private async registryIacaAnchors(): Promise<string[]> {
-    const entries = await readIacaRegistry(this.agent)
-    return entries.map((entry) => entry.certificateBase64)
+  /** Each run schedules the next: at the regular interval, or sooner when a source could load nothing. */
+  private async scheduleNextAfter(run: Promise<boolean>): Promise<void> {
+    const everySourceLoaded = await run
+    if (this.destroyed) return
+    const intervalMs = this.agent.agencyConfig.verifierTrustRefreshSeconds * 1000
+    this.refreshTimer = setTimeout(
+      () => void this.scheduleNextAfter(this.refresh()),
+      everySourceLoaded ? intervalMs : Math.min(intervalMs, TRUST_REFRESH_RETRY_MS),
+    )
+    this.refreshTimer.unref()
   }
 }

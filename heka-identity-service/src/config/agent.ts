@@ -1,6 +1,7 @@
 import type { AskarModuleConfigStoreOptions } from '@credo-ts/askar'
 import type { InitConfig } from '@credo-ts/core'
 
+import { X509Certificate } from 'node:crypto'
 import { resolve } from 'path'
 
 import { DidCommModuleConfigOptions } from '@credo-ts/didcomm'
@@ -13,13 +14,8 @@ import { SigningKey } from 'ethers'
 import express from 'express'
 
 import { AriesCredentialFormat, ProtocolType } from 'common/types'
+import { normalizeBase64Certificate, parseSignerCertificates } from 'mdoc-issuer-ca/certificate-list'
 import { isProfileName, PROFILE_NAMES } from 'mdoc-issuer-ca/certificate-profiles'
-import {
-  EU_LOTE_ISSUER_SERVICE_TYPES,
-  EU_TL_ISSUER_SERVICE_TYPES,
-  narrowIssuerServiceTypes,
-  splitCommaList,
-} from 'mdoc-issuer-ca/eu-service-types'
 
 import { CredentialsConfiguration } from './credential-configuration'
 import { FileSystemConfig } from './file-storage'
@@ -61,6 +57,105 @@ function parseTrustListPointers(raw: string): TrustListPointer[] {
       ...(typeof pointer.schemeOperatorName === 'string' ? { schemeOperatorName: pointer.schemeOperatorName } : {}),
     }
   })
+}
+
+/** One ETSI TS 119 602 list the verifier reads issuer anchors from. */
+export interface EuLoteSource {
+  url: string
+  /** The certificates the list's signature is pinned to, as base64 DER. They count for this list only. */
+  signerCertificates: string[]
+  /**
+   * `profile`: the list has to be an EU PID Providers List or an EU Pub-EAA Providers List. `schema`: it only has to
+   * be a well-formed list, for one that claims no EU profile (Heka's own) or misses it (the German PID list).
+   */
+  validation: 'profile' | 'schema'
+  /** The `SchemeTerritory` values a `profile` list may declare. Unset, the profiles ask for `EU`. */
+  territories?: string[]
+}
+
+const EU_LOTE_SOURCE_KEYS = ['url', 'signerCertificates', 'validation', 'territories']
+
+/**
+ * A list signer certificate of the configuration (a PEM block or base64 DER) as base64 DER. A value that isn't a
+ * certificate fails here, at startup: it could never verify a list. Node's parser reads it, not Credo's, which
+ * refuses a certificate whose key the agents can't use, and a list signer may have such a key (RSASSA-PSS).
+ */
+function parseListSignerCertificate(value: string, name: string): string {
+  try {
+    return new X509Certificate(Buffer.from(normalizeBase64Certificate(value), 'base64')).raw.toString('base64')
+  } catch {
+    throw new Error(`${name} holds a value that is not an X.509 certificate (PEM or base64 DER)`)
+  }
+}
+
+function parseEuLoteSources(raw: string): EuLoteSource[] {
+  if (!raw.trim()) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error('EU_LOTE_SOURCES must be a JSON array')
+  }
+  if (!Array.isArray(parsed)) throw new Error('EU_LOTE_SOURCES must be a JSON array')
+
+  const sources = parsed.map((entry: unknown, index): EuLoteSource => {
+    const name = `EU_LOTE_SOURCES[${index}]`
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      throw new Error(`${name} must be an object`)
+    }
+    const unknownKeys = Object.keys(entry).filter((key) => !EU_LOTE_SOURCE_KEYS.includes(key))
+    if (unknownKeys.length > 0) {
+      throw new Error(
+        `${name} has unknown properties: ${unknownKeys.join(', ')} (allowed: ${EU_LOTE_SOURCE_KEYS.join(', ')})`,
+      )
+    }
+    const { url, signerCertificates, validation = 'profile', territories } = entry as Record<string, unknown>
+
+    if (typeof url !== 'string' || !isHttpUrl(url)) throw new Error(`${name}.url must be an http(s) URL`)
+    if (
+      !Array.isArray(signerCertificates) ||
+      signerCertificates.length === 0 ||
+      !signerCertificates.every((certificate) => typeof certificate === 'string' && certificate.trim() !== '')
+    ) {
+      throw new Error(`${name}.signerCertificates must be a non-empty array of certificates (PEM or base64 DER)`)
+    }
+    if (validation !== 'profile' && validation !== 'schema') {
+      throw new Error(`${name}.validation must be "profile" or "schema"`)
+    }
+    if (territories !== undefined) {
+      if (
+        !Array.isArray(territories) ||
+        territories.length === 0 ||
+        !territories.every((territory) => typeof territory === 'string' && /^[A-Z]{2}$/.test(territory))
+      ) {
+        throw new Error(`${name}.territories must be a non-empty array of two-letter codes in upper case`)
+      }
+      // A schema-only list is not checked against a territory, so the value would promise a check that isn't made
+      if (validation === 'schema') throw new Error(`${name}.territories applies to "profile" validation only`)
+    }
+
+    return {
+      url,
+      signerCertificates: (signerCertificates as string[]).map((certificate) =>
+        parseListSignerCertificate(certificate, `${name}.signerCertificates`),
+      ),
+      validation,
+      ...(territories ? { territories: territories as string[] } : {}),
+    }
+  })
+
+  // The accepted copy of a list is kept by its location
+  const duplicate = sources.find((source, index) => sources.findIndex(({ url }) => url === source.url) !== index)
+  if (duplicate) throw new Error(`EU_LOTE_SOURCES names ${duplicate.url} more than once`)
+  return sources
+}
+
+/** Split a comma-separated environment value into trimmed, non-empty entries. */
+function splitCommaList(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
 }
 
 /**
@@ -223,30 +318,27 @@ export default registerAs('agent', () => {
   // with their OJEU-published signer certificates). Invalid JSON / shape fails fast at startup.
   const trustListPointers = parseTrustListPointers(process.env.TRUST_LIST_POINTERS ?? '')
 
-  // Optional comma-separated narrowing of EU_TL_ISSUER_SERVICE_TYPES (validated at startup, see
-  // mdoc-issuer-ca/eu-service-types.ts).
-  const euTrustedListServiceTypes = process.env.EU_TRUSTED_LIST_SERVICE_TYPES ?? ''
-  narrowIssuerServiceTypes(
-    splitCommaList(euTrustedListServiceTypes),
-    EU_TL_ISSUER_SERVICE_TYPES,
-    'EU_TRUSTED_LIST_SERVICE_TYPES',
+  // Source 'lotl': the EU List of Trusted Lists and the national XML lists it points to. The list of lists is
+  // verified against EU_LOTL_SIGNER_CERTIFICATES (PEM blocks or comma/whitespace-separated base64 DER) or, when that
+  // is unset, against the signer set shipped in @owf/eudi-tl; each national list against the signers the list of
+  // lists publishes for it. EU_LOTL_SCHEME_TERRITORIES limits the Member States (empty = all).
+  const euLotlUrl = process.env.EU_LOTL_URL || 'https://ec.europa.eu/tools/lotl/eu-lotl.xml'
+  if (!isHttpUrl(euLotlUrl)) throw new Error('EU_LOTL_URL must be an http(s) URL')
+  const euLotlSignerCertificates = parseSignerCertificates(process.env.EU_LOTL_SIGNER_CERTIFICATES ?? '').map(
+    (certificate) => parseListSignerCertificate(certificate, 'EU_LOTL_SIGNER_CERTIFICATES'),
   )
+  const euLotlSchemeTerritories = splitCommaList(process.env.EU_LOTL_SCHEME_TERRITORIES ?? '')
 
-  // Source 'lotl': the EU List of Trusted Lists. EU_LOTL_SIGNER_CERTIFICATES pins the Commission's LoTL
-  // signer; national TL signers are taken from the verified LoTL. EU_LOTL_SCHEME_TERRITORIES (optional)
-  // limits the Member States (empty = all).
-  const euLotlUrl = process.env.EU_LOTL_URL ?? ''
-  const euLotlSignerCertificates = process.env.EU_LOTL_SIGNER_CERTIFICATES ?? ''
-  const euLotlSchemeTerritories = process.env.EU_LOTL_SCHEME_TERRITORIES ?? ''
+  // Source 'lote': ETSI TS 119 602 Lists of Trusted Entities (PID providers, Pub-EAA providers), a JSON array of
+  // { url, signerCertificates: string[], validation?: "profile" | "schema", territories?: string[] }. Each list is
+  // verified against its own signer certificates only. Invalid JSON or shape fails fast at startup.
+  const euLoteSources = parseEuLoteSources(process.env.EU_LOTE_SOURCES ?? '')
 
-  // Source 'lote': ETSI TS 119 602 Lists of Trusted Entities (PID providers, wallet providers, registrars,
-  // pub-EAA providers). Comma-separated list URLs; each list's JWS signer (x5c leaf) must byte-match one of
-  // the pinned EU_LOTE_SIGNER_CERTIFICATES. Optional EU_LOTE_SERVICE_TYPES narrows EU_LOTE_ISSUER_SERVICE_TYPES
-  // (validated at startup, see mdoc-issuer-ca/eu-service-types.ts).
-  const euLoteUrls = process.env.EU_LOTE_URLS ?? ''
-  const euLoteSignerCertificates = process.env.EU_LOTE_SIGNER_CERTIFICATES ?? ''
-  const euLoteServiceTypes = process.env.EU_LOTE_SERVICE_TYPES ?? ''
-  narrowIssuerServiceTypes(splitCommaList(euLoteServiceTypes), EU_LOTE_ISSUER_SERVICE_TYPES, 'EU_LOTE_SERVICE_TYPES')
+  // The credential types (mdoc doctype or SD-JWT VC vct, exact match) that count as person identification data: an
+  // EU PID provider is trusted for these types and for no other, and no other EU provider is trusted for them.
+  const euPidCredentialTypes = splitCommaList(
+    process.env.EU_PID_CREDENTIAL_TYPES || 'eu.europa.ec.eudi.pid.1,urn:eudi:pid:1',
+  )
 
   // Trust anchors the service consults when IT verifies credentials (relying-party role) — a
   // comma-separated union. 'registry' = the tenants' own issuer anchors (IACA registry for mdoc, the
@@ -264,20 +356,12 @@ export default registerAs('agent', () => {
       )
     }
   }
-  // An enabled EU source without its URL or pinned signer could never verify a list and would silently
-  // contribute nothing (every refresh fails) — refuse to start instead.
-  if (verifierTrustSources.includes('lotl') && (!euLotlUrl.trim() || !euLotlSignerCertificates.trim())) {
-    throw new Error(
-      'VERIFIER_TRUST_SOURCES includes lotl, which requires EU_LOTL_URL and EU_LOTL_SIGNER_CERTIFICATES to be set',
-    )
+  // Without a list to read, the source would contribute nothing and nobody would notice: refuse to start instead
+  if (verifierTrustSources.includes('lote') && euLoteSources.length === 0) {
+    throw new Error('VERIFIER_TRUST_SOURCES includes lote, which requires EU_LOTE_SOURCES to name at least one list')
   }
-  if (verifierTrustSources.includes('lote') && (!euLoteUrls.trim() || !euLoteSignerCertificates.trim())) {
-    throw new Error(
-      'VERIFIER_TRUST_SOURCES includes lote, which requires EU_LOTE_URLS and EU_LOTE_SIGNER_CERTIFICATES to be set',
-    )
-  }
-  // How often the EU sources of the verifier trust set are re-fetched (seconds; default hourly).
-  const verifierTrustRefreshSeconds = Number(process.env.VERIFIER_TRUST_REFRESH_SECONDS ?? '3600')
+  // How often the EU sources of the verifier trust set are re-fetched (seconds; default daily).
+  const verifierTrustRefreshSeconds = Number(process.env.VERIFIER_TRUST_REFRESH_SECONDS ?? '86400')
   if (!Number.isInteger(verifierTrustRefreshSeconds) || verifierTrustRefreshSeconds <= 0) {
     throw new Error('VERIFIER_TRUST_REFRESH_SECONDS must be a positive integer number of seconds')
   }
@@ -381,13 +465,11 @@ export default registerAs('agent', () => {
     trustListSchemeOperator,
     trustListPartnerCertificates,
     trustListPointers,
-    euTrustedListServiceTypes,
     euLotlUrl,
     euLotlSignerCertificates,
     euLotlSchemeTerritories,
-    euLoteUrls,
-    euLoteSignerCertificates,
-    euLoteServiceTypes,
+    euLoteSources,
+    euPidCredentialTypes,
     verifierTrustSources,
     verifierTrustRefreshSeconds,
     accessCertificate,

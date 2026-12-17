@@ -1,24 +1,13 @@
-import { webcrypto } from 'node:crypto'
-
 import { AgentContext, ClaimFormat, SdJwtVcPayload, X509Certificate } from '@credo-ts/core'
 import { OpenId4VciCredentialFormatProfile, OpenId4VciCredentialRequestToCredentialMapper } from '@credo-ts/openid4vc'
 import { createMock } from '@golevelup/ts-vitest'
-import * as x509 from '@peculiar/x509'
 
+import { createTestCertificate } from '../../../__tests__/test-certificates'
 import { createCredentialRequestToCredentialMapper, CredentialIssuanceMetadata } from '../credential-mapper'
 
-const crypto = webcrypto as unknown as Crypto
-x509.cryptoProvider.set(crypto)
-const alg = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const
-
-async function makeCertificateBase64(commonName: string): Promise<string> {
-  const keys = await crypto.subtle.generateKey(alg, true, ['sign', 'verify'])
-  const certificate = await x509.X509CertificateGenerator.createSelfSigned(
-    { keys, name: `CN=${commonName}`, notBefore: new Date('2026-01-01Z'), notAfter: new Date('2031-01-01Z') },
-    crypto,
-  )
-  return Buffer.from(certificate.rawData).toString('base64')
-}
+const makeCertificateBase64 = async (commonName: string): Promise<string> =>
+  (await createTestCertificate(commonName, { notBefore: new Date('2026-01-01Z'), notAfter: new Date('2031-01-01Z') }))
+    .base64
 
 type MapperOptions = Parameters<OpenId4VciCredentialRequestToCredentialMapper>[0]
 

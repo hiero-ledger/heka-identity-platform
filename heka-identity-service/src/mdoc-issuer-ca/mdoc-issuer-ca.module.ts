@@ -22,7 +22,7 @@ import { VerifierTrustAnchorService } from './verifier-trust-anchor.service'
     SchemeTrustListService,
     VerifierTrustAnchorService,
     // String-token aliases so code running inside Credo's agent context (the OID4VCI credential mapper,
-    // the X.509 trusted-certificates hook) can resolve these services via ModuleRef, outside Nest
+    // the trusted-issuers hook) can resolve these services via ModuleRef, outside Nest
     // constructor injection.
     { provide: MDOC_ISSUER_CA_SERVICE, useExisting: MdocIssuerCaService },
     { provide: VERIFIER_TRUST_ANCHOR_SERVICE, useExisting: VerifierTrustAnchorService },

@@ -1,26 +1,7 @@
-import { webcrypto } from 'node:crypto'
-
-import * as x509 from '@peculiar/x509'
-
+import { createTestCertificate } from '../../__tests__/test-certificates'
 import { parseConfiguredAnchors, parseSignerCertificates } from '../certificate-list'
 
-const crypto = webcrypto as unknown as Crypto
-x509.cryptoProvider.set(crypto)
-
-const generateCertB64 = async (commonName: string): Promise<string> => {
-  const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])
-  const cert = await x509.X509CertificateGenerator.createSelfSigned(
-    {
-      keys,
-      name: `CN=${commonName}`,
-      notBefore: new Date('2026-01-01T00:00:00Z'),
-      notAfter: new Date('2031-01-01T00:00:00Z'),
-      extensions: [],
-    },
-    crypto,
-  )
-  return Buffer.from(cert.rawData).toString('base64')
-}
+const generateCertB64 = async (commonName: string): Promise<string> => (await createTestCertificate(commonName)).base64
 
 describe('parseConfiguredAnchors', () => {
   let certB64: string

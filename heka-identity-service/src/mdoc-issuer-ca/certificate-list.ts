@@ -1,7 +1,7 @@
 import { X509Certificate } from '@credo-ts/core'
 
 /**
- * Parsing helpers for **certificate-list config values** (`EU_TRUSTED_ISSUER_CERTIFICATES`,
+ * Parsing helpers for **certificate-list config values** (`TRUST_LIST_PARTNER_CERTIFICATES`,
  * `EU_LOTL_SIGNER_CERTIFICATES`): either PEM `-----BEGIN CERTIFICATE-----` blocks or
  * comma/whitespace-separated base64 DER. Empty config → empty list. One tokenizer feeds both output
  * forms — parsed `X509Certificate`s (trust-anchor use) and normalized base64 DER strings
@@ -21,10 +21,7 @@ export function normalizeBase64Certificate(input: string): string {
   return input.replace(/-----(?:BEGIN|END) CERTIFICATE-----/g, '').replace(/\s+/g, '')
 }
 
-/**
- * Parse a signer-cert-list config value into normalized base64 DER strings — the byte-comparison form
- * `verifyTrustedListSignature` pins Trusted-List signers against.
- */
+/** Parse a signer-cert-list config value into normalized base64 DER strings, one per certificate. */
 export function parseSignerCertificates(raw: string): string[] {
   return tokenizeCertificateList(raw).map(normalizeBase64Certificate).filter(Boolean)
 }
@@ -32,17 +29,4 @@ export function parseSignerCertificates(raw: string): string[] {
 /** Parse a curated-anchor-list config value into `X509Certificate`s. */
 export function parseConfiguredAnchors(raw: string): X509Certificate[] {
   return tokenizeCertificateList(raw).map((token) => X509Certificate.fromEncodedCertificate(token.trim()))
-}
-
-/** De-duplicate certificates by base64 DER (two sources/lists may carry the same cross-border CA). */
-export function dedupeCertificates(certificates: X509Certificate[]): X509Certificate[] {
-  const seen = new Set<string>()
-  const unique: X509Certificate[] = []
-  for (const certificate of certificates) {
-    const der = certificate.toString('base64')
-    if (seen.has(der)) continue
-    seen.add(der)
-    unique.push(certificate)
-  }
-  return unique
 }

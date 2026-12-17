@@ -1,7 +1,7 @@
 export { MdocIssuerCaModule } from './mdoc-issuer-ca.module'
 export { MdocIssuerCaService } from './mdoc-issuer-ca.service'
 export { EuTrustAnchorIngestionService } from './eu-trust-anchor-ingestion.service'
-export { EU_LOTE_SERVICE_TYPE } from './eu-service-types'
+export { EU_LOTE_SERVICE_TYPE, EU_TL_SERVICE_TYPE } from './eu-service-types'
 export {
   HEKA_LOTE,
   SCHEME_LIST_IDS,

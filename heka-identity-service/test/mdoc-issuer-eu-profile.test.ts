@@ -4,7 +4,7 @@ import { Kms, Mdoc, X509Certificate } from '@credo-ts/core'
 import { MikroORM } from '@mikro-orm/core'
 import { PostgreSqlDriver, SchemaGenerator } from '@mikro-orm/postgresql'
 import { INestApplication } from '@nestjs/common'
-import * as x509 from '@peculiar/x509'
+import { parseCertificate } from '@owf/x509'
 import request from 'supertest'
 
 import { Agent, AGENT_TOKEN } from 'src/common/agent'
@@ -112,18 +112,19 @@ describe('mdoc issuer CA — EUDI PID certificate profile (TS 119 412-6)', () =>
     }
 
     // the DSC passes the TS 119 412-6 clause 4 checklist
-    const dsc = new x509.X509Certificate(Buffer.from(dscBase64, 'base64'))
+    // The certificates are the service's own, which is what `parseCertificate` of @owf/x509 is for
+    const dsc = parseCertificate(dscBase64)
     const assessment = assessEuSigningCertificate(dscBase64, { requiredQcType: ID_ETSI_QCT_PID_OID })
     expect(assessment.violations).toEqual([])
     expect(assessment.met).toBe(true)
-    expect(dsc.subject).toContain('2.5.4.97=VATDE-0123456789')
-    expect(dsc.subject).toContain('CN=Heka PID DSC')
-    expect(dsc.getExtension(x509.ExtendedKeyUsageExtension)).toBeNull() // no ISO mdlDS EKU on a PID DSC
+    expect(dsc.subject.organizationIdentifier).toBe('VATDE-0123456789')
+    expect(dsc.subject.commonName).toBe('Heka PID DSC')
+    expect(dsc.extendedKeyUsage).toBeUndefined() // no ISO mdlDS EKU on a PID DSC
 
     // its AIA caIssuers points at the public IACA download, which serves the IACA DER
-    const aia = dsc.getExtension(x509.AuthorityInfoAccessExtension)
-    const caIssuers = aia?.caIssuers.map((name) => name.value) ?? []
-    expect(caIssuers).toEqual([expect.stringMatching(new RegExp(`/mdoc-issuers/certificates/${iacaFingerprint}$`))])
+    expect(dsc.caIssuersUrls).toEqual([
+      expect.stringMatching(new RegExp(`/mdoc-issuers/certificates/${iacaFingerprint}$`)),
+    ])
     const download = await request(app)
       .get(`/mdoc-issuers/certificates/${iacaFingerprint}`)
       .buffer(true)
@@ -134,10 +135,10 @@ describe('mdoc issuer CA — EUDI PID certificate profile (TS 119 412-6)', () =>
     await request(app).get('/mdoc-issuers/certificates/0000').expect(404)
 
     // the IACA is a self-signed CA with the same legal-person DN; the chain validates in Credo
-    const iaca = new x509.X509Certificate(Buffer.from(iacaBase64, 'base64'))
-    expect(iaca.subject).toBe(iaca.issuer)
-    expect(iaca.subject).toContain('2.5.4.97=VATDE-0123456789')
-    expect(iaca.getExtension(x509.BasicConstraintsExtension)?.ca).toBe(true)
+    const iaca = parseCertificate(iacaBase64)
+    expect(iaca.subject.rfc4514).toBe(iaca.issuer.rfc4514)
+    expect(iaca.subject.organizationIdentifier).toBe('VATDE-0123456789')
+    expect(iaca.basicConstraints?.cA).toBe(true)
     const verifierTenant = await agent.modules.tenants.createTenant({ config: { label: 'verifier' } })
     const verifierAgent = await agent.modules.tenants.getTenantAgent({ tenantId: verifierTenant.id })
     try {
@@ -181,16 +182,15 @@ describe('mdoc issuer CA — EUDI PID certificate profile (TS 119 412-6)', () =>
     })
     expect(provisioned.body.iaca.keyId).toBeUndefined()
 
-    const iaca = new x509.X509Certificate(Buffer.from(provisioned.body.iaca.certificateBase64 as string, 'base64'))
-    expect(iaca.subject).toContain('2.5.4.97=VATFR-9876543210')
-    expect(iaca.subject).not.toContain('VATDE-0123456789')
+    const iaca = parseCertificate(provisioned.body.iaca.certificateBase64 as string)
+    expect(iaca.subject.organizationIdentifier).toBe('VATFR-9876543210')
 
     // the DSC minted under it is an EN 319 412-3 legal-person EAA certificate carrying the tenant's policy
     expect(provisioned.body.dscs).toHaveLength(1)
-    const dsc = new x509.X509Certificate(Buffer.from(provisioned.body.dscs[0].certificateBase64 as string, 'base64'))
-    expect(dsc.subject).toContain('2.5.4.97=VATFR-9876543210')
-    expect(dsc.subject).toContain('CN=Heka EAA DSC')
-    expect(dsc.getExtension(x509.CertificatePolicyExtension)?.policies).toEqual([tenantPolicyOid])
+    const dsc = parseCertificate(provisioned.body.dscs[0].certificateBase64 as string)
+    expect(dsc.subject.organizationIdentifier).toBe('VATFR-9876543210')
+    expect(dsc.subject.commonName).toBe('Heka EAA DSC')
+    expect(dsc.policies.map((policy) => policy.oid)).toEqual([tenantPolicyOid])
     expect(assessEuSigningCertificate(provisioned.body.dscs[0].certificateBase64 as string).violations).toEqual([])
 
     // and the read model reports the same provisioning facts

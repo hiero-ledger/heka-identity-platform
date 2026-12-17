@@ -1,39 +1,69 @@
-import { X509Certificate } from '@credo-ts/core'
+import type { TrustedList, TrustedListPointer } from '@owf/eudi-tl'
+
+import { X509Certificate as NodeX509Certificate } from 'node:crypto'
+
+import { TypedArrayEncoder, X509Certificate } from '@credo-ts/core'
 import { Inject, Injectable } from '@nestjs/common'
-import { assertValidLote } from '@owf/eudi-lote'
+import {
+  getEuLotlTrustAnchors,
+  getPointerSigningCertificates,
+  getTrustAnchors,
+  parseTrustedList,
+  ServiceStatus,
+  TrustedListProfiles,
+  TslType,
+  validateTrustedListProfile,
+  verifyTrustedListSignature,
+} from '@owf/eudi-tl'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
 import { InjectLogger, Logger } from 'common/logger'
 
-import { parseConfiguredAnchors, parseSignerCertificates, normalizeBase64Certificate } from './certificate-list'
-import { decodeLoteJws, DecodedLoteJws, extractLoteAnchors, LOTE_JWT_TYP, readLoteListInfo } from './eu-lote'
-import {
-  EU_LOTE_ISSUER_SERVICE_TYPES,
-  EU_TL_ISSUER_SERVICE_TYPES,
-  narrowIssuerServiceTypes,
-  splitCommaList,
-} from './eu-service-types'
-import {
-  parseLotlPointers,
-  parseTrustedListAnchors,
-  parseTrustedListInfo,
-  ListIssueInfo,
-} from './eu-trusted-list-parser'
-import { verifyTrustedListSignature } from './eu-trusted-list-signature'
+import { readLote, verifyLoteSignature } from './eu-lote'
+import { EU_TL_SERVICE_TYPE } from './eu-service-types'
 
-/** The external anchor sources the service can ingest. */
-export type IngestedTrustSource = 'config' | 'lotl' | 'lote'
+/** What an EU list says a trusted entity issues: person identification data, or one of three kinds of attestation. */
+export type EuTrustedEntityCategory = 'pid' | 'pubEaa' | 'qeaa' | 'eaa'
 
-/** Network limits for the trust documents (fetched in the background, never inside a verification). */
+/** One trusted entity of an accepted EU list, reduced to what a verification needs. Certificates are base64 DER. */
+export interface EuTrustedEntity {
+  category: EuTrustedEntityCategory
+  /** The certificates of the entity's issuance services: at least one. */
+  issuance: string[]
+  /** The certificates of its revocation services. Absent when the list names none. */
+  status?: string[]
+}
+
+/** An EU list that passed every check of the ingestion. */
+export interface EuTrustedEntityList {
+  location: string
+  /** Absent when the list declares none, as a closed XML list does. */
+  nextUpdate?: Date
+  entities: EuTrustedEntity[]
+}
+
+/** An EU list that was not accepted in this run, so its last accepted copy is all a verifier may still use. */
+export interface EuListFailure {
+  location: string
+  /** The Member State of a national XML list. */
+  territory?: string
+  reason: string
+}
+
+/** The outcome of one ingestion run, list by list. */
+export interface EuListIngestion {
+  lists: EuTrustedEntityList[]
+  failed: EuListFailure[]
+}
+
+/** Network limits for the trust documents, which are fetched in the background and never inside a verification. */
 export interface TrustDocumentLimits {
   /** Per-request timeout, headers and body included. */
   timeoutMs: number
-  /** Maximum size of a TS 119 612 XML document (the LoTL or a national Trusted List). */
+  /** Maximum size of a TS 119 612 XML document (the list of lists or a national list). */
   trustedListBytes: number
-  /** Maximum size of a TS 119 602 LoTE JWS. */
+  /** Maximum size of a TS 119 602 LoTE. */
   loteBytes: number
-  /** How many national Trusted Lists are fetched at once during a LoTL traversal. */
-  concurrency: number
 }
 
 /** Grace after a list's `NextUpdate` before it counts as stale (publisher clock skew, publication lag). */
@@ -43,27 +73,30 @@ export const DEFAULT_TRUST_DOCUMENT_LIMITS: Readonly<TrustDocumentLimits> = {
   timeoutMs: 15_000,
   trustedListBytes: 20 * 1024 * 1024,
   loteBytes: 5 * 1024 * 1024,
-  concurrency: 4,
 }
 
+const XML_LIST_MIME_TYPE = 'application/vnd.etsi.tsl+xml'
+
 /**
- * **Ingestion** of EU trust anchors — the one place that fetches, verifies and parses the official
- * lists: the eIDAS **List of Trusted Lists** (`lotl`, ETSI TS 119 612 / XAdES, QTSPs incl. QEAA
- * providers), the **Lists of Trusted Entities** (`lote`, ETSI TS 119 602, the wallet-era actors) and the
- * operator-curated partner (`config`) anchors, for the service's own verifier trust provider
- * (`VerifierTrustAnchorService`).
+ * **Ingestion** of the EU trust lists: the one place that fetches, verifies and reads them, for the service's own
+ * verifier trust (`VerifierTrustAnchorService`).
  *
- * Every list is individually FAIL-CLOSED (a tampered or unverifiable list only excludes its own anchors,
- * never injects any); across lists of one source the union is BEST-EFFORT and logged. Only
- * credential-issuer services become anchors (`eu-service-types.ts`), every fetch is bounded by
- * {@link TrustDocumentLimits}, and stale or replayed lists are rejected (`checkFreshnessAndRecordSequence`).
+ * - `lotl`: the eIDAS **List of Trusted Lists** and the national XML lists it points to (ETSI TS 119 612), read with
+ *   `@owf/eudi-tl`. The providers of qualified attestations are listed there.
+ * - `lote`: the configured **Lists of Trusted Entities** (ETSI TS 119 602), read with `@owf/eudi-jades` and
+ *   `@owf/eudi-lote` (`eu-lote.ts`). The PID providers and the public sector attestation providers are listed there.
+ *
+ * Each list is accepted only as a whole and only when its signature comes from a pinned signer whose certificate is
+ * valid now, it is not past its `NextUpdate` and it is not older than the copy accepted before. A list that fails is
+ * reported with its reason and adds no anchor; the other lists go on. Which services become anchors is a fixed table,
+ * whatever a list or the configuration says, and every fetch is bounded by {@link TrustDocumentLimits}.
  */
 @Injectable()
 export class EuTrustAnchorIngestionService {
   /** Mutable so tests can tighten the limits; production uses the defaults. */
   public limits: TrustDocumentLimits = { ...DEFAULT_TRUST_DOCUMENT_LIMITS }
 
-  /** Last accepted `TSLSequenceNumber` / `LoTESequenceNumber` per list location (this process only). */
+  /** Last accepted `TSLSequenceNumber` or `LoTESequenceNumber` per list location (this process only). */
   private readonly lastSequenceByLocation = new Map<string, number>()
 
   public constructor(
@@ -71,188 +104,212 @@ export class EuTrustAnchorIngestionService {
     @InjectLogger(EuTrustAnchorIngestionService) private readonly logger: Logger,
   ) {}
 
-  /** Resolve one source's anchors. */
-  public async anchorsFromSource(source: IngestedTrustSource): Promise<X509Certificate[]> {
-    if (source === 'lotl') return this.anchorsFromLotl()
-    if (source === 'lote') return this.anchorsFromLote()
-    return this.anchorsFromConfig()
-  }
-
-  /** The operator-curated partner anchors from `TRUST_LIST_PARTNER_CERTIFICATES` (no network). */
-  public anchorsFromConfig(): X509Certificate[] {
-    return parseConfiguredAnchors(this.agent.agencyConfig.trustListPartnerCertificates)
-  }
-
   /**
-   * Traverse the EU **List of Trusted Lists**: verify the LoTL against the pinned Commission
-   * signer, then for each Member-State TL it points to, verify that TL against the signer the LoTL
-   * **declared for it** (chain-based trust — the pin is derived from the verified LoTL, not static config)
-   * and extract its granted anchors.
+   * Traverse the EU **List of Trusted Lists**: verify it against the pinned signers of the European Commission, then
+   * read each national list it points to, verified against the signers the list of lists publishes for it.
    *
-   * BEST-EFFORT UNION: a national TL that fails to fetch/verify/parse is skipped and logged, so one
-   * Member State's outage never collapses trust in the others — but each TL remains individually
-   * FAIL-CLOSED, so a tampered TL only excludes its own anchors, never injects them. The LoTL root itself
-   * is fail-closed: if its own signature can't be verified, the whole traversal throws.
+   * National lists are loaded one at a time: parsing and verifying one takes a few hundred megabytes for a moment.
+   *
+   * @throws when the list of lists itself can't be fetched or trusted, in which case no national list is read
    */
-  public async anchorsFromLotl(): Promise<X509Certificate[]> {
-    const lotlUrl = this.agent.agencyConfig.euLotlUrl
-    if (!lotlUrl) {
-      throw new Error('EU_LOTL_URL is required when a trust source list includes lotl')
-    }
-    const lotlXml = await this.fetchTrustDocument(lotlUrl, 'the EU List of Trusted Lists', this.limits.trustedListBytes)
-    await verifyTrustedListSignature(lotlXml, parseSignerCertificates(this.agent.agencyConfig.euLotlSignerCertificates))
-    this.checkFreshnessAndRecordSequence(lotlUrl, 'the EU List of Trusted Lists', parseTrustedListInfo(lotlXml))
+  public async ingestLotl(): Promise<EuListIngestion> {
+    const { euLotlUrl, euLotlSignerCertificates, euLotlSchemeTerritories } = this.agent.agencyConfig
+    const label = 'the EU List of Trusted Lists'
 
-    const schemeTerritories = splitCommaList(this.agent.agencyConfig.euLotlSchemeTerritories)
-    const pointers = parseLotlPointers(lotlXml, { schemeTerritories })
-    const serviceTypes = narrowIssuerServiceTypes(
-      splitCommaList(this.agent.agencyConfig.euTrustedListServiceTypes),
-      EU_TL_ISSUER_SERVICE_TYPES,
-      'EU_TRUSTED_LIST_SERVICE_TYPES',
-    )
-
-    const anchors: X509Certificate[] = []
-    const dropped: { territory: string; location: string; reason: string }[] = []
-    await mapWithConcurrency(pointers, this.limits.concurrency, async (pointer) => {
-      try {
-        const tlXml = await this.fetchTrustDocument(
-          pointer.location,
-          `national Trusted List ${pointer.schemeTerritory || pointer.location}`,
-          this.limits.trustedListBytes,
-        )
-        await verifyTrustedListSignature(tlXml, pointer.expectedSigners)
-        this.checkFreshnessAndRecordSequence(
-          pointer.location,
-          `national Trusted List ${pointer.schemeTerritory || pointer.location}`,
-          parseTrustedListInfo(tlXml),
-        )
-        anchors.push(...this.extractAnchors(tlXml, serviceTypes))
-      } catch (error) {
-        dropped.push({
-          territory: pointer.schemeTerritory || '(unknown)',
-          location: pointer.location,
-          reason: error instanceof Error ? error.message : String(error),
-        })
+    let listOfLists: TrustedList
+    try {
+      const xml = await this.fetchTrustDocument(euLotlUrl, label, this.limits.trustedListBytes)
+      const signers =
+        euLotlSignerCertificates.length > 0
+          ? euLotlSignerCertificates.map((certificate) => TypedArrayEncoder.fromBase64(certificate))
+          : getEuLotlTrustAnchors()
+      listOfLists = await this.loadSignedTrustedList(xml, signers)
+      // As `loadEuLotl` of the package does: another list signed by the same certificates is not the list of lists,
+      // and its pointers say nothing about who signs the national lists
+      const profile = validateTrustedListProfile(listOfLists, TrustedListProfiles.euLotl)
+      if (!profile.valid) {
+        const [issue] = profile.issues.filter(({ severity }) => severity === 'error')
+        throw new Error(`It is not a conforming EU List of Trusted Lists${issue ? `: ${issue.message}` : ''}`)
       }
+      this.checkFreshnessAndRecordSequence(euLotlUrl, listOfLists.nextUpdate, listOfLists.sequenceNumber)
+    } catch (error) {
+      throw new Error(`${label} (${euLotlUrl}) was not accepted: ${describeError(error)}`, { cause: error })
+    }
+
+    const territories = euLotlSchemeTerritories.map((territory) => territory.toUpperCase())
+    const pointers = new Map<string, TrustedListPointer>()
+    for (const pointer of listOfLists.pointersToOtherLists ?? []) {
+      const isXmlList = pointer.mimeType?.toLowerCase().split(';')[0].trim() === XML_LIST_MIME_TYPE
+      const isListOfLists =
+        pointer.location === euLotlUrl || withoutScheme(pointer.tslType) === withoutScheme(TslType.EUlistofthelists)
+      const inTerritory = territories.length === 0 || territories.includes(pointer.schemeTerritory?.toUpperCase() ?? '')
+      if (isXmlList && !isListOfLists && inTerritory) pointers.set(pointer.location, pointer)
+    }
+
+    const lists: EuTrustedEntityList[] = []
+    const failed: EuListFailure[] = []
+    for (const pointer of pointers.values()) {
+      const territory = pointer.schemeTerritory
+      try {
+        lists.push(await this.ingestNationalList(listOfLists, pointer))
+      } catch (error) {
+        failed.push({ location: pointer.location, ...(territory ? { territory } : {}), reason: describeError(error) })
+      }
+    }
+
+    if (failed.length > 0) {
+      // Name every Member State that is missing, so that partial coverage is never silent
+      this.logger.warn(
+        { failed, accepted: lists.length, total: pointers.size },
+        `EU List of Trusted Lists: ${failed.length} of ${pointers.size} national list(s) were not accepted`,
+      )
+    }
+    return { lists, failed }
+  }
+
+  /**
+   * Read the configured **Lists of Trusted Entities**, each against the signer certificates pinned for that list
+   * alone and at the validation level of its source.
+   */
+  public async ingestLote(): Promise<EuListIngestion> {
+    const sources = this.agent.agencyConfig.euLoteSources
+    const lists: EuTrustedEntityList[] = []
+    const failed: EuListFailure[] = []
+
+    for (const source of sources) {
+      const label = `LoTE ${source.url}`
+      try {
+        const jws = await this.fetchTrustDocument(source.url, label, this.limits.loteBytes)
+        const { payload, signerCertificate } = await verifyLoteSignature(jws.trim(), source.signerCertificates)
+        // Neither package looks at the certificate itself
+        assertValidNow(signerCertificate)
+        const lote = readLote(payload, source)
+        const nextUpdate = this.checkFreshnessAndRecordSequence(source.url, lote.nextUpdate, lote.sequenceNumber)
+        lists.push({ location: source.url, nextUpdate, entities: this.usableEntities(lote.entities, label) })
+      } catch (error) {
+        failed.push({ location: source.url, reason: describeError(error) })
+      }
+    }
+
+    if (failed.length > 0) {
+      this.logger.warn(
+        { failed, accepted: lists.length, total: sources.length },
+        `EU Lists of Trusted Entities: ${failed.length} of ${sources.length} list(s) were not accepted`,
+      )
+    }
+    return { lists, failed }
+  }
+
+  private async ingestNationalList(
+    listOfLists: TrustedList,
+    pointer: TrustedListPointer,
+  ): Promise<EuTrustedEntityList> {
+    const label = `national Trusted List ${pointer.schemeTerritory ?? pointer.location}`
+    const signers = getPointerSigningCertificates(listOfLists, {
+      location: pointer.location,
+      mimeType: XML_LIST_MIME_TYPE,
     })
+    if (signers.length === 0) throw new Error('The list of lists publishes no signer certificate for this list')
+    const xml = await this.fetchTrustDocument(pointer.location, label, this.limits.trustedListBytes)
+    const list = await this.loadSignedTrustedList(xml, signers)
+    const nextUpdate = this.checkFreshnessAndRecordSequence(pointer.location, list.nextUpdate, list.sequenceNumber)
 
-    if (dropped.length > 0) {
-      // Best-effort union MUST NOT silently under-cover — name every skipped Member State.
-      this.logger.warn(
-        { dropped, verified: pointers.length - dropped.length, total: pointers.length },
-        `EU LoTL traversal: skipped ${dropped.length}/${pointers.length} national Trusted List(s)`,
-      )
-    }
-
-    return anchors
+    // One entry per trust service provider. Of everything a national list holds (certificate authorities, time
+    // stamping, delivery and validation services), only the issuance of qualified attestations makes an issuer.
+    // A qualified service is either granted or withdrawn (TS 119 612, 5.5.4): the other statuses the package counts
+    // as active belong to services that are not qualified, or to the time before eIDAS.
+    const entities = list.providers.flatMap((provider): EuTrustedEntity[] => {
+      const issuance = getTrustAnchors(
+        { ...list, providers: [provider] },
+        {
+          serviceStatus: [ServiceStatus.Granted],
+          serviceTypeIdentifier: [EU_TL_SERVICE_TYPE.eaaQ],
+          requireCertificate: true,
+        },
+      ).flatMap((anchor) => (anchor.certificate ? [anchor.certificate] : []))
+      return issuance.length > 0 ? [{ category: 'qeaa', issuance }] : []
+    })
+    return { location: pointer.location, nextUpdate, entities: this.usableEntities(entities, label) }
   }
 
   /**
-   * Ingest the configured **ETSI TS 119 602 LoTE** lists (the EUDI-era lists: PID providers,
-   * wallet providers, registrars, pub-EAA providers). Each list is a compact JWS whose `x5c` leaf must
-   * byte-match a pinned `EU_LOTE_SIGNER_CERTIFICATES` entry (FAIL-CLOSED per list), then schema-validated
-   * before its granted anchors are extracted. BEST-EFFORT UNION across lists; throws when every
-   * configured list failed.
+   * Verify the signature of an XML list against `signers`, check the certificate that signed, and parse the list.
+   * This is `loadTrustedList` of `@owf/eudi-tl` in its two steps, because that function doesn't return the signer,
+   * and the package doesn't look at the signer's validity period.
    */
-  public async anchorsFromLote(): Promise<X509Certificate[]> {
-    const urls = splitCommaList(this.agent.agencyConfig.euLoteUrls)
-    if (urls.length === 0) {
-      throw new Error('EU_LOTE_URLS is required when a trust source list includes lote')
-    }
-    const pinnedSigners = parseSignerCertificates(this.agent.agencyConfig.euLoteSignerCertificates)
-    const serviceTypes = narrowIssuerServiceTypes(
-      splitCommaList(this.agent.agencyConfig.euLoteServiceTypes),
-      EU_LOTE_ISSUER_SERVICE_TYPES,
-      'EU_LOTE_SERVICE_TYPES',
-    )
+  private async loadSignedTrustedList(xml: string, signers: Uint8Array[]): Promise<TrustedList> {
+    const { signerCertificateBase64 } = await verifyTrustedListSignature(xml, { trustAnchors: signers })
+    assertValidNow(signerCertificateBase64)
+    return parseTrustedList(xml)
+  }
 
-    const anchors: X509Certificate[] = []
-    const dropped: { url: string; reason: string }[] = []
-    for (const url of urls) {
-      try {
-        const jws = await this.fetchTrustDocument(url, `LoTE ${url}`, this.limits.loteBytes)
-        const decoded = decodeLoteJws(jws)
-        await this.verifyLoteSignature(decoded, pinnedSigners)
-        assertValidLote(decoded.payload)
-        this.checkFreshnessAndRecordSequence(url, `LoTE ${url}`, readLoteListInfo(decoded.payload))
-        anchors.push(
-          ...extractLoteAnchors(decoded.payload, { serviceTypes }).map((base64) =>
-            X509Certificate.fromEncodedCertificate(base64),
-          ),
-        )
-      } catch (error) {
-        dropped.push({ url, reason: error instanceof Error ? error.message : String(error) })
+  /**
+   * The entities with the certificates Credo can parse, each once. Credo parses every trusted certificate on each
+   * chain validation, so one unreadable certificate in a list would otherwise fail every verification. An entity left
+   * without an issuance certificate is dropped.
+   */
+  private usableEntities(entities: EuTrustedEntity[], label: string): EuTrustedEntity[] {
+    const dropped: string[] = []
+    const usable = (certificates: string[]): string[] => {
+      const parsed = new Set<string>()
+      for (const certificate of certificates) {
+        try {
+          parsed.add(X509Certificate.fromEncodedCertificate(certificate.replace(/\s+/g, '')).toString('base64'))
+        } catch (error) {
+          dropped.push(describeError(error))
+        }
+      }
+      return [...parsed]
+    }
+
+    const result = entities.flatMap((entity): EuTrustedEntity[] => {
+      const issuance = usable(entity.issuance)
+      const status = entity.status ? usable(entity.status) : []
+      if (issuance.length === 0) return []
+      // Revocation certificates that are all unreadable leave an empty list, which Credo passes through: the
+      // entity's status lists then have no trusted signer. Leaving `status` out would trust the issuer's own chain
+      return [{ category: entity.category, issuance, ...(entity.status ? { status } : {}) }]
+    })
+    if (dropped.length > 0) {
+      this.logger.warn(
+        { dropped },
+        `${label}: ${dropped.length} certificate(s) could not be parsed and were left out; the rest of the list is used`,
+      )
+    }
+    return result
+  }
+
+  /**
+   * Freshness and replay guard for one list whose signature was verified: refuse a list past its `NextUpdate` (plus
+   * {@link LIST_NEXT_UPDATE_GRACE_MS}) and a sequence number below the last one accepted from the same location, and
+   * record the sequence number on acceptance. A list without a `NextUpdate` or without a sequence number is not
+   * judged on that criterion. Returns the `NextUpdate`.
+   */
+  private checkFreshnessAndRecordSequence(
+    location: string,
+    nextUpdate: string | undefined,
+    sequenceNumber: number | undefined,
+  ): Date | undefined {
+    const nextUpdateTime = nextUpdate === undefined ? undefined : Date.parse(nextUpdate)
+    if (nextUpdateTime !== undefined) {
+      if (Number.isNaN(nextUpdateTime)) throw new Error(`The list has a NextUpdate that is not a date: '${nextUpdate}'`)
+      if (nextUpdateTime + LIST_NEXT_UPDATE_GRACE_MS < Date.now()) {
+        throw new Error(`The list is stale: its NextUpdate ${new Date(nextUpdateTime).toISOString()} has passed`)
       }
     }
-
-    if (dropped.length > 0) {
-      this.logger.warn(
-        { dropped, verified: urls.length - dropped.length, total: urls.length },
-        `EU LoTE ingestion: skipped ${dropped.length}/${urls.length} list(s)`,
-      )
-    }
-    if (dropped.length === urls.length) {
-      throw new Error(
-        `All ${urls.length} configured LoTE list(s) failed: ${dropped.map((drop) => drop.reason).join('; ')}`,
-      )
-    }
-    return anchors
-  }
-
-  /**
-   * Freshness and replay guard for one **signature-verified** list: reject a list past its `NextUpdate`
-   * (plus {@link LIST_NEXT_UPDATE_GRACE_MS}) and a sequence number lower than the last one accepted from the
-   * same location; record the sequence on acceptance. A list without a `NextUpdate` (a closed list) or
-   * without a sequence number is not judged on that criterion.
-   */
-  private checkFreshnessAndRecordSequence(location: string, label: string, info: ListIssueInfo): void {
-    if (info.nextUpdate && info.nextUpdate.getTime() + LIST_NEXT_UPDATE_GRACE_MS < Date.now()) {
-      throw new Error(`${label} is stale: its NextUpdate ${info.nextUpdate.toISOString()} has passed`)
-    }
-    if (info.sequenceNumber !== undefined) {
+    if (sequenceNumber !== undefined) {
       const last = this.lastSequenceByLocation.get(location)
-      if (last !== undefined && info.sequenceNumber < last) {
-        throw new Error(`${label} sequence number regressed: got ${info.sequenceNumber}, last accepted ${last}`)
+      if (last !== undefined && sequenceNumber < last) {
+        throw new Error(`The sequence number of the list went back: got ${sequenceNumber}, last accepted ${last}`)
       }
-      this.lastSequenceByLocation.set(location, info.sequenceNumber)
+      this.lastSequenceByLocation.set(location, sequenceNumber)
     }
+    return nextUpdateTime === undefined ? undefined : new Date(nextUpdateTime)
   }
 
   /**
-   * Verify a decoded LoTE JWS: `typ` must be `trustlist+jwt`, the `x5c` leaf must byte-match a pinned
-   * signer, and the ES256 signature must verify with that leaf's key. FAIL-CLOSED: throws on any failure.
-   */
-  private async verifyLoteSignature(decoded: DecodedLoteJws, pinnedSignerCertificates: string[]): Promise<void> {
-    if (pinnedSignerCertificates.length === 0) {
-      throw new Error('No trusted LoTE signer certificates were provided (EU_LOTE_SIGNER_CERTIFICATES).')
-    }
-    if (decoded.header.typ !== LOTE_JWT_TYP) {
-      throw new Error(`LoTE JWS has unexpected typ '${String(decoded.header.typ)}' (expected '${LOTE_JWT_TYP}')`)
-    }
-    const x5c = decoded.header.x5c
-    if (!Array.isArray(x5c) || x5c.length === 0 || !x5c.every((entry) => typeof entry === 'string')) {
-      throw new Error('LoTE JWS carries no x5c signing certificate chain')
-    }
-    const leaf = normalizeBase64Certificate(x5c[0])
-    if (!pinnedSignerCertificates.includes(leaf)) {
-      throw new Error('LoTE signer certificate is not a pinned trust anchor')
-    }
-    const signerCertificate = X509Certificate.fromEncodedCertificate(leaf)
-    const { verified } = await this.agent.kms.verify({
-      key: { publicJwk: signerCertificate.publicJwk.toJson() },
-      algorithm: 'ES256',
-      data: Uint8Array.from(Buffer.from(decoded.signingInput, 'utf8')),
-      signature: decoded.signature,
-    })
-    if (!verified) {
-      throw new Error('LoTE signature is invalid.')
-    }
-  }
-
-  /**
-   * Fetch a trust-list document (TL/LoTL XML or LoTE JWS) within the limits: the request times out after
-   * `limits.timeoutMs`, and a body larger than `maxBytes` — declared or streamed — is abandoned. Throws a
-   * labelled error on any failure.
+   * Fetch a trust list within the limits: the request times out after `limits.timeoutMs`, and a body larger than
+   * `maxBytes`, declared or streamed, is abandoned.
    */
   private async fetchTrustDocument(url: string, label: string, maxBytes: number): Promise<string> {
     const where = `${label} (${url})`
@@ -277,13 +334,47 @@ export class EuTrustAnchorIngestionService {
     }
     return readBodyBounded(response, maxBytes, where)
   }
+}
 
-  /** Parse the granted issuer anchors of the given service types from a (already signature-verified) Trusted List XML. */
-  private extractAnchors(xml: string, serviceTypes: readonly string[]): X509Certificate[] {
-    return parseTrustedListAnchors(xml, { serviceTypes }).map((base64) =>
-      X509Certificate.fromEncodedCertificate(base64),
+/**
+ * Refuse a list signer certificate outside its validity period. There is no way to accept an expired signer.
+ *
+ * The certificate is read with Node's parser. Credo's reads only certificates whose key its own key management has,
+ * and list signers have others: the German national list is signed with an RSASSA-PSS key.
+ */
+function assertValidNow(certificateBase64: string): void {
+  const certificate = new NodeX509Certificate(Buffer.from(certificateBase64, 'base64'))
+  const notBefore = new Date(certificate.validFrom)
+  const notAfter = new Date(certificate.validTo)
+  const now = Date.now()
+  if (now < notBefore.getTime() || now > notAfter.getTime()) {
+    throw new Error(
+      `The certificate that signed the list (${certificate.subject.replace(/\n/g, ', ')}) is not valid now: ` +
+        `it is valid from ${notBefore.toISOString()} to ${notAfter.toISOString()}`,
     )
   }
+}
+
+/** The part of a TSL type URI that identifies it: lists in use write some of them with `https`. */
+const withoutScheme = (uri: string | undefined): string | undefined => uri?.replace(/^https?:/, '')
+
+/**
+ * The message of anything thrown, with the message of its cause. The OWF packages put the reason of a failed
+ * signature there, and a malformed XML list throws xmldom's `ParseError`, which none of the packages' error classes
+ * covers.
+ */
+function describeError(error: unknown): string {
+  const messageOf = (value: unknown): string | undefined => {
+    if (typeof value === 'string') return value
+    // Also what is thrown without being an Error, as xml-core does
+    if (typeof value === 'object' && value !== null && 'message' in value && typeof value.message === 'string') {
+      return value.message
+    }
+    return undefined
+  }
+  const message = messageOf(error) ?? 'unknown error'
+  const cause = error instanceof Error ? messageOf(error.cause) : undefined
+  return cause && !message.includes(cause) ? `${message} (${cause})` : message
 }
 
 /**
@@ -312,21 +403,4 @@ async function readBodyBounded(response: Response, maxBytes: number, where: stri
     chunks.push(Buffer.from(value))
   }
   return Buffer.concat(chunks).toString('utf8')
-}
-
-/** Run `work` over `items` with at most `limit` in flight; `work` must handle its own errors. */
-async function mapWithConcurrency<T>(
-  items: readonly T[],
-  limit: number,
-  work: (item: T) => Promise<void>,
-): Promise<void> {
-  let next = 0
-  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
-    while (next < items.length) {
-      const item = items[next]
-      next += 1
-      await work(item)
-    }
-  })
-  await Promise.all(workers)
 }

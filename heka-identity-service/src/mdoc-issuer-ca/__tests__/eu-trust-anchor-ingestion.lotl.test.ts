@@ -1,104 +1,139 @@
-import { webcrypto } from 'node:crypto'
+import { createHash } from 'node:crypto'
 
 import { createMock } from '@golevelup/ts-vitest'
-import * as x509 from '@peculiar/x509'
-import { DOMImplementation, DOMParser, XMLSerializer } from '@xmldom/xmldom'
-import * as xadesjs from 'xadesjs'
-import { setNodeDependencies } from 'xml-core'
+import * as eudiTl from '@owf/eudi-tl'
 
 import { Agent } from 'common/agent'
 import { Logger } from 'common/logger'
 
-import { EU_TL_SERVICE_TYPE } from '../eu-service-types'
-import { EuTrustAnchorIngestionService } from '../eu-trust-anchor-ingestion.service'
-import { EU_GENERIC_TSL_TYPE } from '../eu-trusted-list-parser'
+import {
+  createTestCertificate,
+  RSA_PSS_KEY_CERTIFICATE,
+  signWithTestKey,
+  TestCertificate,
+} from '../../__tests__/test-certificates'
+import { EuListIngestion, EuTrustAnchorIngestionService } from '../eu-trust-anchor-ingestion.service'
 
-const crypto = webcrypto as unknown as Crypto
-xadesjs.Application.setEngine('NodeJS', crypto)
-setNodeDependencies({ DOMParser, XMLSerializer, DOMImplementation })
-x509.cryptoProvider.set(crypto)
+// The package itself, with the two functions the tests watch or redirect wrapped in spies
+vi.mock('@owf/eudi-tl', async (importOriginal) => {
+  const actual = await importOriginal<typeof eudiTl>()
+  return {
+    ...actual,
+    getEuLotlTrustAnchors: vi.fn(actual.getEuLotlTrustAnchors),
+    verifyTrustedListSignature: vi.fn(actual.verifyTrustedListSignature),
+  }
+})
 
-const alg = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const
-const QC = 'http://uri.etsi.org/TrstSvc/Svctype/CA/QC'
-const GRANTED = 'http://uri.etsi.org/TrstSvc/Svcstatus/granted'
+const EAA_Q = 'http://uri.etsi.org/TrstSvc/Svctype/EAA/Q'
+const EAA = 'http://uri.etsi.org/TrstSvc/Svctype/EAA'
+const CA_QC = 'http://uri.etsi.org/TrstSvc/Svctype/CA/QC'
+const TSA_QTST = 'http://uri.etsi.org/TrstSvc/Svctype/TSA/QTST'
+const GRANTED = 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted'
+const WITHDRAWN = 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn'
+const RECOGNISED_AT_NATIONAL_LEVEL = 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/recognisedatnationallevel'
+const EU_GENERIC = 'http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUgeneric'
+const EU_LIST_OF_LISTS = 'http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUlistofthelists'
+const XML_MIME_TYPE = 'application/vnd.etsi.tsl+xml'
 
 const LOTL_URL = 'https://ec.europa.eu/tools/lotl/eu-lotl.xml'
 const DE_URL = 'https://de.example/tl.xml'
 const FR_URL = 'https://fr.example/tl.xml'
 
-type Cert = { keys: CryptoKeyPair; base64: string }
+const DAY_MS = 24 * 60 * 60 * 1000
+const DSIG_NS = 'http://www.w3.org/2000/09/xmldsig#'
+const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#'
+const ROOT_END = '</TrustServiceStatusList>'
 
-async function makeCert(cn: string): Promise<Cert> {
-  const keys = await crypto.subtle.generateKey(alg, true, ['sign', 'verify'])
-  const cert = await x509.X509CertificateGenerator.createSelfSigned(
-    { keys, name: `CN=${cn}`, notBefore: new Date('2026-01-01Z'), notAfter: new Date('2031-01-01Z') },
-    crypto,
+/**
+ * Sign a list with an enveloped XML signature, written out by hand with Node's crypto, so that the fixtures don't
+ * come from the library that verifies them. It needs `xml` in canonical form already, as the builders below write it:
+ * no declaration, no whitespace between elements, the namespace on the root.
+ */
+function signXml(xml: string, signer: TestCertificate, algorithm: 'ES256' | 'RS256' = 'ES256'): string {
+  const method = algorithm === 'ES256' ? 'ecdsa-sha256' : 'rsa-sha256'
+  const signedInfo =
+    `<ds:CanonicalizationMethod Algorithm="${EXCLUSIVE_C14N}"></ds:CanonicalizationMethod>` +
+    `<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#${method}"></ds:SignatureMethod>` +
+    `<ds:Reference URI=""><ds:Transforms>` +
+    `<ds:Transform Algorithm="${DSIG_NS}enveloped-signature"></ds:Transform>` +
+    `<ds:Transform Algorithm="${EXCLUSIVE_C14N}"></ds:Transform></ds:Transforms>` +
+    `<ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod>` +
+    `<ds:DigestValue>${createHash('sha256').update(xml).digest('base64')}</ds:DigestValue></ds:Reference>`
+  // The signature is over the canonical SignedInfo, which carries the namespace declaration itself
+  const signature = signWithTestKey(
+    signer.privateKey,
+    algorithm,
+    Buffer.from(`<ds:SignedInfo xmlns:ds="${DSIG_NS}">${signedInfo}</ds:SignedInfo>`),
   )
-  return { keys, base64: Buffer.from(cert.rawData).toString('base64') }
+  return (
+    xml.slice(0, -ROOT_END.length) +
+    `<ds:Signature xmlns:ds="${DSIG_NS}"><ds:SignedInfo>${signedInfo}</ds:SignedInfo>` +
+    `<ds:SignatureValue>${Buffer.from(signature).toString('base64')}</ds:SignatureValue>` +
+    `<ds:KeyInfo><ds:X509Data><ds:X509Certificate>${signer.base64}</ds:X509Certificate></ds:X509Data></ds:KeyInfo>` +
+    `</ds:Signature>${ROOT_END}`
+  )
 }
 
-/** Append an enveloped XAdES signature (by `signer`) to an XML document and serialize. */
-async function signXml(xml: string, signer: Cert): Promise<string> {
-  const doc = new DOMParser().parseFromString(xml, 'text/xml')
-  const signed = new xadesjs.SignedXml()
-  const signature = await signed.Sign(alg, signer.keys.privateKey, doc as unknown as Document, {
-    x509: [signer.base64],
-    references: [{ uri: '', hash: 'SHA-256', transforms: ['enveloped', 'c14n'] }],
-  })
-  const rootElement = doc.documentElement as unknown as Element
-  rootElement.appendChild(signature.GetXml() as unknown as Node)
-  return new XMLSerializer().serializeToString(doc)
-}
+type SchemeFields = { sequence?: number; nextUpdate?: string | null }
+const inOneYear = new Date(Date.now() + 365 * DAY_MS).toISOString()
+const anHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
 
-/** Optional `SchemeInformation` freshness fields of a TL / LoTL fixture. */
-type SchemeFields = { sequence?: number; nextUpdate?: string }
-const schemeXml = (scheme: SchemeFields) =>
-  `${scheme.sequence !== undefined ? `<TSLSequenceNumber>${scheme.sequence}</TSLSequenceNumber>` : ''}${
-    scheme.nextUpdate ? `<NextUpdate><dateTime>${scheme.nextUpdate}</dateTime></NextUpdate>` : ''
-  }`
-const inOneYear = new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString()
-const anHourAgo = new Date(Date.now() - 3600 * 1000).toISOString()
+const schemeFields = (tslType: string, { sequence, nextUpdate = inOneYear }: SchemeFields): string =>
+  `${sequence === undefined ? '' : `<TSLSequenceNumber>${sequence}</TSLSequenceNumber>`}<TSLType>${tslType}</TSLType>` +
+  // A closed list has an empty NextUpdate
+  `<NextUpdate>${nextUpdate === null ? '' : `<dateTime>${nextUpdate}</dateTime>`}</NextUpdate>`
 
-/** An (unsigned) national Trusted List carrying the given granted services. */
-const nationalTlWith = (
-  services: { type: string; certificateBase64: string }[],
-  scheme: SchemeFields = {},
-) => `<?xml version="1.0" encoding="UTF-8"?>
-<TrustServiceStatusList xmlns="http://uri.etsi.org/02231/v2#">
-  <SchemeInformation>${schemeXml(scheme)}</SchemeInformation>
-  <TrustServiceProviderList><TrustServiceProvider><TSPServices>${services
+type ListedService = { type: string; certificate: string; status?: string }
+
+/** A national Trusted List: one trust service provider per array of services. */
+const nationalList = (providers: ListedService[][], scheme: SchemeFields = {}): string =>
+  `<TrustServiceStatusList xmlns="http://uri.etsi.org/02231/v2#">` +
+  `<SchemeInformation>${schemeFields(EU_GENERIC, scheme)}</SchemeInformation><TrustServiceProviderList>` +
+  providers
     .map(
-      (service) => `<TSPService><ServiceInformation>
-    <ServiceTypeIdentifier>${service.type}</ServiceTypeIdentifier>
-    <ServiceStatus>${GRANTED}</ServiceStatus>
-    <ServiceDigitalIdentity><DigitalId><X509Certificate>${service.certificateBase64}</X509Certificate></DigitalId></ServiceDigitalIdentity>
-  </ServiceInformation></TSPService>`,
+      (services, index) =>
+        `<TrustServiceProvider><TSPInformation><TSPName><Name xml:lang="en">Provider ${index + 1}</Name></TSPName>` +
+        `</TSPInformation><TSPServices>` +
+        services
+          .map(
+            ({ type, certificate, status = GRANTED }) =>
+              `<TSPService><ServiceInformation><ServiceTypeIdentifier>${type}</ServiceTypeIdentifier>` +
+              `<ServiceStatus>${status}</ServiceStatus><ServiceDigitalIdentity><DigitalId>` +
+              `<X509Certificate>${certificate}</X509Certificate></DigitalId></ServiceDigitalIdentity>` +
+              `</ServiceInformation></TSPService>`,
+          )
+          .join('') +
+        `</TSPServices></TrustServiceProvider>`,
     )
-    .join('')}</TSPServices></TrustServiceProvider></TrustServiceProviderList>
-</TrustServiceStatusList>`
+    .join('') +
+  `</TrustServiceProviderList>${ROOT_END}`
 
-/** An (unsigned) national Trusted List carrying one granted qualified-CA issuer anchor. */
-const nationalTl = (anchorBase64: string, scheme: SchemeFields = {}) =>
-  nationalTlWith([{ type: QC, certificateBase64: anchorBase64 }], scheme)
+/** A national list with one provider of qualified attestations. */
+const qeaaList = (certificate: string, scheme: SchemeFields = {}): string =>
+  nationalList([[{ type: EAA_Q, certificate }]], scheme)
 
-const lotlPointer = (location: string, signerBase64: string, territory: string) => `
-  <OtherTSLPointer>
-    <ServiceDigitalIdentities><ServiceDigitalIdentity><DigitalId>
-      <X509Certificate>${signerBase64}</X509Certificate>
-    </DigitalId></ServiceDigitalIdentity></ServiceDigitalIdentities>
-    <TSLLocation>${location}</TSLLocation>
-    <AdditionalInformation>
-      <OtherInformation><TSLType>${EU_GENERIC_TSL_TYPE}</TSLType></OtherInformation>
-      <OtherInformation><SchemeTerritory>${territory}</SchemeTerritory></OtherInformation>
-    </AdditionalInformation>
-  </OtherTSLPointer>`
+type Pointer = { location: string; signers: TestCertificate[]; territory?: string; mimeType?: string; tslType?: string }
 
-/** An (unsigned) LoTL pointing to the given national TLs. */
-const lotlWith = (scheme: SchemeFields, ...pointers: string[]) => `<?xml version="1.0" encoding="UTF-8"?>
-<TrustServiceStatusList xmlns="http://uri.etsi.org/02231/v2#">
-  <SchemeInformation>${schemeXml(scheme)}<PointersToOtherTSL>${pointers.join('')}</PointersToOtherTSL></SchemeInformation>
-</TrustServiceStatusList>`
-const lotl = (...pointers: string[]) => lotlWith({}, ...pointers)
+const pointer = ({ location, signers, territory, mimeType = XML_MIME_TYPE, tslType = EU_GENERIC }: Pointer): string =>
+  `<OtherTSLPointer><ServiceDigitalIdentities>` +
+  signers
+    .map(
+      (signer) =>
+        `<ServiceDigitalIdentity><DigitalId><X509Certificate>${signer.base64}</X509Certificate></DigitalId>` +
+        `</ServiceDigitalIdentity>`,
+    )
+    .join('') +
+  `</ServiceDigitalIdentities><TSLLocation>${location}</TSLLocation><AdditionalInformation>` +
+  `<OtherInformation><TSLType>${tslType}</TSLType></OtherInformation>` +
+  (territory ? `<OtherInformation><SchemeTerritory>${territory}</SchemeTerritory></OtherInformation>` : '') +
+  `<OtherInformation><ns3:MimeType xmlns:ns3="http://uri.etsi.org/02231/v2/additionaltypes#">${mimeType}` +
+  `</ns3:MimeType></OtherInformation></AdditionalInformation></OtherTSLPointer>`
+
+/** The List of Trusted Lists with the given pointers. */
+const listOfLists = (pointers: Pointer[], scheme: SchemeFields = {}): string =>
+  `<TrustServiceStatusList xmlns="http://uri.etsi.org/02231/v2#"><SchemeInformation>` +
+  `${schemeFields(EU_LIST_OF_LISTS, scheme)}<PointersToOtherTSL>${pointers.map(pointer).join('')}</PointersToOtherTSL>` +
+  `</SchemeInformation>${ROOT_END}`
 
 const textResponse = (body: string, headers: Record<string, string> = {}): Response =>
   ({ ok: true, status: 200, headers: new Headers(headers), text: () => Promise.resolve(body) }) as unknown as Response
@@ -118,339 +153,609 @@ function stubFetch(routes: Record<string, Route>): ReturnType<typeof vi.fn> {
   return fetchMock
 }
 
-function buildService(config: { lotlUrl?: string; lotlSigner?: string; territories?: string; serviceTypes?: string }): {
+function buildService(config: { signers?: TestCertificate[]; territories?: string[] } = {}): {
   service: EuTrustAnchorIngestionService
   logger: Logger
 } {
   const logger: Logger = createMock<Logger>()
   const agent = createMock<Agent>({
     agencyConfig: {
-      euLotlUrl: config.lotlUrl ?? LOTL_URL,
-      euLotlSignerCertificates: config.lotlSigner ?? '',
-      euLotlSchemeTerritories: config.territories ?? '',
-      euTrustedListServiceTypes: config.serviceTypes ?? '',
+      euLotlUrl: LOTL_URL,
+      euLotlSignerCertificates: (config.signers ?? []).map((signer) => signer.base64),
+      euLotlSchemeTerritories: config.territories ?? [],
     },
   })
   return { service: new EuTrustAnchorIngestionService(agent, logger), logger }
 }
 
-const ingestedAnchors = async (service: EuTrustAnchorIngestionService): Promise<string[]> =>
-  (await service.anchorsFromLotl()).map((certificate) => certificate.toString('base64'))
+const entitiesOf = (ingestion: EuListIngestion) =>
+  Object.fromEntries(ingestion.lists.map((list) => [list.location, list.entities]))
 
-describe('EuTrustAnchorIngestionService — LoTL traversal (ETSI TS 119 612)', () => {
-  let commission: Cert
-  let deSigner: Cert
-  let frSigner: Cert
-  let rogue: Cert
-  let deAnchor: string
-  let frAnchor: string
+describe('EuTrustAnchorIngestionService: the List of Trusted Lists and the national lists (ETSI TS 119 612)', () => {
+  let commission: TestCertificate
+  let deSigner: TestCertificate
+  let frSigner: TestCertificate
+  let rogue: TestCertificate
+  let deProvider: string
+  let frProvider: string
+  let other: string
 
   beforeAll(async () => {
-    commission = await makeCert('EU Commission LoTL Signer')
-    deSigner = await makeCert('DE Scheme Operator')
-    frSigner = await makeCert('FR Scheme Operator')
-    rogue = await makeCert('Rogue Signer')
-    deAnchor = (await makeCert('DE PID Issuer CA')).base64
-    frAnchor = (await makeCert('FR PID Issuer CA')).base64
-  })
-
-  afterEach(() => vi.unstubAllGlobals())
-
-  test('verifies the LoTL + each national TL and unions their granted anchors', async () => {
-    const signedLotl = await signXml(
-      lotl(lotlPointer(DE_URL, deSigner.base64, 'DE'), lotlPointer(FR_URL, frSigner.base64, 'FR')),
-      commission,
-    )
-    stubFetch({
-      [LOTL_URL]: signedLotl,
-      [DE_URL]: await signXml(nationalTl(deAnchor), deSigner),
-      [FR_URL]: await signXml(nationalTl(frAnchor), frSigner),
-    })
-    const { service } = buildService({ lotlSigner: commission.base64 })
-
-    const anchors = await ingestedAnchors(service)
-    expect(anchors).toHaveLength(2)
-    expect(new Set(anchors)).toEqual(new Set([deAnchor, frAnchor]))
-  })
-
-  test('best-effort union: a national TL whose signer does not match the LoTL-declared pin is skipped (and logged), the rest served', async () => {
-    const signedLotl = await signXml(
-      lotl(lotlPointer(DE_URL, deSigner.base64, 'DE'), lotlPointer(FR_URL, frSigner.base64, 'FR')),
-      commission,
-    )
-    stubFetch({
-      [LOTL_URL]: signedLotl,
-      [DE_URL]: await signXml(nationalTl(deAnchor), deSigner),
-      // FR TL is signed by a rogue key — its signature is well-formed but does not match the pin the LoTL declared for FR.
-      [FR_URL]: await signXml(nationalTl(frAnchor), rogue),
-    })
-    const { service, logger } = buildService({ lotlSigner: commission.base64 })
-
-    const anchors = await ingestedAnchors(service)
-    expect(anchors).toEqual([deAnchor]) // FR's anchor is excluded, never injected
-    expect(logger.warn).toHaveBeenCalledTimes(1)
-    const [payload, message] = (logger.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]
-    expect(message).toMatch(/skipped 1\/2/)
-    expect((payload as { dropped: { territory: string }[] }).dropped[0].territory).toBe('FR')
-  })
-
-  test('best-effort union: an unreachable national TL endpoint is skipped, the rest served', async () => {
-    const signedLotl = await signXml(
-      lotl(lotlPointer(DE_URL, deSigner.base64, 'DE'), lotlPointer(FR_URL, frSigner.base64, 'FR')),
-      commission,
-    )
-    stubFetch({
-      [LOTL_URL]: signedLotl,
-      [DE_URL]: await signXml(nationalTl(deAnchor), deSigner),
-      // FR_URL intentionally unrouted → HTTP 404.
-    })
-    const { service } = buildService({ lotlSigner: commission.base64 })
-    expect(await ingestedAnchors(service)).toEqual([deAnchor])
-  })
-
-  test('fail-closed at the root: a LoTL not signed by the pinned Commission signer aborts the whole traversal', async () => {
-    const signedLotl = await signXml(lotl(lotlPointer(DE_URL, deSigner.base64, 'DE')), commission)
-    stubFetch({ [LOTL_URL]: signedLotl, [DE_URL]: await signXml(nationalTl(deAnchor), deSigner) })
-    // Pin a DIFFERENT signer than the one that actually signed the LoTL.
-    const { service } = buildService({ lotlSigner: rogue.base64 })
-    await expect(service.anchorsFromLotl()).rejects.toThrow(/not a configured scheme-operator anchor/)
-  })
-
-  test('only credential-issuer service types become anchors — TSAs, QWAC CAs and national roots in a TL are ignored', async () => {
-    const qeaaAnchor = (await makeCert('DE QEAA Provider')).base64
-    const tsaAnchor = (await makeCert('DE Qualified TSA')).base64
-    const qwacCaAnchor = (await makeCert('DE QWAC CA')).base64
-    const nationalRoot = (await makeCert('DE National Root CA')).base64
-    const signedLotl = await signXml(lotl(lotlPointer(DE_URL, deSigner.base64, 'DE')), commission)
-    stubFetch({
-      [LOTL_URL]: signedLotl,
-      [DE_URL]: await signXml(
-        nationalTlWith([
-          { type: EU_TL_SERVICE_TYPE.caQc, certificateBase64: deAnchor },
-          { type: EU_TL_SERVICE_TYPE.eaaQ, certificateBase64: qeaaAnchor },
-          { type: EU_TL_SERVICE_TYPE.qtst, certificateBase64: tsaAnchor },
-          { type: EU_TL_SERVICE_TYPE.caPkc, certificateBase64: qwacCaAnchor },
-          { type: EU_TL_SERVICE_TYPE.nationalRootCaQc, certificateBase64: nationalRoot },
-        ]),
-        deSigner,
+    ;[commission, deSigner, frSigner, rogue] = await Promise.all(
+      ['EU Commission LOTL Signer', 'DE Scheme Operator', 'FR Scheme Operator', 'Rogue Signer'].map((name) =>
+        createTestCertificate(name),
       ),
-    })
-    const { service } = buildService({ lotlSigner: commission.base64 })
-    expect(new Set(await ingestedAnchors(service))).toEqual(new Set([deAnchor, qeaaAnchor]))
-  })
-
-  test('EU_TRUSTED_LIST_SERVICE_TYPES only narrows the issuer set; a non-issuer type is refused', async () => {
-    const qeaaAnchor = (await makeCert('DE QEAA Provider')).base64
-    const signedLotl = await signXml(lotl(lotlPointer(DE_URL, deSigner.base64, 'DE')), commission)
-    stubFetch({
-      [LOTL_URL]: signedLotl,
-      [DE_URL]: await signXml(
-        nationalTlWith([
-          { type: EU_TL_SERVICE_TYPE.caQc, certificateBase64: deAnchor },
-          { type: EU_TL_SERVICE_TYPE.eaaQ, certificateBase64: qeaaAnchor },
-        ]),
-        deSigner,
-      ),
-    })
-    const narrowed = buildService({ lotlSigner: commission.base64, serviceTypes: EU_TL_SERVICE_TYPE.eaaQ })
-    expect(await ingestedAnchors(narrowed.service)).toEqual([qeaaAnchor])
-
-    const widened = buildService({
-      lotlSigner: commission.base64,
-      serviceTypes: `${EU_TL_SERVICE_TYPE.caQc},${EU_TL_SERVICE_TYPE.tsa}`,
-    })
-    await expect(widened.service.anchorsFromLotl()).rejects.toThrow(
-      /EU_TRUSTED_LIST_SERVICE_TYPES may only narrow the credential-issuer service types/,
     )
+    ;[deProvider, frProvider, other] = (
+      await Promise.all(
+        ['DE QEAA Provider', 'FR QEAA Provider', 'Some Other CA'].map((name) => createTestCertificate(name)),
+      )
+    ).map((certificate) => certificate.base64)
   })
 
-  describe('fetch hardening', () => {
-    test('every document is fetched with a timeout signal', async () => {
-      const fetchMock = stubFetch({
-        [LOTL_URL]: await signXml(lotl(lotlPointer(DE_URL, deSigner.base64, 'DE')), commission),
-        [DE_URL]: await signXml(nationalTl(deAnchor), deSigner),
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.mocked(eudiTl.getEuLotlTrustAnchors).mockClear()
+    vi.mocked(eudiTl.verifyTrustedListSignature).mockClear()
+  })
+
+  /** A list of lists that points to the German and the French list, signed by the Commission. */
+  const twoStates = (scheme: SchemeFields = {}): string =>
+    signXml(
+      listOfLists(
+        [
+          { location: DE_URL, signers: [deSigner], territory: 'DE' },
+          { location: FR_URL, signers: [frSigner], territory: 'FR' },
+        ],
+        scheme,
+      ),
+      commission,
+    )
+
+  test('verifies the list of lists and each national list, and returns the providers of qualified attestations', async () => {
+    stubFetch({
+      [LOTL_URL]: twoStates(),
+      [DE_URL]: signXml(qeaaList(deProvider), deSigner),
+      [FR_URL]: signXml(qeaaList(frProvider, { nextUpdate: null }), frSigner),
+    })
+    const { service, logger } = buildService({ signers: [commission] })
+
+    const ingestion = await service.ingestLotl()
+
+    expect(ingestion.failed).toEqual([])
+    expect(ingestion.lists).toEqual([
+      { location: DE_URL, nextUpdate: new Date(inOneYear), entities: [{ category: 'qeaa', issuance: [deProvider] }] },
+      // A closed list has no NextUpdate
+      { location: FR_URL, nextUpdate: undefined, entities: [{ category: 'qeaa', issuance: [frProvider] }] },
+    ])
+    expect(logger.warn).not.toHaveBeenCalled()
+  })
+
+  test('verifies RSA signatures, which the live lists carry', async () => {
+    const [rsaCommission, rsaOperator] = await Promise.all([
+      createTestCertificate('RSA LOTL Signer', { keyType: 'RSA' }),
+      createTestCertificate('RSA Scheme Operator', { keyType: 'RSA' }),
+    ])
+    stubFetch({
+      [LOTL_URL]: signXml(
+        listOfLists([{ location: DE_URL, signers: [rsaOperator], territory: 'DE' }]),
+        rsaCommission,
+        'RS256',
+      ),
+      [DE_URL]: signXml(qeaaList(deProvider), rsaOperator, 'RS256'),
+    })
+    const { service } = buildService({ signers: [rsaCommission] })
+
+    expect(entitiesOf(await service.ingestLotl())).toEqual({ [DE_URL]: [{ category: 'qeaa', issuance: [deProvider] }] })
+  })
+
+  describe('the signers of the list of lists', () => {
+    test('are the set shipped in @owf/eudi-tl when EU_LOTL_SIGNER_CERTIFICATES is unset', async () => {
+      const shipped = vi.mocked(eudiTl.getEuLotlTrustAnchors)
+      // The shipped set is the European Commission's: real certificates, whose keys no test has
+      expect(shipped().length).toBeGreaterThan(0)
+      stubFetch({ [LOTL_URL]: twoStates() })
+      const { service } = buildService()
+      await expect(service.ingestLotl()).rejects.toThrow(/not among the configured trust anchors/)
+
+      // With the test's signer as the shipped set, the same list is accepted
+      shipped.mockReturnValueOnce([Uint8Array.from(Buffer.from(commission.base64, 'base64'))])
+      stubFetch({ [LOTL_URL]: twoStates(), [DE_URL]: signXml(qeaaList(deProvider), deSigner) })
+      expect((await service.ingestLotl()).lists.map((list) => list.location)).toEqual([DE_URL])
+    })
+
+    test('are replaced, not extended, by EU_LOTL_SIGNER_CERTIFICATES', async () => {
+      const shipped = vi.mocked(eudiTl.getEuLotlTrustAnchors)
+      shipped.mockClear()
+      // Even if the list is signed by a certificate of the shipped set, only the configured one counts
+      shipped.mockReturnValue([Uint8Array.from(Buffer.from(commission.base64, 'base64'))])
+      try {
+        stubFetch({ [LOTL_URL]: twoStates() })
+        const configured = buildService({ signers: [rogue] })
+        await expect(configured.service.ingestLotl()).rejects.toThrow(/not among the configured trust anchors/)
+        expect(shipped).not.toHaveBeenCalled()
+
+        stubFetch({ [LOTL_URL]: signXml(listOfLists([]), rogue) })
+        expect(await configured.service.ingestLotl()).toEqual({ lists: [], failed: [] })
+      } finally {
+        shipped.mockReset()
+      }
+    })
+  })
+
+  test('the validity of a signer is checked whatever its key: one with an RSASSA-PSS key, which Credo cannot read', async () => {
+    stubFetch({ [LOTL_URL]: signXml(listOfLists([]), commission) })
+    const { service } = buildService({ signers: [commission] })
+    // There is no private key to that certificate, so the package's answer names it as the signer
+    const signedBy = () =>
+      vi
+        .mocked(eudiTl.verifyTrustedListSignature)
+        .mockResolvedValueOnce({ signerCertificateBase64: RSA_PSS_KEY_CERTIFICATE })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2027-01-15T00:00:00Z'))
+      signedBy()
+      expect(await service.ingestLotl()).toEqual({ lists: [], failed: [] })
+
+      vi.setSystemTime(new Date('2027-08-15T00:00:00Z'))
+      signedBy()
+      await expect(service.ingestLotl()).rejects.toThrow(
+        /German Trusted List Signer 15.* is not valid now: it is valid from 2025-06-26.* to 2027-07-31/,
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  describe('the list of lists fails as a whole', () => {
+    test('when it is not signed by a pinned signer', async () => {
+      stubFetch({ [LOTL_URL]: twoStates(), [DE_URL]: signXml(qeaaList(deProvider), deSigner) })
+      const fetchMock = vi.mocked(fetch)
+      const { service } = buildService({ signers: [rogue] })
+
+      await expect(service.ingestLotl()).rejects.toThrow(
+        /EU List of Trusted Lists .* was not accepted: .*not among the configured trust anchors/,
+      )
+      // No national list is read on the word of an untrusted list of lists
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    test('when its content was changed after signing', async () => {
+      stubFetch({ [LOTL_URL]: twoStates().replace(DE_URL, 'https://attacker.example/tl.xml') })
+      const { service } = buildService({ signers: [commission] })
+
+      // The reason is in the cause of the package's error, which the message does not carry
+      await expect(service.ingestLotl()).rejects.toThrow(/Invalid digest/)
+    })
+
+    test('when the certificate that signed it has expired', async () => {
+      const expired = await createTestCertificate('Expired LOTL Signer', {
+        notBefore: new Date(Date.now() - 30 * DAY_MS),
+        notAfter: new Date(Date.now() - DAY_MS),
       })
-      const { service } = buildService({ lotlSigner: commission.base64 })
-      await ingestedAnchors(service)
+      stubFetch({
+        [LOTL_URL]: signXml(listOfLists([{ location: DE_URL, signers: [deSigner], territory: 'DE' }]), expired),
+      })
+      const { service } = buildService({ signers: [expired] })
+
+      await expect(service.ingestLotl()).rejects.toThrow(/certificate that signed the list .* is not valid now/)
+    })
+
+    test('when it is another list signed by the pinned signer, not the list of lists', async () => {
+      // A national list at the configured location: its signature is fine, but it has no say over other lists
+      stubFetch({ [LOTL_URL]: signXml(qeaaList(deProvider), commission) })
+      const { service } = buildService({ signers: [commission] })
+
+      await expect(service.ingestLotl()).rejects.toThrow(/not a conforming EU List of Trusted Lists/)
+    })
+
+    test('when it is past its NextUpdate', async () => {
+      stubFetch({ [LOTL_URL]: twoStates({ nextUpdate: anHourAgo }) })
+      const { service } = buildService({ signers: [commission] })
+
+      await expect(service.ingestLotl()).rejects.toThrow(/is stale: its NextUpdate .* has passed/)
+    })
+
+    test('when it is not well-formed XML, without the parser error escaping as it is', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        stubFetch({ [LOTL_URL]: twoStates().replace('</SchemeInformation>', '</SchemeInformatio>') })
+        const { service } = buildService({ signers: [commission] })
+
+        await expect(service.ingestLotl()).rejects.toThrow(
+          /EU List of Trusted Lists .* was not accepted: .*tag mismatch/,
+        )
+      } finally {
+        consoleError.mockRestore()
+      }
+    })
+
+    test('when it cannot be fetched', async () => {
+      stubFetch({})
+      const { service } = buildService({ signers: [commission] })
+
+      await expect(service.ingestLotl()).rejects.toThrow(/HTTP 404/)
+    })
+  })
+
+  describe('a national list fails alone', () => {
+    const ingestWithFrenchList = async (frenchList: Route) => {
+      stubFetch({ [LOTL_URL]: twoStates(), [DE_URL]: signXml(qeaaList(deProvider), deSigner), [FR_URL]: frenchList })
+      const { service, logger } = buildService({ signers: [commission] })
+      const ingestion = await service.ingestLotl()
+      // The German list is there in every case
+      expect(entitiesOf(ingestion)).toEqual({ [DE_URL]: [{ category: 'qeaa', issuance: [deProvider] }] })
+      return { ingestion, logger }
+    }
+
+    test('when its signer is not the one the list of lists publishes for it, and is logged with its territory', async () => {
+      const { ingestion, logger } = await ingestWithFrenchList(signXml(qeaaList(frProvider), rogue))
+
+      expect(ingestion.failed).toEqual([
+        { location: FR_URL, territory: 'FR', reason: expect.stringMatching(/not among the configured trust anchors/) },
+      ])
+      expect(logger.warn).toHaveBeenCalledWith(
+        { failed: ingestion.failed, accepted: 1, total: 2 },
+        expect.stringMatching(/1 of 2 national list\(s\) were not accepted/),
+      )
+    })
+
+    test('when it is signed by the signer of another list, or of the list of lists', async () => {
+      for (const signer of [deSigner, commission]) {
+        const { ingestion } = await ingestWithFrenchList(signXml(qeaaList(frProvider), signer))
+        expect(ingestion.failed).toHaveLength(1)
+      }
+    })
+
+    test('when its content was changed after signing', async () => {
+      const tampered = signXml(qeaaList(frProvider), frSigner).replace(frProvider, other)
+      const { ingestion } = await ingestWithFrenchList(tampered)
+
+      expect(ingestion.failed).toEqual([
+        { location: FR_URL, territory: 'FR', reason: expect.stringMatching(/Invalid digest/) },
+      ])
+    })
+
+    test('when the certificate that signed it has expired', async () => {
+      const expired = await createTestCertificate('Expired FR Scheme Operator', {
+        notBefore: new Date(Date.now() - 30 * DAY_MS),
+        notAfter: new Date(Date.now() - DAY_MS),
+      })
+      stubFetch({
+        [LOTL_URL]: signXml(listOfLists([{ location: FR_URL, signers: [expired], territory: 'FR' }]), commission),
+        [FR_URL]: signXml(qeaaList(frProvider), expired),
+      })
+      const { service } = buildService({ signers: [commission] })
+
+      const ingestion = await service.ingestLotl()
+
+      expect(ingestion.lists).toEqual([])
+      expect(ingestion.failed).toEqual([
+        { location: FR_URL, territory: 'FR', reason: expect.stringMatching(/is not valid now/) },
+      ])
+    })
+
+    test('when it is not well-formed XML', async () => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        const malformed = signXml(qeaaList(frProvider), frSigner).replace('</ServiceStatus>', '</ServiceStatu>')
+        const { ingestion } = await ingestWithFrenchList(malformed)
+
+        // xmldom's ParseError, which is no error class of the package
+        expect(ingestion.failed).toEqual([
+          { location: FR_URL, territory: 'FR', reason: expect.stringMatching(/tag mismatch/) },
+        ])
+      } finally {
+        consoleError.mockRestore()
+      }
+    })
+
+    test('when the list of lists publishes no signer for it, without being fetched', async () => {
+      const fetchMock = stubFetch({
+        [LOTL_URL]: signXml(listOfLists([{ location: FR_URL, signers: [], territory: 'FR' }]), commission),
+        [FR_URL]: signXml(qeaaList(frProvider), frSigner),
+      })
+      const { service } = buildService({ signers: [commission] })
+
+      const ingestion = await service.ingestLotl()
+
+      expect(ingestion.failed).toEqual([
+        { location: FR_URL, territory: 'FR', reason: expect.stringMatching(/publishes no signer certificate/) },
+      ])
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    test('when it cannot be fetched, declares or streams too large a body, or times out', async () => {
+      const unreachable = await ingestWithFrenchList(notFound())
+      expect(unreachable.ingestion.failed[0].reason).toMatch(/HTTP 404/)
+
+      const declared = await ingestWithFrenchList(
+        textResponse(signXml(qeaaList(frProvider), frSigner), { 'content-length': String(21 * 1024 * 1024) }),
+      )
+      expect(declared.ingestion.failed[0].reason).toMatch(/too large: 22020096 bytes declared/)
+
+      const timedOut = await ingestWithFrenchList(() =>
+        Promise.reject(Object.assign(new Error('The operation was aborted'), { name: 'TimeoutError' })),
+      )
+      expect(timedOut.ingestion.failed[0].reason).toMatch(/timed out after 15000 ms/)
+    })
+
+    test('when its streamed body exceeds the limit, which abandons the stream', async () => {
+      // 3 × 16 KB chunks against a 32 KB limit: the list of lists and the German list (a few KB) fit
+      const oversized = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let chunk = 0; chunk < 3; chunk += 1) controller.enqueue(new Uint8Array(16 * 1024))
+          controller.close()
+        },
+      })
+      stubFetch({
+        [LOTL_URL]: twoStates(),
+        [DE_URL]: signXml(qeaaList(deProvider), deSigner),
+        [FR_URL]: { ok: true, status: 200, headers: new Headers(), body: oversized } as unknown as Response,
+      })
+      const { service } = buildService({ signers: [commission] })
+      service.limits = { ...service.limits, trustedListBytes: 32 * 1024 }
+
+      const ingestion = await service.ingestLotl()
+
+      expect(ingestion.lists.map((list) => list.location)).toEqual([DE_URL])
+      expect(ingestion.failed[0].reason).toMatch(/more than 32768 bytes/)
+    })
+
+    test('when it is past its NextUpdate; within the grace it is still accepted', async () => {
+      const stale = await ingestWithFrenchList(signXml(qeaaList(frProvider, { nextUpdate: anHourAgo }), frSigner))
+      expect(stale.ingestion.failed[0].reason).toMatch(/is stale: its NextUpdate .* has passed/)
+
+      const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString()
+      stubFetch({
+        [LOTL_URL]: twoStates(),
+        [DE_URL]: signXml(qeaaList(deProvider), deSigner),
+        [FR_URL]: signXml(qeaaList(frProvider, { nextUpdate: twoMinutesAgo }), frSigner),
+      })
+      const { service } = buildService({ signers: [commission] })
+      expect((await service.ingestLotl()).failed).toEqual([])
+    })
+
+    test('when its NextUpdate is not a date', async () => {
+      const { ingestion } = await ingestWithFrenchList(signXml(qeaaList(frProvider, { nextUpdate: 'soon' }), frSigner))
+
+      expect(ingestion.failed[0].reason).toMatch(/NextUpdate that is not a date/)
+    })
+
+    test('when its sequence number is below the last accepted one; an equal or higher one is accepted', async () => {
+      const { service } = buildService({ signers: [commission] })
+      const traverse = async (sequence: number) => {
+        stubFetch({
+          [LOTL_URL]: signXml(listOfLists([{ location: DE_URL, signers: [deSigner], territory: 'DE' }]), commission),
+          [DE_URL]: signXml(qeaaList(deProvider, { sequence }), deSigner),
+        })
+        return service.ingestLotl()
+      }
+
+      expect((await traverse(10)).lists).toHaveLength(1)
+      const replayed = await traverse(9)
+      expect(replayed.lists).toEqual([])
+      expect(replayed.failed[0].reason).toMatch(/went back: got 9, last accepted 10/)
+      expect((await traverse(10)).lists).toHaveLength(1)
+      expect((await traverse(11)).lists).toHaveLength(1)
+    })
+  })
+
+  describe('which pointers are followed', () => {
+    test('only those to XML lists that are not the list of lists itself', async () => {
+      const fetchMock = stubFetch({
+        [LOTL_URL]: signXml(
+          listOfLists([
+            { location: LOTL_URL, signers: [commission], territory: 'EU', tslType: EU_LIST_OF_LISTS },
+            {
+              location: 'https://ec.example/pivot.xml',
+              signers: [commission],
+              territory: 'EU',
+              tslType: EU_LIST_OF_LISTS,
+            },
+            {
+              location: 'https://de.example/tl.pdf',
+              signers: [deSigner],
+              territory: 'DE',
+              mimeType: 'application/pdf',
+            },
+            { location: DE_URL, signers: [deSigner], territory: 'DE' },
+          ]),
+          commission,
+        ),
+        [DE_URL]: signXml(qeaaList(deProvider), deSigner),
+      })
+      const { service } = buildService({ signers: [commission] })
+
+      const ingestion = await service.ingestLotl()
+
+      expect(ingestion).toEqual({
+        lists: [
+          { location: DE_URL, nextUpdate: expect.any(Date), entities: [{ category: 'qeaa', issuance: [deProvider] }] },
+        ],
+        failed: [],
+      })
+      expect(fetchMock.mock.calls.map(([url]) => url as string)).toEqual([LOTL_URL, DE_URL])
+    })
+
+    test('only those of the territories in EU_LOTL_SCHEME_TERRITORIES, when it names any', async () => {
+      const fetchMock = stubFetch({
+        [LOTL_URL]: signXml(
+          listOfLists([
+            { location: DE_URL, signers: [deSigner], territory: 'DE' },
+            { location: FR_URL, signers: [frSigner], territory: 'FR' },
+            { location: 'https://nowhere.example/tl.xml', signers: [frSigner] },
+          ]),
+          commission,
+        ),
+        [DE_URL]: signXml(qeaaList(deProvider), deSigner),
+        [FR_URL]: signXml(qeaaList(frProvider), frSigner),
+      })
+      const { service } = buildService({ signers: [commission], territories: ['de'] })
+
+      expect((await service.ingestLotl()).lists.map((list) => list.location)).toEqual([DE_URL])
+      expect(fetchMock.mock.calls.map(([url]) => url as string)).toEqual([LOTL_URL, DE_URL])
+    })
+
+    test('a list is verified against the signers of its own pointer, not of its territory', async () => {
+      const secondUrl = 'https://de.example/second-tl.xml'
+      stubFetch({
+        [LOTL_URL]: signXml(
+          listOfLists([
+            { location: DE_URL, signers: [deSigner], territory: 'DE' },
+            { location: secondUrl, signers: [frSigner], territory: 'DE' },
+          ]),
+          commission,
+        ),
+        [DE_URL]: signXml(qeaaList(deProvider), deSigner),
+        // Signed by the signer of the first German pointer
+        [secondUrl]: signXml(qeaaList(other), deSigner),
+      })
+      const { service } = buildService({ signers: [commission] })
+
+      const ingestion = await service.ingestLotl()
+
+      expect(ingestion.lists.map((list) => list.location)).toEqual([DE_URL])
+      expect(ingestion.failed.map((failure) => failure.location)).toEqual([secondUrl])
+    })
+  })
+
+  describe('which services become anchors', () => {
+    test('only granted services that issue qualified attestations: no certificate authority, no time stamping', async () => {
+      const certificates = (
+        await Promise.all(
+          [
+            'Withdrawn QEAA',
+            'Qualified CA',
+            'Time Stamping',
+            'Non-qualified EAA',
+            'Second QEAA',
+            'Nationally Recognised QEAA',
+          ].map((name) => createTestCertificate(name)),
+        )
+      ).map((certificate) => certificate.base64)
+      const [withdrawn, qualifiedCa, timeStamping, plainEaa, secondQeaa, recognised] = certificates
+      stubFetch({
+        [LOTL_URL]: signXml(listOfLists([{ location: DE_URL, signers: [deSigner], territory: 'DE' }]), commission),
+        [DE_URL]: signXml(
+          nationalList([
+            [
+              { type: EAA_Q, certificate: deProvider },
+              { type: EAA_Q, certificate: withdrawn, status: WITHDRAWN },
+              // Not a status of a qualified service, although the package counts it as active
+              { type: EAA_Q, certificate: recognised, status: RECOGNISED_AT_NATIONAL_LEVEL },
+              { type: CA_QC, certificate: qualifiedCa },
+              { type: EAA_Q, certificate: secondQeaa },
+            ],
+            // A provider without such a service gives no entity
+            [
+              { type: CA_QC, certificate: qualifiedCa },
+              { type: TSA_QTST, certificate: timeStamping },
+              { type: EAA, certificate: plainEaa },
+            ],
+            [{ type: EAA_Q, certificate: other }],
+          ]),
+          deSigner,
+        ),
+      })
+      const { service } = buildService({ signers: [commission] })
+
+      expect(entitiesOf(await service.ingestLotl())).toEqual({
+        [DE_URL]: [
+          { category: 'qeaa', issuance: [deProvider, secondQeaa] },
+          { category: 'qeaa', issuance: [other] },
+        ],
+      })
+    })
+
+    test('a certificate that cannot be parsed is dropped alone and logged', async () => {
+      const garbage = Buffer.from('not a certificate').toString('base64')
+      stubFetch({
+        [LOTL_URL]: signXml(listOfLists([{ location: DE_URL, signers: [deSigner], territory: 'DE' }]), commission),
+        [DE_URL]: signXml(
+          nationalList([
+            [
+              { type: EAA_Q, certificate: garbage },
+              { type: EAA_Q, certificate: deProvider },
+            ],
+            [{ type: EAA_Q, certificate: garbage }],
+          ]),
+          deSigner,
+        ),
+      })
+      const { service, logger } = buildService({ signers: [commission] })
+
+      const ingestion = await service.ingestLotl()
+
+      expect(ingestion.failed).toEqual([])
+      expect(entitiesOf(ingestion)).toEqual({ [DE_URL]: [{ category: 'qeaa', issuance: [deProvider] }] })
+      expect(logger.warn).toHaveBeenCalledWith(
+        { dropped: expect.any(Array) },
+        expect.stringMatching(/2 certificate\(s\) could not be parsed/),
+      )
+    })
+  })
+
+  describe('fetching', () => {
+    test('every document is fetched with a timeout signal', async () => {
+      const fetchMock = stubFetch({ [LOTL_URL]: twoStates(), [DE_URL]: signXml(qeaaList(deProvider), deSigner) })
+      const { service } = buildService({ signers: [commission] })
+
+      await service.ingestLotl()
+
+      expect(fetchMock).toHaveBeenCalledTimes(3)
       for (const call of fetchMock.mock.calls) {
         expect((call[1] as { signal: unknown }).signal).toBeInstanceOf(AbortSignal)
       }
     })
 
-    test('a national TL that declares an oversized body is skipped, the rest served', async () => {
-      stubFetch({
-        [LOTL_URL]: await signXml(
-          lotl(lotlPointer(DE_URL, deSigner.base64, 'DE'), lotlPointer(FR_URL, frSigner.base64, 'FR')),
-          commission,
-        ),
-        [DE_URL]: await signXml(nationalTl(deAnchor), deSigner),
-        [FR_URL]: textResponse(await signXml(nationalTl(frAnchor), frSigner), {
-          'content-length': String(21 * 1024 * 1024),
-        }),
-      })
-      const { service, logger } = buildService({ lotlSigner: commission.base64 })
-      expect(await ingestedAnchors(service)).toEqual([deAnchor])
-      const [payload] = (logger.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]
-      expect((payload as { dropped: { reason: string }[] }).dropped[0].reason).toMatch(
-        /too large: 22020096 bytes declared/,
-      )
-    })
-
-    test('a national TL whose streamed body exceeds the limit is abandoned mid-stream', async () => {
-      // 3 × 16 KB chunks against a 32 KB limit: the signed LoTL and DE lists (a few KB) fit, FR does not
-      const oversized = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new Uint8Array(16 * 1024))
-          controller.enqueue(new Uint8Array(16 * 1024))
-          controller.enqueue(new Uint8Array(16 * 1024))
-          controller.close()
-        },
-      })
-      stubFetch({
-        [LOTL_URL]: await signXml(
-          lotl(lotlPointer(DE_URL, deSigner.base64, 'DE'), lotlPointer(FR_URL, frSigner.base64, 'FR')),
-          commission,
-        ),
-        [DE_URL]: await signXml(nationalTl(deAnchor), deSigner),
-        [FR_URL]: { ok: true, status: 200, headers: new Headers(), body: oversized } as unknown as Response,
-      })
-      const { service, logger } = buildService({ lotlSigner: commission.base64 })
-      service.limits = { ...service.limits, trustedListBytes: 32 * 1024 }
-      expect(await ingestedAnchors(service)).toEqual([deAnchor])
-      const [payload] = (logger.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]
-      expect((payload as { dropped: { reason: string }[] }).dropped[0].reason).toMatch(/more than 32768 bytes/)
-    })
-
-    test('a national TL fetch that times out is skipped with a timeout reason', async () => {
-      stubFetch({
-        [LOTL_URL]: await signXml(
-          lotl(lotlPointer(DE_URL, deSigner.base64, 'DE'), lotlPointer(FR_URL, frSigner.base64, 'FR')),
-          commission,
-        ),
-        [DE_URL]: await signXml(nationalTl(deAnchor), deSigner),
-        [FR_URL]: () => Promise.reject(Object.assign(new Error('The operation was aborted'), { name: 'TimeoutError' })),
-      })
-      const { service, logger } = buildService({ lotlSigner: commission.base64 })
-      expect(await ingestedAnchors(service)).toEqual([deAnchor])
-      const [payload] = (logger.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]
-      expect((payload as { dropped: { reason: string }[] }).dropped[0].reason).toMatch(/timed out after 15000 ms/)
-    })
-
-    test('national TLs are fetched at most `limits.concurrency` at a time', async () => {
+    test('no two national lists are in flight at once: each is fetched, verified and read before the next', async () => {
       const territories = ['AT', 'BE', 'CZ', 'DK', 'EE', 'FI']
-      const signers = await Promise.all(territories.map((territory) => makeCert(`${territory} Scheme Operator`)))
-      const tls = await Promise.all(
-        territories.map(async (territory, index) =>
-          signXml(nationalTl((await makeCert(`${territory} CA`)).base64), signers[index]),
-        ),
-      )
+      const signers = await Promise.all(territories.map((territory) => createTestCertificate(`${territory} Operator`)))
+      const urlOf = (territory: string) => `https://${territory.toLowerCase()}.example/tl.xml`
       let inFlight = 0
       let maxInFlight = 0
+      const tracked = async <T>(work: () => Promise<T>): Promise<T> => {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 3))
+          return await work()
+        } finally {
+          inFlight -= 1
+        }
+      }
+
       const routes: Record<string, Route> = {
-        [LOTL_URL]: await signXml(
-          lotl(
-            ...territories.map((territory, index) =>
-              lotlPointer(`https://${territory}.example/tl.xml`, signers[index].base64, territory),
-            ),
+        [LOTL_URL]: signXml(
+          listOfLists(
+            territories.map((territory, index) => ({
+              location: urlOf(territory),
+              signers: [signers[index]],
+              territory,
+            })),
           ),
           commission,
         ),
       }
       territories.forEach((territory, index) => {
-        routes[`https://${territory}.example/tl.xml`] = async () => {
-          inFlight += 1
-          maxInFlight = Math.max(maxInFlight, inFlight)
-          await new Promise((resolve) => setTimeout(resolve, 5))
-          inFlight -= 1
-          return textResponse(tls[index])
-        }
+        const list = signXml(qeaaList(deProvider), signers[index])
+        routes[urlOf(territory)] = () => tracked(() => Promise.resolve(textResponse(list)))
       })
       stubFetch(routes)
-      const { service } = buildService({ lotlSigner: commission.base64 })
-      service.limits = { ...service.limits, concurrency: 2 }
-      expect(await ingestedAnchors(service)).toHaveLength(6)
-      expect(maxInFlight).toBe(2)
-    })
-  })
+      const { verifyTrustedListSignature: actualVerify } = await vi.importActual<typeof eudiTl>('@owf/eudi-tl')
+      const verify = vi.mocked(eudiTl.verifyTrustedListSignature)
+      verify.mockImplementation((...parameters) => tracked(() => actualVerify(...parameters)))
+      const { service } = buildService({ signers: [commission] })
 
-  describe('freshness and replay', () => {
-    test('a national TL past its NextUpdate is skipped (and logged), the rest served', async () => {
-      stubFetch({
-        [LOTL_URL]: await signXml(
-          lotl(lotlPointer(DE_URL, deSigner.base64, 'DE'), lotlPointer(FR_URL, frSigner.base64, 'FR')),
-          commission,
-        ),
-        [DE_URL]: await signXml(nationalTl(deAnchor, { nextUpdate: inOneYear }), deSigner),
-        [FR_URL]: await signXml(nationalTl(frAnchor, { nextUpdate: anHourAgo }), frSigner),
-      })
-      const { service, logger } = buildService({ lotlSigner: commission.base64 })
-      expect(await ingestedAnchors(service)).toEqual([deAnchor])
-      const [payload] = (logger.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]
-      expect((payload as { dropped: { territory: string; reason: string }[] }).dropped[0]).toMatchObject({
-        territory: 'FR',
-        reason: expect.stringMatching(/is stale: its NextUpdate .* has passed/),
-      })
-    })
-
-    test('a NextUpdate that passed within the grace window is still accepted', async () => {
-      const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString()
-      stubFetch({
-        [LOTL_URL]: await signXml(lotl(lotlPointer(DE_URL, deSigner.base64, 'DE')), commission),
-        [DE_URL]: await signXml(nationalTl(deAnchor, { nextUpdate: twoMinutesAgo }), deSigner),
-      })
-      const { service } = buildService({ lotlSigner: commission.base64 })
-      expect(await ingestedAnchors(service)).toEqual([deAnchor])
-    })
-
-    test('a LoTL past its NextUpdate aborts the whole traversal (the verifier keeps its last snapshot)', async () => {
-      stubFetch({
-        [LOTL_URL]: await signXml(
-          lotlWith({ nextUpdate: anHourAgo }, lotlPointer(DE_URL, deSigner.base64, 'DE')),
-          commission,
-        ),
-        [DE_URL]: await signXml(nationalTl(deAnchor), deSigner),
-      })
-      const { service } = buildService({ lotlSigner: commission.base64 })
-      await expect(service.anchorsFromLotl()).rejects.toThrow(/List of Trusted Lists is stale/)
-    })
-
-    test('a replayed TL with a lower TSLSequenceNumber than the last accepted one is skipped; equal or higher is accepted', async () => {
-      const { service, logger } = buildService({ lotlSigner: commission.base64 })
-      const traverse = async (sequence: number) => {
-        stubFetch({
-          [LOTL_URL]: await signXml(lotl(lotlPointer(DE_URL, deSigner.base64, 'DE')), commission),
-          [DE_URL]: await signXml(nationalTl(deAnchor, { sequence }), deSigner),
-        })
-        return ingestedAnchors(service)
+      try {
+        expect((await service.ingestLotl()).lists).toHaveLength(6)
+      } finally {
+        verify.mockImplementation(actualVerify)
       }
-      expect(await traverse(10)).toEqual([deAnchor])
-      expect(await traverse(9)).toEqual([]) // replay of an older issue
-      expect(await traverse(10)).toEqual([deAnchor])
-      expect(await traverse(11)).toEqual([deAnchor])
-      expect(logger.warn).toHaveBeenCalledTimes(1)
-      const [payload] = (logger.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]
-      expect((payload as { dropped: { reason: string }[] }).dropped[0].reason).toMatch(
-        /sequence number regressed: got 9, last accepted 10/,
-      )
+      // The list of lists and the six national lists
+      expect(verify).toHaveBeenCalledTimes(7)
+      expect(maxInFlight).toBe(1)
     })
-  })
-
-  test('requires EU_LOTL_URL', async () => {
-    const { service } = buildService({ lotlUrl: '', lotlSigner: commission.base64 })
-    await expect(service.anchorsFromLotl()).rejects.toThrow(/EU_LOTL_URL is required/)
-  })
-
-  test('honours the SchemeTerritory allow-list (only listed Member States are traversed)', async () => {
-    const signedLotl = await signXml(
-      lotl(lotlPointer(DE_URL, deSigner.base64, 'DE'), lotlPointer(FR_URL, frSigner.base64, 'FR')),
-      commission,
-    )
-    stubFetch({
-      [LOTL_URL]: signedLotl,
-      [DE_URL]: await signXml(nationalTl(deAnchor), deSigner),
-      [FR_URL]: await signXml(nationalTl(frAnchor), frSigner),
-    })
-    const { service } = buildService({ lotlSigner: commission.base64, territories: 'DE' })
-    expect(await ingestedAnchors(service)).toEqual([deAnchor])
   })
 })

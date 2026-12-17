@@ -6,7 +6,7 @@ import { INestApplication } from '@nestjs/common'
 import request from 'supertest'
 
 import { Agent, AGENT_TOKEN } from 'src/common/agent'
-import { EU_LOTE_SERVICE_TYPE, HEKA_LOTE, MdocIssuerCaService } from 'src/mdoc-issuer-ca'
+import { EU_LOTE_SERVICE_TYPE, EU_TL_SERVICE_TYPE, HEKA_LOTE, MdocIssuerCaService } from 'src/mdoc-issuer-ca'
 import { sleep } from 'src/utils/timers'
 import { X509SignerService } from 'src/x509-signing'
 
@@ -84,7 +84,7 @@ describe('Scheme trust lists', () => {
     const tenantService = eaaServices.find(
       (service) => service.ServiceInformation.ServiceDigitalIdentity?.X509Certificates?.[0].val === iacaBase64,
     )
-    expect(tenantService?.ServiceInformation.ServiceTypeIdentifier).toBe(EU_LOTE_SERVICE_TYPE.eaaIssuance)
+    expect(tenantService?.ServiceInformation.ServiceTypeIdentifier).toBe(EU_TL_SERVICE_TYPE.eaa)
     expect(tenantService?.ServiceInformation.ServiceInformationExtensions?.[0]).toMatchObject({ origin: 'tenant' })
 
     const root = await nestApp.get(X509SignerService).getServiceRootCertificate()
