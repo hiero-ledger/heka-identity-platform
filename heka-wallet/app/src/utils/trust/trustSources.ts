@@ -1,6 +1,6 @@
 /**
- * Trust-source configuration: the N signed trust lists (ETSI TS 119 602 LoTE JWTs) the wallet learns
- * trust anchors from — one loader per list, each pinned to its own signer certificates, each vouching
+ * Trust-source configuration: the N signed trust lists (ETSI TS 119 602 LoTEs, as compact JAdES signatures) the
+ * wallet learns trust anchors from — one loader per list, each pinned to its own signer certificates, each vouching
  * only for the attestation types it is classified for, plus configuration-supplied static anchors for the
  * attestation types no source classifies. The Heka scheme lists are ordinary sources here: no source is
  * privileged by code.
@@ -12,7 +12,7 @@ import { validateCertificate } from './certificateConfig'
  * What a source's anchors are used for (see `resolveTrustAnchors`): `credential-issuer` anchors verify
  * credential signatures; `access-certificate-authority` anchors verify relying-party access certificates (WRPAC =
  * wallet-relying-party access certificate, ETSI TS 119 602 service type `WRPAC/Issuance`) — the chains
- * of signed requests and signed issuer metadata.
+ * of signed requests, signed issuer metadata and mdoc reader authentication.
  */
 export type TrustRole = 'credential-issuer' | 'access-certificate-authority'
 
@@ -29,7 +29,7 @@ export interface TrustSourceConfig {
   /** Stable id; keys the learned anchors in the trust anchor store. */
   id: string
   role: TrustRole
-  /** Location of the LoTE JWT. */
+  /** Location of the signed list. */
   url: string
   /** Certificates (base64 DER) the list signer's `x5c` chain must terminate at. Empty = source is skipped. */
   pinnedSigners: string[]

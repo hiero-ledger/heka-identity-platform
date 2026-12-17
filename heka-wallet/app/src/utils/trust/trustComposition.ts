@@ -7,8 +7,9 @@ import { TrustSubject } from './trustSubject'
 /**
  * The trusted certificates for one verification subject: the anchors learned from the sources selected
  * for it (role + classification) plus the static set of its trust domain —
- *  - access-certificate (a signed authorization request / signed issuer metadata): the learned
- *    access-certificate anchors + the service root + the pinned request-signer set;
+ *  - access-certificate (a signed authorization request / signed issuer metadata / mdoc reader
+ *    authentication): the learned access-certificate anchors + the service root + the pinned
+ *    request-signer set;
  *  - a credential whose type (mdoc `docType` / SD-JWT VC `vct`) is **classified** by a configured
  *    source: the classifying sources' anchors **only**. The static sets never apply to a classified
  *    type — otherwise any leaf under the service root (or a static mdoc anchor) could issue, say, the EU

@@ -5,7 +5,11 @@ import {
   createPublicInvitationOrGetExisting,
   createPublicInvitationWhenMediatorReady,
   getMediatorSource,
+  HekaWalletAgent,
   MediatorSource,
+  scheduleWalletTrustRefresh,
+  TRUST_REFRESH_INTERVAL_MS,
+  TRUST_SOURCES,
   trySetupMediator,
 } from '../../src/utils/agent'
 
@@ -921,6 +925,59 @@ describe('Agent utils', () => {
       expect(getMediatorSource({}, logger)).toBeUndefined()
       expect(getMediatorSource({ mediatorUrl: '', mediatorPublicDid: '' }, logger)).toBeUndefined()
       expect(logger.warn).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('trust sources', () => {
+    // react-native-config is mocked empty (jest.setup.js): no AGENCY_PROVIDER_URL, no HEKA_SERVICE_ROOT_CERTIFICATE
+    it('are the lists of the default agency when AGENCY_PROVIDER_URL is unset, unpinned without a service root', () => {
+      expect(TRUST_SOURCES).toEqual([
+        {
+          id: 'heka-eaa-providers',
+          role: 'credential-issuer',
+          url: 'https://api.ssi-agency.dsr-corporation.com/trust-list/eaa-providers',
+          pinnedSigners: [],
+        },
+        {
+          id: 'heka-wrpac-providers',
+          role: 'access-certificate-authority',
+          url: 'https://api.ssi-agency.dsr-corporation.com/trust-list/wrpac-providers',
+          pinnedSigners: [],
+        },
+      ])
+    })
+  })
+
+  describe('scheduleWalletTrustRefresh', () => {
+    afterEach(() => {
+      jest.clearAllTimers()
+      jest.useRealTimers()
+    })
+
+    it('keeps one timer, which refreshes the sources daily while the agent is initialized', async () => {
+      jest.useFakeTimers()
+      const { agent: earlierAgent } = createMockAgent()
+      const { mockAgent, agent } = createMockAgent()
+      const onEarlierRefresh = jest.fn()
+      const onRefresh = jest.fn()
+
+      scheduleWalletTrustRefresh(earlierAgent as unknown as HekaWalletAgent, onEarlierRefresh)
+      scheduleWalletTrustRefresh(agent as unknown as HekaWalletAgent, onRefresh)
+      expect(jest.getTimerCount()).toBe(1)
+
+      await jest.advanceTimersByTimeAsync(TRUST_REFRESH_INTERVAL_MS)
+      expect(onEarlierRefresh).not.toHaveBeenCalled()
+      // The unpinned default sources are skipped without a fetch
+      expect(onRefresh).toHaveBeenCalledTimes(1)
+      expect(onRefresh).toHaveBeenCalledWith([
+        { sourceId: 'heka-eaa-providers', ok: false, reason: 'no-pinned-signers' },
+        { sourceId: 'heka-wrpac-providers', ok: false, reason: 'no-pinned-signers' },
+      ])
+
+      mockAgent.isInitialized = false
+      await jest.advanceTimersByTimeAsync(TRUST_REFRESH_INTERVAL_MS)
+      expect(onRefresh).toHaveBeenCalledTimes(1)
+      expect(jest.getTimerCount()).toBe(1)
     })
   })
 })

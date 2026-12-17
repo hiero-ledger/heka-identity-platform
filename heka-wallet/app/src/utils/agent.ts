@@ -49,6 +49,7 @@ import { NativeAnoncreds } from '@hyperledger/anoncreds-react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Config } from 'react-native-config'
 
+import { agencyProviderURL } from '../config'
 import { OpenId4VcCredentialMetadata, setOpenId4VcCredentialMetadata } from '../credentials/metadata'
 import { IndyBesuConfig, IndyBesuDidResolver } from '../indy-besu'
 import { IndyBesuAnoncredsRegistry } from '../indy-besu/anoncreds'
@@ -89,9 +90,10 @@ const publicInvitationCreationsInProgress = new WeakMap<Agent, Promise<string>>(
 /**
  * The X.509 trust configuration (`TRUSTED_MDOC_ISSUER_CERTIFICATES`, `TRUSTED_REQUEST_SIGNER_CERTIFICATES`,
  * `HEKA_SERVICE_ROOT_CERTIFICATE`, `TRUST_SOURCES`), parsed and validated once at startup. An invalid value
- * is logged and contributes nothing (see {@link TRUST_CONFIGURATION_ERRORS}).
+ * is logged and contributes nothing (see {@link TRUST_CONFIGURATION_ERRORS}). The default sources are the lists of
+ * the agency the app uses, so of the default agency when `AGENCY_PROVIDER_URL` is unset.
  */
-const TRUST_CONFIGURATION = loadTrustConfiguration(Config, (message) =>
+const TRUST_CONFIGURATION = loadTrustConfiguration({ ...Config, AGENCY_PROVIDER_URL: agencyProviderURL }, (message) =>
   new CredoLogger('Trust configuration').error(message)
 )
 
@@ -253,14 +255,38 @@ export async function createAgent({ walletSecret, indyLedgers, indyBesuConfig }:
 /**
  * Fetch + verify every configured trust source ({@link TRUST_SOURCES}) and refresh the anchors that
  * `trustedCertificatesForVerification` then trusts. Best-effort: returns one result per source rather
- * than throwing, and a failed source keeps its previously-trusted anchors. Sources without pinned
- * signers (no `HEKA_SERVICE_ROOT_CERTIFICATE` for the defaults) are skipped. Call after the agent is
+ * than throwing, and a failed source keeps its previously-trusted anchors until their lists' `NextUpdate`. Sources
+ * without pinned signers (no `HEKA_SERVICE_ROOT_CERTIFICATE` for the defaults) are skipped. Call after the agent is
  * initialized.
  */
 export async function refreshWalletTrustSources(agent: HekaWalletAgent): Promise<TrustSourceRefreshResult[]> {
   // The concrete agent satisfies the loose structural TrustVerifyAgent at runtime; the cast bridges the
   // strict Credo KMS/X509 option types to the decoupled (test-friendly) interface.
   return refreshTrustSources(agent as unknown as TrustVerifyAgent, TRUST_SOURCES, { cache: trustSourceCache })
+}
+
+/** How often the main runtime refreshes the trust sources while the app runs, after the refresh at start. */
+export const TRUST_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000
+
+let trustRefreshTimer: ReturnType<typeof setInterval> | undefined
+
+/**
+ * Refresh the trust sources every {@link TRUST_REFRESH_INTERVAL_MS} while the app runs: a list past its `NextUpdate`
+ * counts as absent, so a long-running app has to fetch the next issue. One timer per runtime: each call replaces the
+ * timer of the call before, which belongs to an earlier agent or to this one before a restart. A tick while the agent
+ * is not initialized is skipped.
+ */
+export function scheduleWalletTrustRefresh(
+  agent: HekaWalletAgent,
+  onRefreshed: (results: TrustSourceRefreshResult[]) => void
+): void {
+  if (trustRefreshTimer !== undefined) clearInterval(trustRefreshTimer)
+  trustRefreshTimer = setInterval(() => {
+    if (!agent.isInitialized) return
+    void refreshWalletTrustSources(agent)
+      .then(onRefreshed)
+      .catch((error: unknown) => agent.config.logger.warn('Trust source refresh failed', { error }))
+  }, TRUST_REFRESH_INTERVAL_MS)
 }
 
 /**

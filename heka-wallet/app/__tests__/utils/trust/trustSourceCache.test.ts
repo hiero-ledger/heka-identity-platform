@@ -1,4 +1,4 @@
-import { createTrustSourceCache, inMemoryTrustCacheStorage } from '../trustSourceCache'
+import { createTrustSourceCache, inMemoryTrustCacheStorage } from '../../../src/utils/trust/trustSourceCache'
 
 describe('trustSourceCache', () => {
   test('round-trips an entry per source id', async () => {

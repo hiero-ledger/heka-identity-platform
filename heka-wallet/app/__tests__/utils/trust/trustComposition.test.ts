@@ -1,7 +1,7 @@
-import { trustAnchorStore } from '../trustAnchorStore'
-import { StaticAnchors } from '../staticAnchors'
-import { composeTrustedCertificates } from '../trustComposition'
-import { TrustSourceConfig } from '../trustSources'
+import { trustAnchorStore } from '../../../src/utils/trust/trustAnchorStore'
+import { StaticAnchors } from '../../../src/utils/trust/staticAnchors'
+import { composeTrustedCertificates } from '../../../src/utils/trust/trustComposition'
+import { TrustSourceConfig } from '../../../src/utils/trust/trustSources'
 
 const heka: TrustSourceConfig = {
   id: 'heka-eaa-providers',

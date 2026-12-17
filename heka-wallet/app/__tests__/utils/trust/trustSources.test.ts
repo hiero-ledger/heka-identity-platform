@@ -15,7 +15,7 @@ import {
   HEKA_WRPAC_PROVIDERS_SOURCE_ID,
   parseTrustSources,
   trustSourcesFromConfig,
-} from '../trustSources'
+} from '../../../src/utils/trust/trustSources'
 
 const ROOT = 'MIIDROOT'
 

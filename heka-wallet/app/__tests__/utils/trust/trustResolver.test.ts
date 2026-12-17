@@ -1,6 +1,6 @@
-import { trustAnchorStore } from '../trustAnchorStore'
-import { isClassifiedSubject, resolveTrustAnchors, selectTrustSources } from '../trustResolver'
-import { TrustSourceConfig } from '../trustSources'
+import { trustAnchorStore } from '../../../src/utils/trust/trustAnchorStore'
+import { isClassifiedSubject, resolveTrustAnchors, selectTrustSources } from '../../../src/utils/trust/trustResolver'
+import { TrustSourceConfig } from '../../../src/utils/trust/trustSources'
 
 const heka: TrustSourceConfig = {
   id: 'heka-eaa-providers',

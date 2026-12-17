@@ -17,16 +17,18 @@ export type X509VerificationContext = { type: string; credential?: unknown }
 
 /**
  * Map a Credo X509 verification context to a trust subject:
- *  - a signed OpenID4VP authorization request or signed OpenID4VCI issuer metadata is verified against
- *    **access-certificate** anchors (the access-certificate chain: request-signer / access-cert leaves);
+ *  - a signed OpenID4VP authorization request, signed OpenID4VCI issuer metadata or an mdoc reader's
+ *    authentication is verified against **access-certificate** anchors (the access-certificate chain:
+ *    request-signer / access-cert / reader leaves);
  *  - a credential is verified against **credential-issuer** anchors, gated by its format + type;
  *  - anything else (key / client attestations — never verified by a holder) → `undefined`, i.e. the
- *    caller falls back to Credo's global `trustedCertificates`.
+ *    caller falls back to Credo's global `trustedCertificates`, which are the static mdoc issuer anchors.
  */
 export function trustSubjectFor(verification: X509VerificationContext): TrustSubject | undefined {
   switch (verification.type) {
     case 'oauth2SecuredAuthorizationRequest':
     case 'openId4VciCredentialIssuerMetadata':
+    case 'mdocReaderAuth':
       return { role: 'access-certificate-authority' }
     case 'credential':
       return { role: 'credential-issuer', ...credentialFormat(verification.credential) }

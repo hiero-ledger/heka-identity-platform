@@ -1,6 +1,6 @@
 /**
  * On-device cache of the **signed** trust-list documents (one entry per configured source). Only the
- * raw LoTE JWTs are stored — never the anchors extracted from them — and a cached document is trusted
+ * signed lists (compact JWS) are stored — never the anchors extracted from them — and a cached document is trusted
  * only after it passes the same verification as a freshly fetched one (`verifySignedLote`, pinned to
  * the source's signer certificates from configuration). Storage integrity is therefore not a trust
  * assumption, which is why plain `AsyncStorage` is sufficient.

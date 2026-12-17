@@ -21,9 +21,9 @@ export interface TrustBootstrapResult {
   /** Per-source outcome of the cache load. */
   loaded: TrustSourceCacheLoadResult[]
   /**
-   * `awaited`: some refreshable source had no usable cache, so one network refresh was awaited (up to
-   * the bound); `background`: every source loaded but at least one is stale, refresh fired without
-   * awaiting; `none`: nothing to do.
+   * `awaited`: some refreshable source had no usable cache (none, unverifiable or past its `NextUpdate`), so one
+   * network refresh was awaited (up to the bound); `background`: every source loaded but at least one was fetched
+   * more than a day ago, refresh fired without awaiting; `none`: nothing to do.
    */
   refresh: 'awaited' | 'background' | 'none'
   /** Results of the awaited refresh, or `'timed-out'` when the bound elapsed first (it keeps running). */

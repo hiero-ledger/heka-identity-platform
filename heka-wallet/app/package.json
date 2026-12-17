@@ -49,6 +49,7 @@
     "@hyperledger/indy-vdr-react-native": "0.3.0",
     "@openwallet-foundation/askar-react-native": "0.6.0",
     "@openwallet-foundation/askar-shared": "0.6.0",
+    "@owf/eudi-lote": "0.8.0",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-clipboard/clipboard": "^1.16.3",
     "@react-native-community/netinfo": "^11.4.1",

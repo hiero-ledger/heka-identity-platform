@@ -9,7 +9,7 @@ jest.mock('@credo-ts/core', () => ({
   },
 }))
 
-import { validateCertificate, validateCertificateList } from '../certificateConfig'
+import { validateCertificate, validateCertificateList } from '../../../src/utils/trust/certificateConfig'
 
 const CERT_A = 'MIIBwDCCAWWgAwIBAgIUSMdjaVc1KHI+3o6qJXhSC4sJh+c='
 const CERT_B = 'MIIBxTCCAWugAwIBAgIUb2/0Zm9vYmFy'

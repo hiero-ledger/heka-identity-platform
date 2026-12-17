@@ -9,8 +9,8 @@ jest.mock('@credo-ts/core', () => ({
   },
 }))
 
-import { loadTrustConfiguration } from '../trustConfiguration'
-import { HEKA_EAA_PROVIDERS_SOURCE_ID, HEKA_WRPAC_PROVIDERS_SOURCE_ID } from '../trustSources'
+import { loadTrustConfiguration } from '../../../src/utils/trust/trustConfiguration'
+import { HEKA_EAA_PROVIDERS_SOURCE_ID, HEKA_WRPAC_PROVIDERS_SOURCE_ID } from '../../../src/utils/trust/trustSources'
 
 const ROOT = 'MIIDROOT'
 const IACA = 'MIIDIACA'

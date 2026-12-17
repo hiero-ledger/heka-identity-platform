@@ -6,28 +6,19 @@ jest.mock('@credo-ts/core', () => ({
   },
 }))
 
-import { TrustVerifyAgent } from '../loteTrustSource'
-import { bootstrapTrustAnchors, summarizeTrustBootstrap } from '../trustBootstrap'
-import { trustAnchorStore } from '../trustAnchorStore'
-import { createTrustSourceCache, inMemoryTrustCacheStorage } from '../trustSourceCache'
-import { TrustSourceConfig } from '../trustSources'
+import { TrustVerifyAgent } from '../../../src/utils/trust/loteTrustSource'
+import { bootstrapTrustAnchors, summarizeTrustBootstrap } from '../../../src/utils/trust/trustBootstrap'
+import { trustAnchorStore } from '../../../src/utils/trust/trustAnchorStore'
+import { createTrustSourceCache, inMemoryTrustCacheStorage } from '../../../src/utils/trust/trustSourceCache'
+import { TrustSourceConfig } from '../../../src/utils/trust/trustSources'
 
-const b64url = (obj: unknown): string => Buffer.from(JSON.stringify(obj)).toString('base64url')
+import { buildList, signList } from './loteFixtures'
 
-const buildJws = (anchors: string[], nextUpdate?: string): string => {
-  const header = { alg: 'ES256', typ: 'trustlist+jwt', x5c: ['LEAF', 'ROOT'] }
-  const payload = {
-    LoTE: {
-      ListAndSchemeInformation: { ...(nextUpdate ? { NextUpdate: nextUpdate } : {}) },
-      TrustedEntitiesList: anchors.map((certificate) => ({
-        TrustedEntityServices: [
-          { ServiceInformation: { ServiceDigitalIdentity: { X509Certificates: [{ val: certificate }] } } },
-        ],
-      })),
-    },
-  }
-  return `${b64url(header)}.${b64url(payload)}.${Buffer.from('sig').toString('base64url')}`
-}
+// The signature is not what these tests are about: the agent below accepts any
+const buildJws = (anchors: string[], nextUpdate?: string): string =>
+  signList(buildList({ services: anchors.map((certificate) => ({ certificate })), nextUpdate }), {
+    x5c: ['LEAF', 'ROOT'],
+  })
 
 const agent: TrustVerifyAgent = {
   x509: { validateCertificateChain: jest.fn().mockResolvedValue([]) },
@@ -82,37 +73,36 @@ describe('bootstrapTrustAnchors', () => {
     expect(result.loaded).toEqual([
       { sourceId: 'eaa', ok: true, anchorCount: 1, fetchedAt: NOW - DAY / 2, stale: false },
     ])
-    expect(trustAnchorStore.get('eaa')).toEqual(['A1'])
+    expect(trustAnchorStore.get('eaa', NOW)).toEqual(['A1'])
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
-  test('stale cache (past NextUpdate): serves the cache now and refreshes in the background', async () => {
+  test('a cached list past its NextUpdate is not served: the network refresh is awaited', async () => {
     const cache = createTrustSourceCache(inMemoryTrustCacheStorage())
     await cache.write('eaa', { jws: buildJws(['A1'], '2026-09-10T11:00:00Z'), fetchedAt: NOW - DAY / 2 })
-    const fetchImpl = respond(buildJws(['A2']))
+    const fetchImpl = respond(buildJws(['A2'], '2026-09-17T12:00:00Z'))
+
+    const result = await bootstrapTrustAnchors(agent, [source], { cache, fetchImpl, now: () => NOW })
+
+    expect(result.loaded).toEqual([{ sourceId: 'eaa', ok: false, reason: 'stale-list' }])
+    expect(result.refresh).toBe('awaited')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+    expect(trustAnchorStore.get('eaa', NOW)).toEqual(['A2'])
+  })
+
+  test('a cache fetched more than a day ago is served and refreshed in the background', async () => {
+    const cache = createTrustSourceCache(inMemoryTrustCacheStorage())
+    await cache.write('eaa', { jws: buildJws(['A1'], '2026-09-17T12:00:00Z'), fetchedAt: NOW - 2 * DAY })
+    const fetchImpl = respond(buildJws(['A2'], '2026-09-17T12:00:00Z'))
 
     const result = await bootstrapTrustAnchors(agent, [source], { cache, fetchImpl, now: () => NOW })
 
     expect(result.refresh).toBe('background')
     expect(result.loaded[0]).toMatchObject({ ok: true, stale: true })
-    expect(trustAnchorStore.get('eaa')).toEqual(['A1'])
+    expect(trustAnchorStore.get('eaa', NOW)).toEqual(['A1'])
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(fetchImpl).toHaveBeenCalledTimes(1)
-    expect(trustAnchorStore.get('eaa')).toEqual(['A2'])
-  })
-
-  test('stale cache by age (no NextUpdate, older than a day) also refreshes in the background', async () => {
-    const cache = createTrustSourceCache(inMemoryTrustCacheStorage())
-    await cache.write('eaa', { jws: buildJws(['A1']), fetchedAt: NOW - 2 * DAY })
-
-    const result = await bootstrapTrustAnchors(agent, [source], {
-      cache,
-      fetchImpl: respond(buildJws(['A1'])),
-      now: () => NOW,
-    })
-
-    expect(result.refresh).toBe('background')
-    expect(result.loaded[0]).toMatchObject({ ok: true, stale: true })
+    expect(trustAnchorStore.get('eaa', NOW)).toEqual(['A2'])
   })
 
   test('a tampered cache entry is rejected and evicted, then the network refresh is awaited', async () => {
@@ -123,16 +113,18 @@ describe('bootstrapTrustAnchors', () => {
       kms: { verify: jest.fn().mockResolvedValueOnce({ verified: false }).mockResolvedValue({ verified: true }) },
     }
 
+    const fetched = buildJws(['A1'])
+
     const result = await bootstrapTrustAnchors(rejecting, [source], {
       cache,
-      fetchImpl: respond(buildJws(['A1'])),
+      fetchImpl: respond(fetched),
       now: () => NOW,
     })
 
     expect(result.loaded).toEqual([{ sourceId: 'eaa', ok: false, reason: 'invalid-signature' }])
     expect(result.refresh).toBe('awaited')
     expect(trustAnchorStore.get('eaa')).toEqual(['A1'])
-    expect((await cache.read('eaa'))?.jws).toBe(buildJws(['A1']))
+    expect((await cache.read('eaa'))?.jws).toBe(fetched)
   })
 
   test('sources that cannot be refreshed (no pins) never trigger a network wait', async () => {

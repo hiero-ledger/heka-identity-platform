@@ -6,7 +6,7 @@ jest.mock('@credo-ts/core', () => ({
 
 import { Mdoc } from '@credo-ts/core'
 
-import { trustSubjectFor } from '../trustSubject'
+import { trustSubjectFor } from '../../../src/utils/trust/trustSubject'
 
 describe('trustSubjectFor', () => {
   test('an mdoc credential → credential-issuer / mso_mdoc / docType', () => {
@@ -37,7 +37,7 @@ describe('trustSubjectFor', () => {
     expect(trustSubjectFor({ type: 'credential' })).toEqual({ role: 'credential-issuer', format: 'other' })
   })
 
-  test.each(['oauth2SecuredAuthorizationRequest', 'openId4VciCredentialIssuerMetadata'])(
+  test.each(['oauth2SecuredAuthorizationRequest', 'openId4VciCredentialIssuerMetadata', 'mdocReaderAuth'])(
     '%s → access-certificate',
     (type) => {
       expect(trustSubjectFor({ type })).toEqual({ role: 'access-certificate-authority' })

@@ -8,8 +8,9 @@ module.exports = {
   transform: {
     '^.+\\.(js|jsx|ts|tsx|mjs)$': 'babel-jest',
   },
+  // @owf/eudi-lote and its dependencies (@owf/crypto, @owf/identity-common, @noble/hashes 2) are published as ESM only.
   transformIgnorePatterns: [
-    'node_modules/(?!(react-native|@react-native|react-native-confirmation-code-field|react-native-fingerprint-scanner|react-native-config)/)',
+    'node_modules/(?!(react-native|@react-native|react-native-confirmation-code-field|react-native-fingerprint-scanner|react-native-config|@owf|@noble/hashes)/)',
   ],
   testRegex: '(/__tests__/.*(\\.|/)(test|spec))\\.[jt]sx?$',
   testPathIgnorePatterns: ['\\.snap$', '<rootDir>/node_modules/', './node_modules/'],

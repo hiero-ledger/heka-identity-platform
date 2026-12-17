@@ -5959,6 +5959,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@noble/hashes@npm:^2.4.0":
+  version: 2.5.0
+  resolution: "@noble/hashes@npm:2.5.0"
+  checksum: 10/dbb6ea9196e84f06a7d94477e330b45c2bfc7cd04077a615f2d2f682f4b5f87a7978386d58b973bd53bf29896c5ba66ca4c758b883226a3e23848406ef18d31b
+  languageName: node
+  linkType: hard
+
 "@noble/post-quantum@npm:^0.7.1":
   version: 0.7.1
   resolution: "@noble/post-quantum@npm:0.7.1"
@@ -6074,10 +6081,40 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@owf/crypto@npm:^0.9.0":
+  version: 0.9.0
+  resolution: "@owf/crypto@npm:0.9.0"
+  dependencies:
+    "@noble/hashes": "npm:^2.4.0"
+    "@owf/identity-common": "npm:0.9.0"
+  checksum: 10/806e03531eca353a6b941b67ed791bd1b279e2e841690f78f41cad9fa17e132d79817456ca935e00f4cab64af1a14de075de7f7aa98e874454308bb4a9ac1ca5
+  languageName: node
+  linkType: hard
+
+"@owf/eudi-lote@npm:0.8.0":
+  version: 0.8.0
+  resolution: "@owf/eudi-lote@npm:0.8.0"
+  dependencies:
+    "@owf/crypto": "npm:^0.9.0"
+    "@owf/identity-common": "npm:^0.9.0"
+    zod: "npm:^4.6.7"
+  checksum: 10/80aaf45f696e73805134616b21b66b14b590d2ac5554067c2c6dc84ba94d5ca9f1adc45a09eadb5b71f9ba6ea834dea9cfc94369a191636a8ba543843e651249
+  languageName: node
+  linkType: hard
+
 "@owf/identity-common@npm:0.4.2, @owf/identity-common@npm:^0.4.1":
   version: 0.4.2
   resolution: "@owf/identity-common@npm:0.4.2"
   checksum: 10/bd25b3599eb13822d1984dc930bb546cea7e574cfdce8043093f160095ac8b1120dce33da70230938c5716b62cec8e5b89d5a13afe77c0bac9c059c15518afd6
+  languageName: node
+  linkType: hard
+
+"@owf/identity-common@npm:0.9.0, @owf/identity-common@npm:^0.9.0":
+  version: 0.9.0
+  resolution: "@owf/identity-common@npm:0.9.0"
+  dependencies:
+    zod: "npm:^4.6.7"
+  checksum: 10/fe996b7e2ae51b9a3b1da33be6cb9b3d866c8fa68837b62a8de1bafca99fcb290f6e8b2c185cce21fd62527c176399796ffa0f02c5c6de25a5a9e8d0bda1b966
   languageName: node
   linkType: hard
 
@@ -13341,6 +13378,7 @@ __metadata:
     "@hyperledger/indy-vdr-react-native": "npm:0.3.0"
     "@openwallet-foundation/askar-react-native": "npm:0.6.0"
     "@openwallet-foundation/askar-shared": "npm:0.6.0"
+    "@owf/eudi-lote": "npm:0.8.0"
     "@owf/token-status-list": "npm:^0.4.1"
     "@react-native-async-storage/async-storage": "npm:^2.2.0"
     "@react-native-clipboard/clipboard": "npm:^1.16.3"
@@ -21990,7 +22028,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"zod@npm:^3.25.0 || ^4.0.0, zod@npm:^4.6.5":
+"zod@npm:^3.25.0 || ^4.0.0, zod@npm:^4.6.5, zod@npm:^4.6.7":
   version: 4.6.7
   resolution: "zod@npm:4.6.7"
   checksum: 10/3ca8b8d6bb401538e59504c543db629ea7beaa775e504c3f22269b406fdffbf1431c856d59a597bf66d8487e4d2be12b03a55d76fc2c63d9f046eae1ca173bca

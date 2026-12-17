@@ -13,8 +13,9 @@ export interface StaticAnchorEnv {
    */
   TRUSTED_MDOC_ISSUER_CERTIFICATES?: string
   /**
-   * OpenID4VP request-signer anchors: the verifier's request-signing **leaf** for the `x509_hash`
-   * trust model or its **CA** for `x509_san_dns` (base64 DER; comma-separated, PEM accepted).
+   * OpenID4VP request-signer anchors of a verifier outside the Heka service root (base64 DER; comma-separated,
+   * PEM accepted): its request-signing **leaf** or its **CA**. A Heka service's request signers are leaves under
+   * its service root, which anchors them for both `x509_hash` and `x509_san_dns`.
    */
   TRUSTED_REQUEST_SIGNER_CERTIFICATES?: string
 }
