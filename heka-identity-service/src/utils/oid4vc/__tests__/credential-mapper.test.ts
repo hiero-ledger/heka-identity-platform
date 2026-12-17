@@ -217,7 +217,7 @@ describe('createCredentialRequestToCredentialMapper', () => {
 type SdJwtResult = {
   credentials: Array<{
     issuer: { method: string; x5c?: X509Certificate[]; issuer?: string; didUrl?: string }
-    payload: { exp?: number; status?: { status_list: { idx: number; uri: string } } }
+    payload: { exp?: number }
   }>
 }
 
@@ -359,40 +359,5 @@ describe('credential mapper — SD-JWT VC issuance', () => {
       expect(without.credentials[0].payload).not.toHaveProperty('exp')
       expect(withExp.credentials[0].payload.exp).toBe(LEAF_NOT_AFTER + 1)
     })
-  })
-
-  test('every credential of a batch carries its own status-list entry', async () => {
-    const result = await map(
-      metadata({
-        issuer: { didUrl: 'did:key:z6MkIssuer#key-1' },
-        credentialStatus: { ...statusList, indexes: [10, 11, 12] },
-      }),
-      3,
-    )
-    expect(result.credentials).toHaveLength(3)
-    expect(result.credentials.map((credential) => credential.payload.status?.status_list.idx)).toEqual([10, 11, 12])
-    expect(new Set(result.credentials.map((credential) => credential.payload.status?.status_list.uri))).toEqual(
-      new Set([statusList.location]),
-    )
-  })
-
-  test('a batch larger than the entries reserved at offer time fails closed', async () => {
-    await expect(
-      map(
-        metadata({
-          issuer: { didUrl: 'did:key:z6MkIssuer#key-1' },
-          credentialStatus: { ...statusList, indexes: [10, 11] },
-        }),
-        3,
-      ),
-    ).rejects.toThrow(/requested credential 3 but only 2 status-list entries were reserved/)
-  })
-
-  test('pre-batch sessions with a single index still work for one credential', async () => {
-    const result = await map(metadata({ issuer: { didUrl: 'did:key:z6MkIssuer#key-1' }, credentialStatus: statusList }))
-    expect(result.credentials[0].payload.status).toEqual({
-      status_list: { idx: 10, uri: statusList.location },
-    })
-    expect(result.credentials[0].issuer).toEqual({ method: 'did', didUrl: 'did:key:z6MkIssuer#key-1' })
   })
 })

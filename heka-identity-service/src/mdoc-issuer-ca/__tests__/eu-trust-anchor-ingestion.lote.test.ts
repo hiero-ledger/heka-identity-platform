@@ -569,8 +569,16 @@ describe('EuTrustAnchorIngestionService: Lists of Trusted Entities (ETSI TS 119 
       const { ingestion } = await ingestOne(
         otherList('https://scheme.example/lote/type/providers', [
           [
-            { type: TL_EAA, certificates: [pubEaa], status: 'http://uri.etsi.org/TrstSvc/Svcstatus/granted' },
-            { type: TL_EAA, certificates: [pidStatus], status: 'http://uri.etsi.org/TrstSvc/Svcstatus/withdrawn' },
+            {
+              type: TL_EAA,
+              certificates: [pubEaa],
+              status: 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted',
+            },
+            {
+              type: TL_EAA,
+              certificates: [pidStatus],
+              status: 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn',
+            },
             // Not a service type of TS 119 602, whatever a profile of the package says
             { type: EAA_ISSUANCE, certificates: [other] },
             { type: WRPAC_ISSUANCE, certificates: [other] },

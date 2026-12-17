@@ -21,9 +21,9 @@ export const SERVICE_TYPE = {
 } as const
 
 export const SERVICE_STATUS = {
-  granted: 'http://uri.etsi.org/TrstSvc/Svcstatus/granted',
+  granted: 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted',
   notified: 'http://uri.etsi.org/19602/PidProvidersList/SvcStatus/notified',
-  withdrawn: 'http://uri.etsi.org/TrstSvc/Svcstatus/withdrawn',
+  withdrawn: 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn',
 } as const
 
 const DAY_MS = 24 * 60 * 60 * 1000

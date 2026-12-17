@@ -5,6 +5,7 @@ import { TypedArrayEncoder } from '@credo-ts/core'
 import { Inject, Injectable, NotFoundException } from '@nestjs/common'
 import { signJades } from '@owf/eudi-jades'
 import { assertValidLote, createLote, service as loteService } from '@owf/eudi-lote'
+import { ServiceStatus } from '@owf/eudi-tl'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
 import { InjectLogger, Logger } from 'common/logger'
@@ -60,9 +61,6 @@ const NEXT_UPDATE_DAYS = 7
 // An unchanged list is re-signed a day after its issue, so a served list has six days or more before its NextUpdate:
 // the wallet refreshes daily and treats a list past its NextUpdate as absent. A content change re-signs at once.
 const RESIGN_AFTER_DAYS = 1
-// TS 119 612 §5.5.4 'granted' status URI, kept on the generic-profile entries (the EU profiles omit the
-// status altogether — "listed is granted" — and our consumers accept both forms).
-const GRANTED_STATUS_URI = 'http://uri.etsi.org/TrstSvc/Svcstatus/granted'
 const LANG = 'en'
 
 interface CachedList {
@@ -274,10 +272,12 @@ export class SchemeTrustListService {
     membership: Omit<SchemeMembershipExtension, 'type'>,
   ): TrustedEntityService {
     const extension: SchemeMembershipExtension = { type: HEKA_LOTE.membershipExtension, ...membership }
+    // The status is TS 119 612's 'granted' (clause 5.5.4). The EU profiles omit the status ("listed is granted"); the
+    // readers of these lists accept both forms.
     return loteService()
       .name(name, LANG)
       .type(serviceType)
-      .status(GRANTED_STATUS_URI)
+      .status(ServiceStatus.Granted)
       .addCertificate(certificateBase64)
       .addExtension(extension)
       .build()

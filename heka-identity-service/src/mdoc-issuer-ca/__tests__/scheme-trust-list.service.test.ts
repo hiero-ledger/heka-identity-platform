@@ -15,6 +15,8 @@ import { HEKA_LOTE, SchemeTrustListService } from '../scheme-trust-list.service'
 
 /** The TS 119 612 service type of a provider of electronic attestations of attributes. */
 const EAA_SERVICE_TYPE = 'http://uri.etsi.org/TrstSvc/Svctype/EAA'
+/** The TS 119 612 (clause 5.5.4) status of a granted service. */
+const GRANTED_STATUS = 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted'
 
 type Service = {
   ServiceInformation: {
@@ -213,6 +215,7 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     expect(services.map((entry) => entry.ServiceInformation.ServiceTypeIdentifier)).toEqual(
       Array(5).fill(EAA_SERVICE_TYPE),
     )
+    expect(services.map((entry) => entry.ServiceInformation.ServiceStatus)).toEqual(Array(5).fill(GRANTED_STATUS))
     expect(new Set(certsOf(jws))).toEqual(new Set([iacaA, iacaB, sdJwtA, sdJwtA2, partner]))
 
     const membership = (certificate: string) =>
@@ -243,6 +246,7 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     expect(services[0].ServiceInformation.ServiceTypeIdentifier).toBe(
       'http://uri.etsi.org/19602/SvcType/WRPAC/Issuance',
     )
+    expect(services[0].ServiceInformation.ServiceStatus).toBe(GRANTED_STATUS)
     expect(certsOf(jws)).toEqual([(await serviceRoot()).toString('base64')])
     expect(services[0].ServiceInformation.ServiceInformationExtensions?.[0]).toMatchObject({ origin: 'operator' })
     expect(entitiesOf(jws)[0].TrustedEntityInformation).not.toHaveProperty('TEInformationURI')
