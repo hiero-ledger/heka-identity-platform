@@ -49,9 +49,6 @@ export const DcApiPresentation = ({
   const [signers, setSigners] = useState<Array<X509Signer>>([]);
   const [signerKey, setSignerKey] = useState<string>(SIGNER_DEFAULT);
 
-  // List the verifier's X.509 signers to offer them as signers. Degrades silently to the
-  // DID-only flow when none are provisioned (or the list can't be read). The request is aborted
-  // when the step unmounts before it answers.
   useEffect(() => {
     let active = true;
     const request = dispatch(fetchX509Signers({ useDemo: context.useDemo }));
@@ -71,8 +68,6 @@ export const DcApiPresentation = ({
     };
   }, [dispatch, context.useDemo]);
 
-  // A chosen X.509 signer that disappeared (or expired) with a reload falls back to the default,
-  // so what the picker shows is always what the request is sent with.
   useEffect(() => {
     setSignerKey((current) => reconcileSignerKey(current, signers));
   }, [signers]);
@@ -105,8 +100,7 @@ export const DcApiPresentation = ({
     ];
   }, [signers, t]);
 
-  // The picker is offered whenever there is something to choose from, or when the build default is an
-  // X.509 signer that has not been provisioned yet (then the DID option is the only working choice).
+  // With an `x5c` build default and no signer provisioned, the DID option is the only working choice
   const noSignerForX5cDefault = signers.length === 0 && isEnvDefaultSignerX5c();
   const showSignerPicker = signers.length > 0 || noSignerForX5cDefault;
 

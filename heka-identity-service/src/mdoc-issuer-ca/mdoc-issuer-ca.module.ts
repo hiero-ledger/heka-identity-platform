@@ -13,7 +13,6 @@ import { SchemeTrustListService } from './scheme-trust-list.service'
 import { VerifierTrustAnchorService } from './verifier-trust-anchor.service'
 
 @Module({
-  // X509SigningModule provides X509SignerService — the scheme-list signer is a leaf under its service root CA.
   imports: [AgentModule, X509SigningModule],
   controllers: [MdocIssuerCaController, IacaCertificatePublicController, SchemeTrustListController],
   providers: [
@@ -21,9 +20,6 @@ import { VerifierTrustAnchorService } from './verifier-trust-anchor.service'
     EuTrustAnchorIngestionService,
     SchemeTrustListService,
     VerifierTrustAnchorService,
-    // String-token aliases so code running inside Credo's agent context (the OID4VCI credential mapper,
-    // the trusted-issuers hook) can resolve these services via ModuleRef, outside Nest
-    // constructor injection.
     { provide: MDOC_ISSUER_CA_SERVICE, useExisting: MdocIssuerCaService },
     { provide: VERIFIER_TRUST_ANCHOR_SERVICE, useExisting: VerifierTrustAnchorService },
   ],

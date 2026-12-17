@@ -46,13 +46,7 @@ export type VerificationTrustContext = TrustedIssuersForVerificationContext<
  * - Everything else is left to Credo: a credential signed with a DID, and the signatures that are not credentials
  *   (request objects, key and client attestations, issuer metadata, mdoc reader authentication).
  *
- * The sources (`verifier-trust-sources/`): `registry`, the tenants' own issuers; `config`, the partner certificates
- * of the configuration; `lotl` and `lote`, the EU trust lists. Trust is deployment-wide: an issuer a source trusts is
- * trusted in every tenant's verifications.
- *
- * The EU lists are loaded at start and every `VERIFIER_TRUST_REFRESH_SECONDS`, outside the verifications, and after
- * {@link TRUST_REFRESH_RETRY_MS} when a source could load nothing. Only a verification that arrives before the first
- * load has finished waits for it.
+ * Trust is deployment-wide: an issuer a source trusts is trusted in every tenant's verifications.
  */
 @Injectable()
 export class VerifierTrustAnchorService implements OnModuleInit, OnModuleDestroy {

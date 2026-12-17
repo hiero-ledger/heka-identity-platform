@@ -5,11 +5,8 @@ import { createLote, LoteDocument, service, TrustedEntity } from '@owf/eudi-lote
 import type { TrustVerifyAgent } from '../../../src/utils/trust/loteTrustSource'
 
 /**
- * Signed trust lists for the trust tests, built and signed as the Heka identity service publishes them: a LoTE made
- * with `@owf/eudi-lote`, issuer entries of the TS 119 612 `EAA` type with the `granted` status, and a compact JWS with
- * the header `{ alg, x5c: [list signer leaf], iat }` and no `typ`. The certificates are stand-ins: the tests mock
- * Credo's `X509Certificate` ({@link standInCertificate}), and each stand-in name has its own key pair here
- * ({@link signerPublicJwk}).
+ * Trust lists signed as the identity service publishes them. The certificates are stand-in names: the tests mock
+ * Credo's `X509Certificate` with `standInCertificate`, and each name has its own key pair.
  */
 
 export const SERVICE_TYPE = {
@@ -167,7 +164,7 @@ export function signList(payload: unknown, options: SignOptions = {}): string {
   return `${signingInput}.${signature.toString('base64url')}`
 }
 
-/** A {@link TrustVerifyAgent} whose key management verifies with Node's crypto; the chain validation is a mock. */
+/** A `TrustVerifyAgent` whose key management verifies with Node's crypto; the chain validation is a mock. */
 export function nodeCryptoAgent(
   overrides: Partial<{ validate: jest.Mock }> = {}
 ): TrustVerifyAgent & { kms: { verify: jest.Mock } } {

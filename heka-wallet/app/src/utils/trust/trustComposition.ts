@@ -5,18 +5,9 @@ import { TrustSourceConfig } from './trustSources'
 import { TrustSubject } from './trustSubject'
 
 /**
- * The trusted certificates for one verification subject: the anchors learned from the sources selected
- * for it (role + classification) plus the static set of its trust domain —
- *  - access-certificate (a signed authorization request / signed issuer metadata / mdoc reader
- *    authentication): the learned access-certificate anchors + the service root + the pinned
- *    request-signer set;
- *  - a credential whose type (mdoc `docType` / SD-JWT VC `vct`) is **classified** by a configured
- *    source: the classifying sources' anchors **only**. The static sets never apply to a classified
- *    type — otherwise any leaf under the service root (or a static mdoc anchor) could issue, say, the EU
- *    PID `vct` although only the PID providers list may vouch for it;
- *  - an unclassified mdoc: the unrestricted issuer sources + the static mdoc anchors, never the root;
- *  - an unclassified SD-JWT VC: the unrestricted issuer sources + the service root (HAIP x5c leaves);
- *  - any other credential: the unrestricted issuer sources + both static sets.
+ * The learned anchors of the sources selected for `subject`, plus the static sets of its trust domain. A type that
+ * a source classifies gets the classifying sources' anchors only: otherwise any leaf under the service root could
+ * issue, say, the EU PID `vct`.
  */
 export function composeTrustedCertificates(
   sources: TrustSourceConfig[],

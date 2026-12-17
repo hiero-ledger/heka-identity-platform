@@ -44,11 +44,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | 'timed-out
 }
 
 /**
- * Make the configured trust anchors available in **this** runtime as fast as possible while never
- * blocking on the network beyond a bound: load the on-device cache (re-verified, no network); if a
- * refreshable source has no usable cache, await one refresh for at most `refreshTimeoutMs`; if every
- * source loaded but one is stale, refresh in the background; otherwise do nothing. A refresh that
- * outlives the bound still completes and updates the store + cache for next time. Never throws.
+ * Make the trust anchors available in this runtime without blocking on the network beyond `refreshTimeoutMs`; a
+ * refresh that outlives the bound still completes and updates the store and the cache. Never throws.
  */
 export async function bootstrapTrustAnchors(
   agent: TrustVerifyAgent,
@@ -83,18 +80,14 @@ export async function bootstrapTrustAnchors(
 /** A refresh that started this recently is awaited, not repeated, before the credentials of an offer are requested. */
 export const TRUST_REFRESH_REUSE_MS = 60 * 1000
 
-/** One refresh of the trust sources: when it started, and its outcome. */
 export interface TrustRefreshRun {
   startedAt: number
   done: Promise<unknown>
 }
 
 /**
- * Bring the anchors up to date before the wallet requests the credentials of an offer: an issuer that joined a list
- * since the last refresh (a tenant whose mdoc issuer was provisioned since) is otherwise unknown, and its credential
- * is refused. Awaits `latest` when it started within {@link TRUST_REFRESH_REUSE_MS}, otherwise a new `refresh()`, for
- * at most `timeoutMs`. Never throws: on a timeout or an error the offer goes on with the anchors the wallet has, and a
- * refresh that outlives the bound still completes.
+ * An issuer added to a list since the last refresh is unknown until the next one, and its credential is refused.
+ * Never throws: on a timeout or an error the offer goes on with the anchors the wallet has.
  */
 export async function awaitTrustRefreshBeforeOffer(
   latest: TrustRefreshRun | undefined,

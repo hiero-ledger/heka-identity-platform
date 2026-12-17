@@ -113,8 +113,7 @@ export const Splash: React.FC = () => {
           }
         }
 
-        // Load the cached trust lists, then refresh from the network; fire-and-forget so startup never blocks.
-        // Then refresh daily while the app runs.
+        // Fire-and-forget, so startup never blocks on the network
         const bootstrapTrustSources = (readyAgent: HekaWalletAgent): void => {
           // Re-log the startup trust-configuration errors through the app logger.
           for (const error of TRUST_CONFIGURATION_ERRORS) logger.warn(`Trust configuration error — ${error}`)

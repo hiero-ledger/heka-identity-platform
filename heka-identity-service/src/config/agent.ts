@@ -171,7 +171,6 @@ function parseEuLoteSources(raw: string): EuLoteSource[] {
   return sources
 }
 
-/** Split a comma-separated environment value into trimmed, non-empty entries. */
 function splitCommaList(raw: string): string[] {
   return raw
     .split(',')
@@ -315,9 +314,7 @@ export default registerAs('agent', () => {
   const mdocIssuerAuthority = process.env.MDOC_ISSUER_AUTHORITY || 'Heka'
   const mdocDefaultDocType = process.env.MDOC_DEFAULT_DOCTYPE || 'org.iso.18013.5.1.mDL'
 
-  // mdoc issuer certificate profile: 'mdl' (ISO 18013-5 / AAMVA) or an EU profile ('mdl-eu' / 'eudi-pid' /
-  // 'eudi-eaa', see mdoc-issuer-ca/certificate-profiles.ts). EU profiles require the two values below;
-  // unknown names fail fast.
+  // An EU profile also needs the organization identifier and the certificate-policy OID below
   const mdocIssuerProfile = process.env.MDOC_ISSUER_PROFILE || 'mdl'
   if (!isProfileName(mdocIssuerProfile)) {
     throw new Error(
@@ -325,26 +322,12 @@ export default registerAs('agent', () => {
     )
   }
   const mdocIssuerOrganizationIdentifier = process.env.MDOC_ISSUER_ORGANIZATION_IDENTIFIER ?? ''
-  // The operator's certificate-policy OID (EN 319 412-2 §4.3.3 — the extension is mandatory on EU sign/seal
-  // certificates; typical values are the EN 319 411-1 NCP / LCP identifiers or a private arc). Required for
-  // EU profiles; ignored by the mDL/US profile.
   const mdocIssuerCertificatePolicyOid = process.env.MDOC_ISSUER_CERTIFICATE_POLICY_OID ?? ''
 
-  // The Heka **scheme trust lists** (GET /trust-list/*): TS 119 602 LoTEs of the anchors Heka is scheme
-  // operator for — the tenants' issuer certificates (IACA + SD-JWT issuer registries) plus the
-  // operator-curated partner anchors below (PEM blocks or comma/whitespace-separated base64 DER; empty by
-  // default), which the `config` verifier source trusts too.
   const trustListSchemeOperator = process.env.TRUST_LIST_SCHEME_OPERATOR || mdocIssuerAuthority
   const trustListPartnerCertificates = parsePartnerCertificates(process.env.TRUST_LIST_PARTNER_CERTIFICATES ?? '')
-  // Optional discovery pointers served in the /trust-list index — a JSON array of
-  // { location, signerCertificates: string[], loteType?, schemeOperatorName? } (e.g. the Commission LoTEs
-  // with their OJEU-published signer certificates). Invalid JSON / shape fails fast at startup.
   const trustListPointers = parseTrustListPointers(process.env.TRUST_LIST_POINTERS ?? '')
 
-  // Source 'lotl': the EU List of Trusted Lists and the national XML lists it points to. The list of lists is
-  // verified against EU_LOTL_SIGNER_CERTIFICATES (PEM blocks or comma/whitespace-separated base64 DER) or, when that
-  // is unset, against the signer set shipped in @owf/eudi-tl; each national list against the signers the list of
-  // lists publishes for it. EU_LOTL_SCHEME_TERRITORIES limits the Member States (empty = all).
   const euLotlUrl = process.env.EU_LOTL_URL || 'https://ec.europa.eu/tools/lotl/eu-lotl.xml'
   if (!isHttpUrl(euLotlUrl)) throw new Error('EU_LOTL_URL must be an http(s) URL')
   const euLotlSignerCertificates = parseSignerCertificates(process.env.EU_LOTL_SIGNER_CERTIFICATES ?? '').map(
@@ -352,9 +335,6 @@ export default registerAs('agent', () => {
   )
   const euLotlSchemeTerritories = splitCommaList(process.env.EU_LOTL_SCHEME_TERRITORIES ?? '')
 
-  // Source 'lote': ETSI TS 119 602 Lists of Trusted Entities (PID providers, Pub-EAA providers), a JSON array of
-  // { url, signerCertificates: string[], validation?: "profile" | "schema", territories?: string[] }. Each list is
-  // verified against its own signer certificates only. Invalid JSON or shape fails fast at startup.
   const euLoteSources = parseEuLoteSources(process.env.EU_LOTE_SOURCES ?? '')
 
   // The credential types (mdoc doctype or SD-JWT VC vct, exact match) that count as person identification data: an
@@ -363,11 +343,7 @@ export default registerAs('agent', () => {
     process.env.EU_PID_CREDENTIAL_TYPES || 'eu.europa.ec.eudi.pid.1,urn:eudi:pid:1',
   )
 
-  // Trust anchors the service consults when IT verifies credentials (relying-party role) — a
-  // comma-separated union. 'registry' = the tenants' own issuer anchors (IACA registry for mdoc, the
-  // service root for SD-JWT VC x5c chains); 'config' = TRUST_LIST_PARTNER_CERTIFICATES; 'lotl' / 'lote' =
-  // the EU lists configured above, fetched in the background and cached (never inside a verification).
-  // Unknown values fail fast at startup.
+  // registry = the tenants' own issuers, config = TRUST_LIST_PARTNER_CERTIFICATES, lotl / lote = the EU lists above
   const verifierTrustSources = (process.env.VERIFIER_TRUST_SOURCES || 'registry,config')
     .split(',')
     .map((value) => value.trim())

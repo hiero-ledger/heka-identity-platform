@@ -1,12 +1,8 @@
 /**
- * Executable conformance check of an EU sign/seal (document-signer) certificate against ETSI
- * TS 119 412-6 V1.1.1 clause 4 (PID Provider) / clause 6 (EAA Provider), modelled on the EU reference
- * wallet's `pidSigningCertificateProfile` (`eudi-lib-kmp-etsi-1196x2`): the same constraints, evaluated
- * on the certificate as `@owf/x509` parses it, returning every violation instead of throwing. Used by the tests and
- * available for operators to assess a DSC before it is trusted.
- *
- * Only for certificates Heka created: `@owf/x509` refuses a whole certificate whose QC statements it cannot decode,
- * which some certificates of the EU trusted lists have.
+ * Conformance check of an EU sign/seal (document-signer) certificate against ETSI TS 119 412-6 V1.1.1 clause 4
+ * (PID Provider) / clause 6 (EAA Provider), with the constraints the EU reference wallet applies; returns every
+ * violation instead of throwing. Only for certificates Heka created: `@owf/x509` refuses a whole certificate whose
+ * QC statements it cannot decode, which some certificates of the EU trusted lists have.
  */
 import type { DistinguishedName } from '@owf/x509'
 
@@ -68,7 +64,6 @@ export function assessEuSigningCertificate(
   // X.509 v3 (extensions require it)
   if (certificate.version !== 3) violations.push(`version must be 3, got ${certificate.version}`)
 
-  // End entity: no CA basicConstraints
   if (certificate.basicConstraints?.cA) {
     violations.push('basicConstraints marks the certificate as a CA (expected an end entity)')
   }
@@ -83,7 +78,6 @@ export function assessEuSigningCertificate(
     if (!extension(KEY_USAGE_OID)?.critical) violations.push('keyUsage must be critical')
   }
 
-  // Criticality: only basicConstraints / keyUsage may be critical (PID-4.1-02)
   for (const { oid, critical } of certificate.extensions) {
     const mayBeCritical = oid === BASIC_CONSTRAINTS_OID || oid === KEY_USAGE_OID
     if (!mayBeCritical && critical) {
@@ -91,7 +85,6 @@ export function assessEuSigningCertificate(
     }
   }
 
-  // Validity at the assessment instant
   if (certificate.notBefore > at || certificate.notAfter < at) {
     violations.push(`certificate is not valid at ${at.toISOString()}`)
   }
@@ -135,7 +128,6 @@ export function assessEuSigningCertificate(
   assessDistinguishedName('subject', certificate.subject, violations)
   assessDistinguishedName('issuer', certificate.issuer, violations)
 
-  // Subject Key Identifier (PID-4.4.2-01)
   if (!certificate.subjectKeyIdentifier) {
     violations.push('subjectKeyIdentifier extension is missing (PID-4.4.2-01)')
   }

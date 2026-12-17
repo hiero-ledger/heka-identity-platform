@@ -93,10 +93,8 @@ const mediatorSetupAttemptsInProgress = new WeakMap<Agent, Promise<void>>()
 const publicInvitationCreationsInProgress = new WeakMap<Agent, Promise<string>>()
 
 /**
- * The X.509 trust configuration (`TRUSTED_MDOC_ISSUER_CERTIFICATES`, `TRUSTED_REQUEST_SIGNER_CERTIFICATES`,
- * `HEKA_SERVICE_ROOT_CERTIFICATE`, `TRUST_SOURCES`), parsed and validated once at startup. An invalid value
- * is logged and contributes nothing (see {@link TRUST_CONFIGURATION_ERRORS}). The default sources are the lists of
- * the agency the app uses, so of the default agency when `AGENCY_PROVIDER_URL` is unset.
+ * Parsed once at startup. `agencyProviderURL` replaces the raw setting so the default sources follow the agency the
+ * app uses, the default one included.
  */
 const TRUST_CONFIGURATION = loadTrustConfiguration({ ...Config, AGENCY_PROVIDER_URL: agencyProviderURL }, (message) =>
   new CredoLogger('Trust configuration').error(message)
@@ -107,26 +105,12 @@ export const TRUST_CONFIGURATION_ERRORS: readonly string[] = TRUST_CONFIGURATION
 
 const STATIC_ANCHORS = TRUST_CONFIGURATION.staticAnchors
 
-/**
- * Static mdoc **issuer** trust anchors (base64 DER) — applied only to mdoc `docType`s that no trust source
- * classifies (see `composeTrustedCertificates`), alongside the anchors learned from {@link TRUST_SOURCES}.
- * Empty unless `TRUSTED_MDOC_ISSUER_CERTIFICATES` is set: tenant issuers are learned from the Heka scheme
- * list, so this is only for an issuer that publishes no trust list.
- */
+/** Static mdoc issuer anchors (see `StaticAnchorEnv`); also Credo's global `trustedCertificates`. */
 export const TRUSTED_MDOC_ISSUER_CERTIFICATES: readonly string[] = STATIC_ANCHORS.mdocIssuers
 
-/** The configured trust sources: `TRUST_SOURCES` JSON, else the Heka defaults (see `trustSourcesFromConfig`). */
 export const TRUST_SOURCES: TrustSourceConfig[] = TRUST_CONFIGURATION.sources
 
-/** On-device cache of the signed trust lists (see `trust/trustSourceCache.ts`). */
 const trustSourceCache = createTrustSourceCache(AsyncStorage)
-
-/**
- * Static OpenID4VP request-signer anchors (`TRUSTED_REQUEST_SIGNER_CERTIFICATES`, see `StaticAnchorEnv`).
- * A distinct trust domain from `TRUSTED_MDOC_ISSUER_CERTIFICATES` (credential / MSO signatures) — never
- * merge the two.
- */
-export const TRUSTED_REQUEST_SIGNER_CERTIFICATES: readonly string[] = STATIC_ANCHORS.requestSigners
 
 export type { X509VerificationContext }
 
@@ -260,25 +244,15 @@ export async function createAgent({ walletSecret, indyLedgers, indyBesuConfig }:
 // The latest refresh of this runtime, at start, daily or before an offer: one before an offer reuses a recent one.
 let latestTrustRefresh: TrustRefreshRun | undefined
 
-/**
- * Fetch + verify every configured trust source ({@link TRUST_SOURCES}) and refresh the anchors that
- * `trustedCertificatesForVerification` then trusts. Best-effort: returns one result per source rather
- * than throwing, and a failed source keeps its previously-trusted anchors until their lists' `NextUpdate`. Sources
- * without pinned signers (no `HEKA_SERVICE_ROOT_CERTIFICATE` for the defaults) are skipped. Call after the agent is
- * initialized.
- */
+/** Call after the agent is initialized. The run is recorded, so a refresh before an offer can reuse it. */
 export async function refreshWalletTrustSources(agent: HekaWalletAgent): Promise<TrustSourceRefreshResult[]> {
-  // The concrete agent satisfies the loose structural TrustVerifyAgent at runtime; the cast bridges the
-  // strict Credo KMS/X509 option types to the decoupled (test-friendly) interface.
+  // Credo's stricter KMS and X509 option types don't match `TrustVerifyAgent` structurally
   const done = refreshTrustSources(agent as unknown as TrustVerifyAgent, TRUST_SOURCES, { cache: trustSourceCache })
   latestTrustRefresh = { startedAt: Date.now(), done }
   return done
 }
 
-/**
- * Refresh the trust sources before the credentials of an offer are requested, unless a refresh started within the last
- * minute (see `awaitTrustRefreshBeforeOffer`): bounded to 3 s, and it never fails the offer.
- */
+/** See `awaitTrustRefreshBeforeOffer`; a timeout or a failure is only logged. */
 export async function refreshWalletTrustBeforeOffer(agent: HekaWalletAgent): Promise<void> {
   const outcome = await awaitTrustRefreshBeforeOffer(latestTrustRefresh, () => refreshWalletTrustSources(agent))
   if (outcome === 'timed-out' || outcome === 'failed') {
@@ -292,10 +266,8 @@ export const TRUST_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000
 let trustRefreshTimer: ReturnType<typeof setInterval> | undefined
 
 /**
- * Refresh the trust sources every {@link TRUST_REFRESH_INTERVAL_MS} while the app runs: a list past its `NextUpdate`
- * counts as absent, so a long-running app has to fetch the next issue. One timer per runtime: each call replaces the
- * timer of the call before, which belongs to an earlier agent or to this one before a restart. A tick while the agent
- * is not initialized is skipped.
+ * A list past its `NextUpdate` counts as absent, so a long-running app has to fetch the next issue. Each call
+ * replaces the previous timer, set for an earlier agent or for this one before a restart.
  */
 export function scheduleWalletTrustRefresh(
   agent: HekaWalletAgent,

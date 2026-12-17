@@ -153,7 +153,6 @@ export class X509SignerService {
     return certificate
   }
 
-  /** List the tenant's provisioned signers. */
   public async list(tenantAgent: TenantAgent): Promise<X509Signer[]> {
     const records = await tenantAgent.genericRecords.findAllByQuery({ recordType: RECORD_TYPE })
     return records.map((record) => ({ id: record.id, ...(record.content as unknown as StoredSigner) }))
@@ -200,7 +199,6 @@ export class X509SignerService {
     return replacement
   }
 
-  /** Delete a signer: remove its record and best-effort delete the backing KMS key. */
   public async delete(tenantAgent: TenantAgent, id: string): Promise<void> {
     const { record, content } = await this.requireSignerRecord(tenantAgent, id)
     await this.deleteRecordAndKey(tenantAgent, record, content.keyId)
@@ -223,12 +221,8 @@ export class X509SignerService {
   }
 
   /**
-   * Issue a certificate for `subjectPublicKey` signed by the service-wide root CA (global store) — a
-   * generic service leaf distinct from the request-signing leaves. Used by
-   * `ManagedCertificateService` for every service-root-signed identity (the scheme-trust-list signer and
-   * the SD-JWT VC issuer), so a wallet that trusts the one long-lived service root can verify them.
-   * Returns the leaf (keyId NOT attached — the caller owns the subject key) and the root cert
-   * (base64 DER), the trust anchor of the leaf.
+   * A generic leaf under the service root CA (not an access certificate), for identities a wallet verifies through
+   * the root. The leaf's keyId is not attached: the caller owns the subject key.
    */
   public async issueServiceRootSignedCertificate({
     subjectPublicKey,
@@ -316,10 +310,6 @@ export class X509SignerService {
     return X509Certificate.fromRawCertificate(certificate.der)
   }
 
-  /**
-   * Persist a signer to the tenant's genericRecords: resolve default-per-prefix (clearing
-   * any prior default), compute the fingerprint, and save.
-   */
   private async persistSigner(
     tenantAgent: TenantAgent,
     {
@@ -366,10 +356,6 @@ export class X509SignerService {
     return { id: record.id, ...content }
   }
 
-  /**
-   * Find-or-create the single service-wide root CA (P-256, self-signed, long-lived) in the global
-   * agent's store, under the process-wide {@link SERVICE_ROOT_LOCK}.
-   */
   private ensureServiceRootCa(): Promise<ServiceRootCa> {
     return SERVICE_ROOT_LOCK.runExclusive(() => this.findOrCreateServiceRootCa())
   }
@@ -432,7 +418,7 @@ export class X509SignerService {
     try {
       await tenantAgent.kms.deleteKey({ keyId })
     } catch {
-      // best-effort: the key may already be gone; the certificate record removal is what matters.
+      // the key may already be gone
     }
   }
 

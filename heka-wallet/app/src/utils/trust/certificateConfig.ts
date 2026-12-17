@@ -1,19 +1,9 @@
 import { X509Certificate } from '@credo-ts/core'
 
-/**
- * Validation of certificate values from `react-native-config` — the static anchors, the service root and the
- * pinned list signers. Entries are base64 DER or PEM (armour and whitespace stripped) and must decode as an
- * X.509 certificate; anything else is a misconfiguration, not an anchor.
- */
-
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 const PEM_ARMOUR = /-----(?:BEGIN|END) CERTIFICATE-----/g
 
-/**
- * Validate a certificate-list value: entries separated by commas, each a base64 DER certificate or a
- * PEM block that must decode as an X.509 certificate; duplicates dropped. Throws a descriptive error
- * naming the variable and the offending entry.
- */
+/** Comma-separated base64 DER or PEM certificates, de-duplicated; errors name the variable and the entry. */
 export function validateCertificateList(raw: string | undefined, name: string): string[] {
   const certificates: string[] = []
   splitEntries(raw).forEach((entry, index) => {

@@ -29,10 +29,7 @@ export interface BuildOpenIdPresentationRequestParams {
   useDcApi?: boolean;
   /** Origins (typically `[window.location.origin]`) bound into a signed `dc_api` request */
   expectedOrigins?: Array<string>;
-  /**
-   * Runtime signer choice for the `dc_api` flow (the picker). When omitted, the build-time `.env`
-   * default is used. Only consulted on the DC API path.
-   */
+  /** Read on the `dc_api` path only; omit to use the `.env` default. */
   requestSignerSelection?: RequestSignerSelection;
 }
 

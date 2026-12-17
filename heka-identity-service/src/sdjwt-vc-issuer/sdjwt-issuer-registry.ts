@@ -22,7 +22,6 @@ interface RegistryReader {
   genericRecords: { findAllByQuery(query: Record<string, unknown>): Promise<GenericRecord[]> }
 }
 
-/** Read every mirrored SD-JWT VC issuer entry from the global registry. */
 export async function readSdJwtIssuerRegistry(agent: RegistryReader): Promise<SdJwtIssuerRegistryEntry[]> {
   const records = await agent.genericRecords.findAllByQuery({ recordType: SDJWT_ISSUER_REGISTRY_RECORD_TYPE })
   return records.map((record) => record.content as unknown as SdJwtIssuerRegistryEntry)

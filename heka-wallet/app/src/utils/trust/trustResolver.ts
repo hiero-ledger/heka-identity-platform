@@ -3,12 +3,8 @@ import { TrustClassification, TrustSourceConfig } from './trustSources'
 import { CredentialFormat, TrustSubject } from './trustSubject'
 
 /**
- * The sources allowed to vouch for a subject:
- *  - only sources of the subject's role;
- *  - for a credential whose type is **classified** by at least one source, exactly those sources
- *    (a classification is authoritative even while its source has not loaded yet — a network failure
- *    must never widen trust to an unrestricted source);
- *  - otherwise the unrestricted sources (no `classification`).
+ * A classification is authoritative even while its source has not loaded: a network failure must never widen
+ * trust to the unrestricted sources.
  */
 export function selectTrustSources(sources: TrustSourceConfig[], subject: TrustSubject): TrustSourceConfig[] {
   const ofRole = sources.filter((source) => source.role === subject.role)
@@ -34,10 +30,6 @@ function classifies(
   return false
 }
 
-/**
- * Whether some source of the subject's role classifies its type; such a type is trusted through those
- * sources only (see `composeTrustedCertificates`).
- */
 export function isClassifiedSubject(sources: TrustSourceConfig[], subject: TrustSubject): boolean {
   if (subject.role !== 'credential-issuer' || subject.credentialType === undefined) return false
   const { format, credentialType } = subject

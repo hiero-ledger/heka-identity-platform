@@ -1,7 +1,5 @@
 import type { AgentContext, GenericRecord } from '@credo-ts/core'
 
-import { createHash } from 'node:crypto'
-
 import { GenericRecordsApi, Kms, X509Api, X509Certificate, X509ExtendedKeyUsage, X509KeyUsage } from '@credo-ts/core'
 import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common'
 import { ConfigType } from '@nestjs/config'
@@ -21,7 +19,6 @@ const DSC_RECORD_TYPE = 'mdoc-dsc'
 const MS_PER_DAY = 24 * 60 * 60 * 1000
 // Back-date notBefore to tolerate clock skew between issuer and holder.
 const CLOCK_SKEW_MS = 5 * 60 * 1000
-// A DSC is replaced once it has less than an mdoc's validity left, so an mdoc it signs never outlives it.
 const MDOC_VALIDITY_MS = MDOC_VALIDITY_DAYS * MS_PER_DAY
 
 const NOT_PROVISIONED_MESSAGE =
@@ -59,16 +56,9 @@ function provisionedValidityDays(iaca: MdocIaca): number | undefined {
 }
 
 /**
- * Provisions and loads each tenant's mdoc (ISO 18013-5) issuer PKI: a self-signed **IACA** trust
- * anchor that signs short-lived **DSCs**, and the current DSC used to sign every issued MSO.
- *
- * Keys live in the tenant's Askar store; the IACA signs the DSC inside the tenant agent. The public IACA
- * cert is mirrored to the global store so the scheme trust lists and the verifier trust anchors can
- * aggregate across the isolated tenant stores.
- *
- * The OpenID4VCI credential mapper reaches {@link loadCurrentDsc} per request (it has only an
- * `AgentContext`), so every method here is keyed on `AgentContext` rather than a `TenantAgent` —
- * controllers/services pass `tenantAgent.context`.
+ * Provisions and loads each tenant's mdoc (ISO 18013-5) issuer PKI: a self-signed IACA that signs short-lived DSCs,
+ * and the current DSC that signs every issued MSO. Methods take an `AgentContext`, not a `TenantAgent`: the
+ * OpenID4VCI credential mapper reaches {@link loadCurrentDsc} with only a context.
  */
 @Injectable()
 export class MdocIssuerCaService {
@@ -99,8 +89,7 @@ export class MdocIssuerCaService {
     const wanted = fingerprint.toLowerCase()
     for (const entry of await readIacaRegistry(this.agent)) {
       const der = Buffer.from(entry.certificateBase64, 'base64')
-      const entryFingerprint = (entry.fingerprint ?? createHash('sha256').update(der).digest('hex')).toLowerCase()
-      if (entryFingerprint === wanted) return Uint8Array.from(der)
+      if (entry.fingerprint.toLowerCase() === wanted) return Uint8Array.from(der)
     }
     return null
   }
@@ -152,7 +141,6 @@ export class MdocIssuerCaService {
 
     let certificate: X509Certificate
     if (profile.ecosystem === 'eu') {
-      // EU profile → eu-certificate-builder.ts
       if (!organizationIdentifier) {
         throw new BadRequestException(EU_ORGANIZATION_IDENTIFIER_REQUIRED_MESSAGE)
       }
@@ -167,7 +155,6 @@ export class MdocIssuerCaService {
         notAfter,
       })
     } else {
-      // mDL profile: Credo X509Api.
       const x509 = agentContext.resolve(X509Api)
       certificate = await x509.createCertificate({
         authorityKey: publicJwk, // self-signed: subjectPublicKey omitted
@@ -249,7 +236,6 @@ export class MdocIssuerCaService {
     // The IACA key (carrying its keyId) signs; the DSC key is only the subject and never signs here.
     let certificate: X509Certificate
     if (profile.ecosystem === 'eu') {
-      // EU profile → eu-certificate-builder.ts
       const certificatePolicyOid = iaca.certificatePolicyOid ?? this.agent.agencyConfig.mdocIssuerCertificatePolicyOid
       if (profile.requiresCertificatePolicies && !certificatePolicyOid) {
         throw new BadRequestException(EU_CERTIFICATE_POLICY_REQUIRED_MESSAGE)
@@ -275,7 +261,6 @@ export class MdocIssuerCaService {
           : undefined,
       })
     } else {
-      // mDL profile: Credo X509Api.
       const x509 = agentContext.resolve(X509Api)
       certificate = await x509.createCertificate({
         authorityKey: iacaCertificate.publicJwk,
@@ -312,11 +297,7 @@ export class MdocIssuerCaService {
     return { id: record.id, ...content }
   }
 
-  /**
-   * Provision-then-ensure: idempotently create the IACA and make sure a current, valid DSC exists.
-   * Called from `prepare-wallet` so every prepared tenant gets an mdoc issuer identity, mirroring how
-   * the main did:key is created. Safe to call repeatedly.
-   */
+  /** Idempotently creates the IACA and makes sure a current, valid DSC exists. Called from prepare-wallet. */
   public async ensureIssuer(agentContext: AgentContext): Promise<{ iaca: MdocIaca; dsc: MdocDsc }> {
     const iaca = await this.provisionIaca(agentContext)
     const dsc = await this.ensureCurrentDsc(agentContext)
@@ -324,9 +305,8 @@ export class MdocIssuerCaService {
   }
 
   /**
-   * Load the current DSC ready to sign an MSO: its KMS keyId is re-attached (parsing does not restore
-   * it). Auto-issues the DSC when missing or near expiry. Throws a 400 when no IACA is provisioned —
-   * this is the require-provisioning guard reached from the OpenID4VCI credential mapper.
+   * The current DSC, ready to sign an MSO: its KMS keyId is re-attached (parsing does not restore it). A DSC that is
+   * missing or near expiry is issued first.
    */
   public async loadCurrentDsc(agentContext: AgentContext): Promise<X509Certificate> {
     const dsc = await this.ensureCurrentDsc(agentContext)
@@ -432,7 +412,7 @@ export class MdocIssuerCaService {
       authorityName: iaca.authorityName,
       docType: iaca.docType,
       validityDays: provisionedValidityDays(iaca),
-      profile: iaca.profile ?? 'mdl-us', // records written before profiles existed are mDL
+      profile: iaca.profile,
       organizationIdentifier: iaca.organizationIdentifier,
       certificatePolicyOid: iaca.certificatePolicyOid,
     }

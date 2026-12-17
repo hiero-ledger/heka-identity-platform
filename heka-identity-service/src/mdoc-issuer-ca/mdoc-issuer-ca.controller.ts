@@ -75,9 +75,6 @@ export class MdocIssuerCaController {
     return MdocIssuerDto.fromIssuer(iaca, dscs)
   }
 
-  /**
-   * Get the tenant's mdoc issuer (IACA + DSCs, with expiry observability). 404 until provisioned.
-   */
   @ApiOperation({ summary: 'Get the tenant mdoc issuer' })
   @ApiOkResponse({ description: 'The mdoc issuer', type: MdocIssuerDto })
   @ApiNotFoundResponse({ description: 'No mdoc issuer provisioned yet' })
@@ -98,10 +95,7 @@ export class MdocIssuerCaController {
     return MdocIssuerDto.fromIssuer(iaca, dscs)
   }
 
-  /**
-   * Get the tenant IACA certificate — the wallet trust anchor (also published in the scheme trust list).
-   * 404 until provisioned.
-   */
+  /** The tenant IACA certificate: the wallet trust anchor, also published in the scheme trust list. */
   @ApiOperation({ summary: 'Get the tenant IACA certificate' })
   @ApiOkResponse({ description: 'The IACA certificate', type: MdocIacaDto })
   @ApiNotFoundResponse({ description: 'No mdoc issuer provisioned yet' })
@@ -121,10 +115,6 @@ export class MdocIssuerCaController {
     return MdocIacaDto.fromIaca(iaca)
   }
 
-  /**
-   * Issue (rotate) a fresh DSC under the existing IACA, retiring the prior current DSC from active
-   * signing (it is retained so already-issued mdocs still verify). 400 if no IACA is provisioned.
-   */
   @ApiOperation({ summary: 'Issue / rotate the tenant DSC' })
   @ApiOkResponse({ description: 'The new current DSC', type: MdocDscDto })
   @ApiBadRequestResponse({ description: 'No IACA provisioned' })

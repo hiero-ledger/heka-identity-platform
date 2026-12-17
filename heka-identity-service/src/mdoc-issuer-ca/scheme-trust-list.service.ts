@@ -82,23 +82,10 @@ interface TenantEntry {
 }
 
 /**
- * Publishes the **Heka scheme trust lists** — ETSI TS 119 602 LoTEs signed as compact JAdES Baseline B
- * signatures (ES256, `x5c` = a dedicated list-signer leaf under the service root CA, the only certificate the
- * service issues with the trusted list signing usage, {@link TSL_SIGNING_EXTENDED_KEY_USAGE}) of the anchors
- * **Heka is scheme operator for**, one list per entity role:
- *
- *  - `eaa-providers` — the tenants' issuer certificates (mdoc IACAs from the IACA registry, SD-JWT VC
- *    issuer leaves from the SD-JWT issuer registry; one entity per tenant) plus the operator-curated
- *    partner anchors (`TRUST_LIST_PARTNER_CERTIFICATES`), all as TS 119 612 `EAA` services;
- *  - `wrpac-providers` — the service root CA as the scheme's access-certificate authority
- *    (`WRPAC/Issuance`): it anchors the verifiers' request-signing leaves.
- *
- * Nothing derived from an upstream (EU) list is ever republished — the wallet consumes those directly;
- * the `/trust-list` index only carries discovery **pointers** to them. Each entry carries a
- * {@link SchemeMembershipExtension} with its origin, so a consumer can display provenance.
- *
- * Freshness: a list is rebuilt when its content changes (registry / root / config) or a day after its issue,
- * otherwise the cached JWS is served.
+ * Publishes the Heka scheme trust lists: ETSI TS 119 602 LoTEs of the anchors Heka is scheme operator for, one list
+ * per entity role, signed as compact JAdES by the list signer. `eaa-providers` holds the tenants' issuer certificates
+ * and the partner anchors, `wrpac-providers` the service root as access-certificate authority. Nothing from an EU
+ * list is republished: the `/trust-list` index only points to those lists.
  */
 @Injectable()
 export class SchemeTrustListService {
@@ -192,8 +179,6 @@ export class SchemeTrustListService {
     this.logger.info({ listId, sequenceNumber, entities: entities.length }, 'Scheme trust list rebuilt')
     return jws
   }
-
-  // ── Entities ───────────────────────────────────────────────────────────────
 
   private async collectEntities(listId: SchemeListId): Promise<TrustedEntity[]> {
     return listId === 'eaa-providers' ? this.eaaProviderEntities() : this.wrpacProviderEntities()
@@ -307,13 +292,8 @@ export class SchemeTrustListService {
       .join('\n')
   }
 
-  // ── Signer ─────────────────────────────────────────────────────────────────
-
   /**
-   * The service-wide list signer (global store): a service-root-signed leaf with the trusted list signing usage,
-   * managed (provisioned, auto-renewed) by {@link ManagedCertificateService} under the global agent's root context.
-   * A stored signer certificate without that usage is replaced at the next use. The backing record also carries the
-   * per-list LoTE sequence counters (preserved across renewals and replacements).
+   * The service-wide list signer; its record also carries the per-list LoTE sequence counters, kept across renewals.
    */
   private async ensureSigner(): Promise<{
     keyId: string

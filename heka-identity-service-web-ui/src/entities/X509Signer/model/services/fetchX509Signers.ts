@@ -14,11 +14,8 @@ export interface FetchX509SignersResult {
 }
 
 /**
- * List the verifier's X.509 signers to populate the DC API signer picker.
- *
- * Any failure (a network error, an error status) rejects with `'failed'`, and the step then offers no
- * X.509 signer: the request is signed with the build-time default signer or the verifier DID. It does
- * not go through `handleError`: the list is optional, so a failure to read it raises no toast.
+ * The list is optional: any failure rejects with `'failed'` and bypasses `handleError` (no toast),
+ * and the step then offers no X.509 signer.
  */
 export const fetchX509Signers = createAsyncThunk<
   FetchX509SignersResult,

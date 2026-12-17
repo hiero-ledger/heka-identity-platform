@@ -9,11 +9,8 @@ import { MdocIssuerCaService } from './mdoc-issuer-ca.service'
 export const PKIX_CERT_MIME_TYPE = 'application/pkix-cert'
 
 /**
- * Public, tenant-less download of a tenant IACA certificate by SHA-256 fingerprint — the
- * `id-ad-caIssuers` access location that EU-profile DSCs carry in their Authority Information Access
- * extension (ETSI TS 119 412-6 PID-4.4.3: a CA-issued sign/seal certificate points at a valid
- * certificate of its issuing CA over http(s)). Only public certificates are served, from the global
- * IACA registry.
+ * Public, tenant-less download of a registered IACA certificate by SHA-256 fingerprint: the AIA id-ad-caIssuers
+ * location of EU-profile DSCs (TS 119 412-6 PID-4.4.3).
  */
 @ApiTags('mdoc Issuer CA')
 @Controller('mdoc-issuers/certificates')

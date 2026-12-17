@@ -96,18 +96,4 @@ describe('MdocIacaDto', () => {
     })
     expect('keyId' in dto).toBe(false)
   })
-
-  test('reports legacy records (no stored profile) as the mDL profile', () => {
-    const legacy: MdocIaca = {
-      ...iaca,
-      profile: undefined,
-      organizationIdentifier: undefined,
-      certificatePolicyOid: undefined,
-    }
-    expect(MdocIacaDto.fromIaca(legacy)).toMatchObject({
-      profile: 'mdl-us',
-      organizationIdentifier: undefined,
-      certificatePolicyOid: undefined,
-    })
-  })
 })

@@ -12,17 +12,10 @@ import { SDJWT_ISSUER_REGISTRY_RECORD_TYPE, SdJwtIssuerRegistryEntry } from './s
 const RECORD_TYPE = 'sdjwt-vc-issuer'
 
 /**
- * Provisions and loads the **SD-JWT VC x5c issuer** certificates (HAIP, opt-in), one per tenant and
- * OpenID4VCI issuer. The certificate is a leaf signed by the service root CA (so the wallet trusts the
- * same root it uses for the scheme trust lists), carrying the issuer's credential issuer identifier as a
- * URI SAN; the credential `iss` is that identifier, which a verifier matches against the SAN.
- *
- * This is a **distinct trust domain** from the mdoc IACA/DSC chain and from the verifier request-signing
- * leaves: a plain DigitalSignature leaf, **no** MdlDs EKU.
- *
- * Key/cert lifecycle (provision, 30-day renewal) is delegated to {@link ManagedCertificateService}; the record is
- * keyed by the issuer identifier, so every issuer of a tenant has its own identity. An issuer identifier has one
- * holder across tenants: the scheme trust list names one issuer per `iss`.
+ * Provisions and loads the SD-JWT VC x5c issuer certificates (HAIP, opt-in), one per tenant and OpenID4VCI issuer:
+ * a DigitalSignature leaf under the service root CA (no mdlDS EKU) whose URI SAN is the issuer's credential issuer
+ * identifier, the credential `iss` a verifier matches against it. An issuer identifier has one holder across tenants:
+ * the scheme trust list names one issuer per `iss`.
  */
 @Injectable()
 export class SdJwtVcIssuerService {
@@ -89,12 +82,6 @@ export class SdJwtVcIssuerService {
     }
   }
 
-  /**
-   * Mirror the issuer's public leaf to the global SD-JWT issuer registry (keyed by context id and issuer),
-   * so the scheme trust list can enumerate the issuer identities across isolated tenant stores.
-   * Keys never leave the tenant store — only the public certificate is copied; unchanged certificates
-   * are not rewritten.
-   */
   private async mirrorToRegistry(agentContext: AgentContext, issuerUrl: string, leaf: X509Certificate): Promise<void> {
     const tenantContextId = agentContext.contextCorrelationId
     const content: SdJwtIssuerRegistryEntry = {

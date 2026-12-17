@@ -144,7 +144,7 @@ export class MdocIacaDto {
     dto.country = iaca.country
     dto.authorityName = iaca.authorityName
     dto.docType = iaca.docType
-    dto.profile = iaca.profile ?? 'mdl-us' // records written before profiles existed → mDL
+    dto.profile = iaca.profile
     dto.organizationIdentifier = iaca.organizationIdentifier
     dto.certificatePolicyOid = iaca.certificatePolicyOid
     dto.createdAt = iaca.createdAt

@@ -21,7 +21,6 @@ export interface ManagedCertificateSpec {
    */
   tags?: Record<string, string>
   commonName: string
-  /** Optional dNSName SAN. */
   sanDnsName?: string
   /** Optional URI SAN: an SD-JWT VC issuer leaf carries the credentials' `iss` here. */
   sanUri?: string
@@ -59,23 +58,11 @@ interface ManagedCertificateContent {
 }
 
 /**
- * Shared lifecycle for **managed signing certificates**: a KMS P-256 key + a service-root-signed leaf,
- * persisted as a GenericRecord and returned as the `x5c` chain (the leaf with its `keyId` bound, without
- * the root) plus the root as a separate trust anchor.
- * Shared by every service-root-signed identity (the SD-JWT VC issuer and the scheme-trust-list signer).
- *
- * Lifecycle invariants:
- * - **Single record** per (store, recordType, tags). Renewal rotates the key + certificate **into the
- *   existing record** — never a second record — while preserving caller-owned extra content fields
- *   (e.g. the scheme trust lists' sequence counters). Superseded certificates need no retention: every consumer
- *   embeds its chain in the signed artifact (x5c / x5chain), so verification never looks them up.
- * - **Keys are never deleted on renewal**: token status lists and SD-JWT VC offers pinned to the old key
- *   keep signing with it.
- * - **Self-healing**: duplicate records (older releases renewed by inserting a new record) are resolved
- *   to the newest `notAfter`; stale ones are deleted and logged.
- *
- * Keyed on `AgentContext`: tenant callers pass their tenant context, service-wide callers the global
- * agent's root context (`agent.context`) — KMS and records are resolved from it either way.
+ * Managed signing certificates: a KMS P-256 key and a leaf under the service root, kept in one GenericRecord per
+ * (store, recordType, tags) and returned as the `x5c` chain (the leaf, without the root) plus the root. A renewal
+ * rotates key and certificate into that record and keeps the caller's own content fields. Old keys are not deleted:
+ * token status lists and SD-JWT VC offers pinned to them keep signing with them. Superseded certificates need no
+ * retention, as every consumer embeds its chain in what it signs.
  */
 @Injectable()
 export class ManagedCertificateService {
@@ -142,7 +129,7 @@ export class ManagedCertificateService {
     const subjectPublicKey = Kms.PublicJwk.fromPublicJwk(key.publicJwk)
 
     const { certificate, rootCertificateBase64 } = await this.x509SignerService.issueServiceRootSignedCertificate({
-      subjectPublicKey, // the caller-store key is the subject; signed by the service root
+      subjectPublicKey,
       commonName: profile.commonName,
       sanDnsName: profile.sanDnsName,
       sanUri: profile.sanUri,
@@ -162,8 +149,6 @@ export class ManagedCertificateService {
     const records = this.records(agentContext)
     let record: GenericRecord
     if (existing) {
-      // Renewal: rotate key + cert into the existing record (single-record invariant), preserving
-      // caller-owned extra content fields.
       existing.content = { ...existing.content, ...profile.tags, ...content }
       await records.update(existing)
       record = existing
@@ -182,7 +167,7 @@ export class ManagedCertificateService {
     if (found.length <= 1) {
       return found[0] ?? null
     }
-    // Older releases renewed by inserting a new record; keep the newest, drop the rest.
+    // Two service instances can race on the first save: keep the newest record, drop the rest
     const sorted = [...found].sort((a, b) => this.notAfterMs(b) - this.notAfterMs(a))
     const [newest, ...stale] = sorted
     for (const record of stale) {

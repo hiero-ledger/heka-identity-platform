@@ -94,7 +94,7 @@ describe('X509SignerService', () => {
 
     beforeEach(() => {
       mockCreateKey.mockResolvedValue({ keyId: 'kms-1', publicJwk: tenantPublicJwk })
-      mockFindAllByQuery.mockResolvedValue([]) // no existing default
+      mockFindAllByQuery.mockResolvedValue([])
       mockSave.mockImplementation(({ content }) => ({ id: 'rec-1', content }))
       // The service root exists (it expires 2036-01-01)
       mockGlobalFindAllByQuery.mockResolvedValue([{ content: { keyId: 'root-key', certificateBase64: 'ROOTB64' } }])
@@ -379,7 +379,7 @@ describe('X509SignerService', () => {
       }
       const prior = { id: 'rec-1', content: { isDefault: true }, setTag: vi.fn() }
       mockFindById.mockResolvedValue(target)
-      mockFindAllByQuery.mockResolvedValue([prior]) // clearDefault lookup
+      mockFindAllByQuery.mockResolvedValue([prior])
 
       const result = await service.setDefault(tenantAgent, 'rec-2')
 
@@ -398,7 +398,7 @@ describe('X509SignerService', () => {
   describe('rotate', () => {
     beforeEach(() => {
       mockCreateKey.mockResolvedValue({ keyId: 'new-key', publicJwk: { kty: 'EC', crv: 'P-256', kid: 'new-key' } })
-      mockFindAllByQuery.mockResolvedValue([]) // no existing default during reprovision
+      mockFindAllByQuery.mockResolvedValue([])
       mockSave.mockImplementation(({ content }) => ({ id: 'rec-new', content }))
       mockGlobalFindAllByQuery.mockResolvedValue([{ content: { keyId: 'root-key', certificateBase64: 'ROOTB64' } }])
       vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockReturnValue(buildCert() as never)
@@ -414,11 +414,11 @@ describe('X509SignerService', () => {
 
       const identity = await service.rotate(tenantAgent, 'rec-old', {})
 
-      expect(mockCreateKey).toHaveBeenCalledWith({ type: { kty: 'EC', crv: 'P-256' } }) // fresh key minted
+      expect(mockCreateKey).toHaveBeenCalledWith({ type: { kty: 'EC', crv: 'P-256' } })
       expect(vi.mocked(createAccessCertificate).mock.calls[0][0].dnsNames).toEqual(['verifier.example.com'])
       expect(mockSave.mock.calls[0][0].content).toMatchObject({ clientIdPrefix: 'x509_san_dns', isDefault: true })
-      expect(mockDeleteById).toHaveBeenCalledWith('rec-old') // old record retired
-      expect(mockDeleteKey).toHaveBeenCalledWith({ keyId: 'old-key' }) // old key removed
+      expect(mockDeleteById).toHaveBeenCalledWith('rec-old')
+      expect(mockDeleteKey).toHaveBeenCalledWith({ keyId: 'old-key' })
       expect(mockDidsCreate).not.toHaveBeenCalled()
       expect(identity).toMatchObject({ id: 'rec-new', clientIdPrefix: 'x509_san_dns', keyId: 'new-key' })
     })

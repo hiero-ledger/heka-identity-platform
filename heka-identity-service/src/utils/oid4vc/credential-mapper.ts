@@ -48,10 +48,7 @@ export function signingKeyCandidates(
 export const ISSUER_MODES = ['did', 'x5c'] as const
 export type IssuerMode = (typeof ISSUER_MODES)[number]
 
-/**
- * Tenant services the mapper needs; supplied by `buildCredentialMapperDependencies` through `ModuleRef`
- * because the mapper is built before those Nest providers exist.
- */
+/** Tenant services the mapper needs, resolved at call time by buildCredentialMapperDependencies. */
 export interface CredentialMapperDependencies {
   /** The tenant's current mdoc DSC with its KMS key bound (400 if no mdoc issuer is provisioned). */
   getMdocIssuerCertificate: (agentContext: AgentContext) => Promise<X509Certificate>
@@ -129,7 +126,6 @@ export interface CredentialIssuanceMetadata {
   format: string
   type: string | string[]
   credentialSupportedId: string
-  /** SD-JWT VC issuer mode — see {@link ISSUER_MODES}. */
   issuerMode?: IssuerMode
   /**
    * x5c mode: the chain + KMS key the status-list entry was allocated under, pinned at offer time so a

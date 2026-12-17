@@ -6,16 +6,8 @@ import { TrustSourceCache } from './trustSourceCache'
 import { TrustRole, TrustSourceConfig } from './trustSources'
 
 /**
- * Generic loader for one configured trust source: an **ETSI TS 119 602 List of Trusted Entities** (LoTE), published
- * as a compact JAdES signature (a compact JWS with the signer chain in `x5c`). Fetch → verify (chain pinned to the
- * source's signer certificates, a leaf that is pinned itself or carries the trusted list signing usage, signature
- * with the signer leaf's key) → validate the list with `@owf/eudi-lote` →
- * extract the anchors of the source's role → optionally follow the list's in-spec pointers one level → replace the
- * source's slice of the store, which ends at the `NextUpdate` of the lists it came from.
- * Best-effort and total: never throws; a failed source keeps its previously-trusted slice until that slice ends.
- *
- * Verified documents can be cached on device (`TrustSourceCache`) and reloaded through the same
- * verification.
+ * Loader for one configured trust source: an ETSI TS 119 602 List of Trusted Entities (LoTE), published as a
+ * compact JAdES signature (a compact JWS with the signer chain in `x5c`).
  */
 
 /**
@@ -26,10 +18,7 @@ const LIST_SIGNATURE_ALGORITHMS = ['ES256', 'ES384'] as const
 
 type ListSignatureAlgorithm = (typeof LIST_SIGNATURE_ALGORITHMS)[number]
 
-/**
- * Minimal structural view of the agent APIs a refresh needs — keeps the trust modules decoupled from
- * the concrete agent type (and easy to unit-test). The real `HekaWalletAgent` satisfies it.
- */
+/** The agent APIs a refresh needs, structural so the trust modules don't depend on `HekaWalletAgent`. */
 export interface TrustVerifyAgent {
   x509: {
     validateCertificateChain(options: { certificateChain: string[]; trustedCertificates?: string[] }): Promise<unknown>
@@ -79,7 +68,7 @@ export interface TrustSourceCacheLoadResult {
   anchorCount?: number
   /** Epoch ms the cached list was fetched. */
   fetchedAt?: number
-  /** Fetched more than {@link TRUST_CACHE_STALE_AFTER_MS} ago: refresh soon. */
+  /** Fetched more than `TRUST_CACHE_STALE_AFTER_MS` ago: refresh soon. */
   stale?: boolean
 }
 
@@ -139,7 +128,7 @@ interface VerifiedLote {
 
 type LoadOutcome = { ok: true; lote: VerifiedLote; jws: string } | { ok: false; reason: string }
 
-// base64url → bytes / string via Buffer (present in RN via the Credo/askar stack).
+// `Buffer` in React Native is the global from the app's shim.js
 function base64UrlToBytes(input: string): Uint8Array {
   return Uint8Array.from(Buffer.from(input.replace(/-/g, '+').replace(/_/g, '/'), 'base64'))
 }
@@ -154,17 +143,16 @@ const isListSignatureAlgorithm = (alg: unknown): alg is ListSignatureAlgorithm =
 const TSL_SIGNING_EXTENDED_KEY_USAGE = '0.4.0.2231.3.0'
 
 /**
- * Whether the leaf of a list's chain may sign a list: it is one of the source's pinned certificates itself, or it
- * carries the trusted list signing usage. A CA that a source pins can issue other certificates than list signers
- * (Heka's service root issues every tenant's SD-JWT VC issuer certificate and every request signer), and the
- * issuer-signed part of a credential is a compact JWS that can carry a list.
+ * A pinned CA also issues leaves that are not list signers (Heka's service root issues every tenant's SD-JWT VC
+ * issuer and request signer), and a credential's issuer-signed JWS can carry a list: so the leaf must be pinned
+ * itself or carry the list signing usage.
  */
 const isListSigner = (leaf: X509Certificate, pinnedSigners: string[]): boolean =>
   // Credo's enum of extended key usages lacks this OID; the getter returns every OID as it is in the certificate
   (leaf.extendedKeyUsage as readonly string[]).includes(TSL_SIGNING_EXTENDED_KEY_USAGE) ||
   pinnedSigners.some((pinned) => leaf.equal(X509Certificate.fromEncodedCertificate(pinned)))
 
-/** A service counts when it has no `ServiceStatus`, or one that ends in `/granted` or `/notified`. */
+/** Matched by suffix: the status URIs differ between TS 119 612 and the TS 119 602 list types. */
 const isActive = (status: string | undefined): boolean =>
   status === undefined || status.endsWith('/granted') || status.endsWith('/notified')
 
@@ -175,10 +163,6 @@ function certificateValues(certificates: ReadonlyArray<{ val: string }> | undefi
   return (certificates ?? []).map((certificate) => certificate.val.replace(/\s+/g, '')).filter((value) => value !== '')
 }
 
-/**
- * The active anchors of `role`: `LoTE.TrustedEntitiesList[] → TrustedEntityServices[] →
- * ServiceInformation → ServiceDigitalIdentity.X509Certificates[].val`.
- */
 function extractAnchors(lote: Lote, role: TrustRole): string[] {
   const anchors = (lote.TrustedEntitiesList ?? []).flatMap((entity) =>
     entity.TrustedEntityServices.flatMap(({ ServiceInformation: info }) =>
@@ -190,7 +174,6 @@ function extractAnchors(lote: Lote, role: TrustRole): string[] {
   return [...new Set(anchors)]
 }
 
-/** In-spec pointers (`ListAndSchemeInformation.PointersToOtherLoTE`) with the signer certs they pin. */
 function extractPointers(lote: Lote): LotePointer[] {
   return (lote.ListAndSchemeInformation.PointersToOtherLoTE ?? [])
     .filter((pointer) => /^https?:\/\//i.test(pointer.LoTELocation))
@@ -204,11 +187,7 @@ function extractPointers(lote: Lote): LotePointer[] {
     }))
 }
 
-/**
- * Read a verified payload as a list: it must be JSON and pass `validateLote` in `compat` mode, which accepts the
- * deviations of the lists in use that don't change who is trusted. `undefined` when it doesn't, or when its
- * `NextUpdate` (an RFC 3339 date-time once validated) gives no time.
- */
+/** `compat` mode accepts the deviations of the lists in use that don't change who is trusted. */
 function readLote(payloadJson: string, role: TrustRole): VerifiedLote | undefined {
   let payload: unknown
   try {
@@ -232,17 +211,11 @@ function readLote(payloadJson: string, role: TrustRole): VerifiedLote | undefine
   }
 }
 
-/** Whether a verified list is past its `NextUpdate` plus the grace, so counts as absent. */
 const isPastNextUpdate = (lote: VerifiedLote, now: number): boolean => lote.nextUpdate + TRUST_LIST_STALE_GRACE_MS < now
 
-/** When the anchors of these lists end: at the earliest `NextUpdate` among them, plus the grace. */
 const anchorsEndOf = (lists: VerifiedLote[]): number =>
   Math.min(...lists.map((lote) => lote.nextUpdate)) + TRUST_LIST_STALE_GRACE_MS
 
-/**
- * Freshness and replay check of a *verified* list from `location`: stale past `NextUpdate` plus grace,
- * or a sequence number below the last accepted one (`baseline`). On acceptance the sequence is remembered.
- */
 function checkFreshnessAndRecordSequence(
   location: string,
   lote: VerifiedLote,
@@ -258,11 +231,7 @@ function checkFreshnessAndRecordSequence(
   return { ok: true }
 }
 
-/**
- * Verify one signed list (compact JWS) against `pinnedSigners` and extract the anchors of `role`. This is
- * the single trust decision for a list, shared by the network path and the on-device cache: a cached
- * document is trusted only if it passes exactly what a freshly fetched one must pass.
- */
+/** The single trust decision for a list, shared by the network path and the on-device cache. */
 export async function verifySignedLote(
   agent: TrustVerifyAgent,
   jws: string,
@@ -285,12 +254,10 @@ export async function verifySignedLote(
     }
     const certificateChain = x5c as string[]
 
-    // 1) The list signer must chain to one of the source's pinned certificates, and be a list signer.
     await agent.x509.validateCertificateChain({ certificateChain, trustedCertificates: pinnedSigners })
     const signerLeaf = X509Certificate.fromEncodedCertificate(certificateChain[0])
     if (!isListSigner(signerLeaf, pinnedSigners)) return { ok: false, reason: 'not-a-list-signer' }
 
-    // 2) The list signature must verify with the signer leaf key over the JWS signing input.
     const { verified } = await agent.kms.verify({
       key: { publicJwk: signerLeaf.publicJwk.toJson() },
       algorithm: header.alg,
@@ -299,7 +266,7 @@ export async function verifySignedLote(
     })
     if (!verified) return { ok: false, reason: 'invalid-signature' }
 
-    // 3) Only now is the (verified) content read, and only a valid list is used.
+    // The payload is read only after its signature verified
     const lote = readLote(base64UrlToString(payloadB64), role)
     if (!lote) return { ok: false, reason: 'invalid-lote' }
     return { ok: true, jws: compact, lote }
@@ -308,7 +275,6 @@ export async function verifySignedLote(
   }
 }
 
-/** Fetch one signed list and hand it to {@link verifySignedLote}. */
 async function fetchSignedLote(
   agent: TrustVerifyAgent,
   url: string,
@@ -328,11 +294,8 @@ async function fetchSignedLote(
 }
 
 /**
- * Refresh one source: verify its list, optionally follow its in-spec pointers one level (each pinned
- * to the pointer's own signer certificates; a pointer's pointers are never followed), replace the
- * source's slice of the trust anchor store, ending at the earliest `NextUpdate` among the accepted lists, and,
- * when a cache is configured, store the verified documents. Never throws; on failure the previous slice (and
- * cache entry) is kept, and the slice still ends at its own time.
+ * Pointers are followed one level, each pinned to the signer certificates the verified list gives for it. Never
+ * throws: on failure the previous slice and cache entry stay, and the slice still ends at its own time.
  */
 export async function refreshTrustSource(
   agent: TrustVerifyAgent,
@@ -422,11 +385,8 @@ export function refreshTrustSources(
 }
 
 /**
- * Load one source from the on-device cache — no network. The cached documents go through
- * {@link verifySignedLote} with the source's *configured* pins (a followed pointer list is verified
- * against the pins the verified parent list declares for it, never against anything cached); an entry
- * that fails is evicted. A cached list past its `NextUpdate` is not loaded, and a followed one is left out.
- * On success the source's slice is replaced and the entry's staleness reported.
+ * Load one source from the on-device cache, without network. A cached list is verified against the configured
+ * pins, and a followed one against the pins its verified parent gives, never against anything cached.
  */
 export async function loadCachedTrustSource(
   agent: TrustVerifyAgent,
@@ -466,7 +426,6 @@ export async function loadCachedTrustSource(
 
   const unique = [...new Set(anchors)]
   trustAnchorStore.set(sourceId, unique, anchorsEndOf(loadedLists))
-  // The cached issue becomes the replay baseline for the next network refresh.
   const knownSequence = Math.max(entry.sequenceNumber ?? -1, primary.lote.sequenceNumber ?? -1)
   if (knownSequence >= 0) {
     lastAcceptedSequence.set(source.url, Math.max(knownSequence, lastAcceptedSequence.get(source.url) ?? -1))

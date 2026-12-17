@@ -12,8 +12,8 @@ export const IACA_REGISTRY_RECORD_TYPE = 'mdoc-iaca-registry'
 export interface IacaRegistryEntry {
   tenantContextId?: string
   certificateBase64: string
-  /** Hex SHA-256 thumbprint of the certificate (absent on entries mirrored before it was recorded). */
-  fingerprint?: string
+  /** Hex SHA-256 thumbprint of the certificate. */
+  fingerprint: string
   authorityName: string
   country: string
   docType: string
@@ -23,7 +23,6 @@ interface RegistryReader {
   genericRecords: { findAllByQuery(query: Record<string, unknown>): Promise<GenericRecord[]> }
 }
 
-/** Read every mirrored IACA entry from the global registry. */
 export async function readIacaRegistry(agent: RegistryReader): Promise<IacaRegistryEntry[]> {
   const records = await agent.genericRecords.findAllByQuery({ recordType: IACA_REGISTRY_RECORD_TYPE })
   return records.map((record) => record.content as unknown as IacaRegistryEntry)

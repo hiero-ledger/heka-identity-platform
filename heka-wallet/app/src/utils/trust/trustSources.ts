@@ -1,18 +1,10 @@
-/**
- * Trust-source configuration: the N signed trust lists (ETSI TS 119 602 LoTEs, as compact JAdES signatures) the
- * wallet learns trust anchors from — one loader per list, each pinned to its own signer certificates, each vouching
- * only for the attestation types it is classified for, plus configuration-supplied static anchors for the
- * attestation types no source classifies. The Heka scheme lists are ordinary sources here: no source is
- * privileged by code.
- */
+/** Trust-source configuration. The Heka scheme lists are ordinary sources: no source is privileged by code. */
 
 import { validateCertificate } from './certificateConfig'
 
 /**
- * What a source's anchors are used for (see `resolveTrustAnchors`): `credential-issuer` anchors verify
- * credential signatures; `access-certificate-authority` anchors verify relying-party access certificates (WRPAC =
- * wallet-relying-party access certificate, ETSI TS 119 602 service type `WRPAC/Issuance`) — the chains
- * of signed requests, signed issuer metadata and mdoc reader authentication.
+ * `credential-issuer` anchors verify credential signatures; `access-certificate-authority` anchors verify
+ * relying-party access certificates (WRPAC, the TS 119 602 `WRPAC/Issuance` service type).
  */
 export type TrustRole = 'credential-issuer' | 'access-certificate-authority'
 
@@ -29,13 +21,12 @@ export interface TrustSourceConfig {
   /** Stable id; keys the learned anchors in the trust anchor store. */
   id: string
   role: TrustRole
-  /** Location of the signed list. */
   url: string
   /** Certificates (base64 DER) the list signer's `x5c` chain must terminate at. Empty = source is skipped. */
   pinnedSigners: string[]
   /**
    * Attestation types this source may vouch for. Absent = unrestricted (any type of its role that no
-   * other source classifies). A classified type is trusted ONLY through the sources classifying it.
+   * other source classifies). A classified type is trusted only through the sources classifying it.
    */
   classification?: TrustClassification
   /** Follow the list's in-spec `PointersToOtherLoTE` one level, pinned to each pointer's signer certs. */
@@ -44,7 +35,7 @@ export interface TrustSourceConfig {
 
 /** The `react-native-config` values the source list is derived from. */
 export interface TrustSourceEnv {
-  /** JSON array of {@link TrustSourceConfig}; when set it replaces the defaults entirely. */
+  /** JSON array of `TrustSourceConfig`; when set it replaces the defaults entirely. */
   TRUST_SOURCES?: string
   /** Base URL of the Heka identity service; seeds the default scheme-list sources. */
   AGENCY_PROVIDER_URL?: string
@@ -55,11 +46,7 @@ export interface TrustSourceEnv {
 export const HEKA_EAA_PROVIDERS_SOURCE_ID = 'heka-eaa-providers'
 export const HEKA_WRPAC_PROVIDERS_SOURCE_ID = 'heka-wrpac-providers'
 
-/**
- * The default sources: the Heka scheme lists published by the identity service
- * (`GET /trust-list/eaa-providers` — credential issuers; `GET /trust-list/wrpac-providers` —
- * access-certificate authorities), both pinned to the configured service root. No agency URL = no sources.
- */
+/** The Heka scheme lists of the configured identity service, pinned to its service root. */
 export function defaultTrustSources(
   env: Pick<TrustSourceEnv, 'AGENCY_PROVIDER_URL' | 'HEKA_SERVICE_ROOT_CERTIFICATE'>
 ): TrustSourceConfig[] {
@@ -84,7 +71,6 @@ export function defaultTrustSources(
   ]
 }
 
-/** Resolve the configured sources: explicit `TRUST_SOURCES` JSON, else the Heka defaults. */
 export function trustSourcesFromConfig(env: TrustSourceEnv): TrustSourceConfig[] {
   if (env.TRUST_SOURCES && env.TRUST_SOURCES.trim() !== '') return parseTrustSources(env.TRUST_SOURCES)
   return defaultTrustSources(env)

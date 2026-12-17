@@ -103,8 +103,7 @@ export async function verifyLoteSignature(
     const pinned = findPinnedSigner(signer, protectedHeader, pinnedSignerCertificates)
     if (!pinned) throw new Error('The list is not signed with a certificate pinned for it')
 
-    // The key is taken with Node's certificate parser, like the crypto that uses it. Credo's parser reads only the
-    // key types of its own key management, and list signers have others (RSASSA-PSS keys, for one)
+    // Node's parser: Credo's refuses keys its key management lacks (RSASSA-PSS)
     const publicKey = new X509Certificate(Buffer.from(pinned, 'base64')).publicKey
     // `allowedAlgorithms` lets only the algorithms of the table reach the callback
     const algorithm = SIGNATURE_ALGORITHMS[signer.alg]
@@ -134,8 +133,6 @@ export async function verifyLoteSignature(
 
   return { payload: JSON.parse(Buffer.from(payload).toString('utf8')) as unknown, signerCertificate }
 }
-
-// --- Validation and the services that become anchors ------------------------------------------------
 
 interface AnchorService {
   category: EuTrustedEntityCategory

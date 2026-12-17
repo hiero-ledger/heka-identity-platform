@@ -51,9 +51,6 @@ export class X509SignerController {
     this.logger.child('constructor').trace('<>')
   }
 
-  /**
-   * Provision a per-tenant X.509 signer: a P-256 key and a certificate for it, issued by the service root CA.
-   */
   @ApiOperation({ summary: 'Provision an X.509 signer' })
   @ApiOkResponse({ description: 'Signer', type: X509SignerDto })
   @ApiBadRequestResponse({ description: 'Bad Request' })
@@ -75,9 +72,6 @@ export class X509SignerController {
     return X509SignerDto.fromSigner(identity)
   }
 
-  /**
-   * List the tenant's provisioned X.509 signers.
-   */
   @ApiOperation({ summary: 'List X.509 signers' })
   @ApiOkResponse({ description: 'Signers', isArray: true, type: X509SignerDto })
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
@@ -93,10 +87,6 @@ export class X509SignerController {
     return identities.map((identity) => X509SignerDto.fromSigner(identity))
   }
 
-  /**
-   * Get the service-wide root CA certificate — the wallet's trust anchor for every signer certificate.
-   * 404 until the service has issued its first certificate (the root is lazy).
-   */
   @ApiOperation({ summary: 'Get the service X.509 root CA certificate (the trust anchor of every signer)' })
   @ApiOkResponse({ description: 'Root CA certificate', type: X509RootCertificateDto })
   @ApiNotFoundResponse({ description: 'No root CA provisioned yet' })
@@ -116,12 +106,8 @@ export class X509SignerController {
     return root
   }
 
-  // ── Lifecycle ──────────────────────────────────────────────────────────────
   // Declared after the literal `root-certificate` route so it wins over `:id`.
 
-  /**
-   * Get a single signer by id (includes expiry observability fields).
-   */
   @ApiOperation({ summary: 'Get an X.509 signer' })
   @ApiParam({ name: 'id', description: 'Signer id' })
   @ApiOkResponse({ description: 'Signer', type: X509SignerDto })
@@ -139,9 +125,6 @@ export class X509SignerController {
     return X509SignerDto.fromSigner(identity)
   }
 
-  /**
-   * Make this identity the default for its clientIdPrefix (used when a request omits a certificateId).
-   */
   @ApiOperation({ summary: 'Set an X.509 signer as the default for its clientIdPrefix' })
   @ApiParam({ name: 'id', description: 'Signer id' })
   @ApiOkResponse({ description: 'Updated signer', type: X509SignerDto })
@@ -160,11 +143,6 @@ export class X509SignerController {
     return X509SignerDto.fromSigner(identity)
   }
 
-  /**
-   * Rotate an identity: reissue a fresh key + certificate (same prefix, inheriting the default flag) and
-   * retire the old one. The new leaf chains to the same root, so a wallet that trusts the root needs no
-   * change; a wallet that pins the leaf (x509_hash) needs the returned fingerprint.
-   */
   @ApiOperation({ summary: 'Rotate an X.509 signer (reissue key + certificate)' })
   @ApiParam({ name: 'id', description: 'Signer id to rotate' })
   @ApiOkResponse({ description: 'The new signer', type: X509SignerDto })
@@ -189,9 +167,6 @@ export class X509SignerController {
     return X509SignerDto.fromSigner(identity)
   }
 
-  /**
-   * Delete a signer (and best-effort its backing KMS key).
-   */
   @ApiOperation({ summary: 'Delete an X.509 signer' })
   @ApiParam({ name: 'id', description: 'Signer id' })
   @ApiNoContentResponse({ description: 'Deleted' })

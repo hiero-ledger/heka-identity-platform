@@ -1,9 +1,6 @@
 /**
- * On-device cache of the **signed** trust-list documents (one entry per configured source). Only the
- * signed lists (compact JWS) are stored — never the anchors extracted from them — and a cached document is trusted
- * only after it passes the same verification as a freshly fetched one (`verifySignedLote`, pinned to
- * the source's signer certificates from configuration). Storage integrity is therefore not a trust
- * assumption, which is why plain `AsyncStorage` is sufficient.
+ * Only the signed lists are stored, never the extracted anchors, and a cached list is trusted only after the same
+ * verification as a fetched one: storage integrity is no trust assumption, so plain `AsyncStorage` is enough.
  */
 export interface CachedTrustSource {
   /** The source's own list (compact JWS). */

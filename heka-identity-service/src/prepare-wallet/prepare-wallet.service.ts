@@ -110,8 +110,7 @@ export class PrepareWalletService {
       )
     }
 
-    // Provision the tenant's mdoc issuer (IACA + DSC) so mso_mdoc credentials can be issued, mirroring
-    // how the main did:key is created. Idempotent; failure must not block wallet preparation.
+    // The mdoc issuer (IACA + DSC); a failure must not block wallet preparation
     try {
       await this.mdocIssuerCaService.ensureIssuer(tenantAgent.context)
     } catch (error) {

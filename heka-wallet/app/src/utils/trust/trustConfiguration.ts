@@ -13,10 +13,8 @@ export interface TrustConfiguration {
 export type TrustConfigurationEnv = StaticAnchorEnv & TrustSourceEnv
 
 /**
- * Load and validate the trust configuration. Every setting is parsed independently; an invalid one is
- * reported through `log` and `errors` and contributes **nothing**, so trust never widens because a value
- * was unreadable. The default Heka sources still exist without a usable service root; they are unpinned,
- * so their refresh is skipped.
+ * Every setting is parsed on its own, so an unreadable one never widens trust. Without a usable service root the
+ * default Heka sources still exist, unpinned, and their refresh is skipped.
  */
 export function loadTrustConfiguration(
   env: TrustConfigurationEnv,

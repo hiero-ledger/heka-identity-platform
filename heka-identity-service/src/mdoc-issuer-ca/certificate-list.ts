@@ -1,13 +1,5 @@
 import { X509Certificate } from '@credo-ts/core'
 
-/**
- * Parsing helpers for **certificate-list config values** (`TRUST_LIST_PARTNER_CERTIFICATES`,
- * `EU_LOTL_SIGNER_CERTIFICATES`): either PEM `-----BEGIN CERTIFICATE-----` blocks or
- * comma/whitespace-separated base64 DER. Empty config → empty list. One tokenizer feeds both output
- * forms — parsed `X509Certificate`s (trust-anchor use) and normalized base64 DER strings
- * (byte-comparison use).
- */
-
 /** Split a config value into per-certificate tokens (PEM blocks, or comma/whitespace-separated base64). */
 function tokenizeCertificateList(raw: string): string[] {
   const trimmed = (raw ?? '').trim()

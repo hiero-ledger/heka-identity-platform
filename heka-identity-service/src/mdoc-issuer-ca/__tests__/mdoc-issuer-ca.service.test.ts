@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-
 import { GenericRecordsApi, Kms, X509Api, X509Certificate, X509ExtendedKeyUsage, X509KeyUsage } from '@credo-ts/core'
 import { createMock } from '@golevelup/ts-vitest'
 import { BadRequestException, ConflictException } from '@nestjs/common'
@@ -378,7 +376,7 @@ describe('MdocIssuerCaService', () => {
 
       const cert = await service.loadCurrentDsc(agentContext)
 
-      expect(mockCreateCertificate).not.toHaveBeenCalled() // no reissue
+      expect(mockCreateCertificate).not.toHaveBeenCalled()
       expect(cert.keyId).toBe('dsc-cur')
     })
 
@@ -394,7 +392,7 @@ describe('MdocIssuerCaService', () => {
 
     test('reissues when the current DSC is within the renewal window', async () => {
       iacaRecords = [{ id: 'iaca-rec', content: iacaContent() }]
-      const soon = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString() // 5 days out
+      const soon = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString()
       dscRecords = [
         {
           id: 'dsc-rec',
@@ -406,7 +404,7 @@ describe('MdocIssuerCaService', () => {
 
       const cert = await service.loadCurrentDsc(agentContext)
 
-      expect(mockCreateCertificate).toHaveBeenCalledTimes(1) // reissued
+      expect(mockCreateCertificate).toHaveBeenCalledTimes(1)
       expect(cert.keyId).toBe('dsc-new')
     })
 
@@ -630,16 +628,13 @@ describe('MdocIssuerCaService', () => {
 
   describe('findRegisteredIacaCertificate (the AIA caIssuers target)', () => {
     const der = Buffer.from('3003020100', 'hex') // any DER bytes — the registry stores public certs verbatim
-    const fingerprint = createHash('sha256').update(der).digest('hex')
 
-    test('serves a registered IACA by its recorded fingerprint, and by a computed one for legacy entries', async () => {
+    test('serves a registered IACA by its recorded fingerprint', async () => {
       mockGlobalFindAllByQuery.mockResolvedValue([
         { content: { certificateBase64: der.toString('base64'), fingerprint: 'recorded-fp' } },
-        { content: { certificateBase64: der.toString('base64') } }, // mirrored before fingerprints were recorded
       ])
 
       expect(Buffer.from((await service.findRegisteredIacaCertificate('RECORDED-FP'))!)).toEqual(der)
-      expect(Buffer.from((await service.findRegisteredIacaCertificate(fingerprint))!)).toEqual(der)
       expect(await service.findRegisteredIacaCertificate('unknown')).toBeNull()
     })
 

@@ -93,11 +93,6 @@ const EU_ENV = [
   'EU_LOTL_SCHEME_TERRITORIES',
   'EU_LOTE_SOURCES',
   'EU_PID_CREDENTIAL_TYPES',
-  // No longer read
-  'EU_LOTE_URLS',
-  'EU_LOTE_SIGNER_CERTIFICATES',
-  'EU_TRUSTED_LIST_SERVICE_TYPES',
-  'EU_LOTE_SERVICE_TYPES',
 ] as const
 
 describe('agent config — startup validation', () => {
@@ -215,14 +210,6 @@ describe('agent config — startup validation', () => {
         expect(agentConfig().verifierTrustSources).toEqual(['lote'])
       })
 
-      it('the variables it had before count for nothing', () => {
-        process.env.VERIFIER_TRUST_SOURCES = 'lote'
-        process.env.EU_LOTE_URLS = LOTE_URL
-        process.env.EU_LOTE_SIGNER_CERTIFICATES = signer
-
-        expect(() => agentConfig()).toThrow(/includes lote, which requires EU_LOTE_SOURCES/)
-      })
-
       it('a source validates against the EU profiles unless it says `schema`, and pins its own signers', () => {
         setSources(
           { url: LOTE_URL, signerCertificates: [pem(signer)] },
@@ -304,16 +291,6 @@ describe('agent config — startup validation', () => {
           /EU_LOTE_SOURCES names https:\/\/ec\.example\/lote\/pid-providers\.json more than once/,
         )
       })
-    })
-
-    it('the variables that narrowed the service types are gone: which services become anchors is fixed', () => {
-      // Values the narrowing refused
-      process.env.EU_TRUSTED_LIST_SERVICE_TYPES = 'http://uri.etsi.org/TrstSvc/Svctype/TSA/QTST'
-      process.env.EU_LOTE_SERVICE_TYPES = 'http://uri.etsi.org/19602/SvcType/WRPAC/Issuance'
-
-      const config = agentConfig()
-
-      expect(Object.keys(config).filter((key) => /serviceTypes|euLoteUrls|euLoteSigner/i.test(key))).toEqual([])
     })
 
     it('EU_PID_CREDENTIAL_TYPES replaces the default PID types; an empty value keeps them', () => {

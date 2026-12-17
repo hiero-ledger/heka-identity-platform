@@ -279,12 +279,7 @@ export class EuTrustAnchorIngestionService {
     return result
   }
 
-  /**
-   * Freshness and replay guard for one list whose signature was verified: refuse a list past its `NextUpdate` (plus
-   * {@link LIST_NEXT_UPDATE_GRACE_MS}) and a sequence number below the last one accepted from the same location, and
-   * record the sequence number on acceptance. A list without a `NextUpdate` or without a sequence number is not
-   * judged on that criterion. Returns the `NextUpdate`.
-   */
+  /** Freshness and replay guard for a list whose signature was verified. Returns the NextUpdate. */
   private checkFreshnessAndRecordSequence(
     location: string,
     nextUpdate: string | undefined,

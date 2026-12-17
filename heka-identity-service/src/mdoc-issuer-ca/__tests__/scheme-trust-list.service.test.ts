@@ -155,7 +155,7 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
       }),
     ).resolves.toHaveLength(2)
 
-    // The 0.8.0 schema in strict mode
+    // The TS 119 602 schema in strict mode
     expect(validateLote(decodePayload(jws))).toMatchObject({ valid: true, issues: [] })
 
     const verified = await verifyJades({ jws, verifyJwsCallback: verifiedWithKeyOf(agent, leaf) })

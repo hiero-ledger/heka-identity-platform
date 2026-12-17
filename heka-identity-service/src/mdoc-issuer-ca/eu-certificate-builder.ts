@@ -32,9 +32,9 @@ class ObjectIdentifierSequence extends AsnArray<string> {
   }
 }
 
-// --- qcStatements (RFC 3739 §3.2.6 / EN 319 412-5) ---------------------------------------------------
-// Encoded here rather than through the `qcStatements` option of `@owf/x509`, which always adds the QcCompliance
-// statement: a claim that the certificate is qualified, which a PID or EAA certificate of this CA is not.
+// qcStatements (RFC 3739 §3.2.6 / EN 319 412-5) are encoded here rather than through the `qcStatements` option of
+// `@owf/x509`, which always adds the QcCompliance statement: a claim that the certificate is qualified, which a PID or
+// EAA certificate of this CA is not.
 
 /** `QCStatement ::= SEQUENCE { statementId OBJECT IDENTIFIER, statementInfo ANY DEFINED BY statementId OPTIONAL }` */
 export class QcStatement {
@@ -68,10 +68,8 @@ export function encodeQcTypeStatement(qcTypes: readonly string[]): Uint8Array {
 }
 
 /**
- * RFC 5280 §4.1.2.2: serial numbers are positive integers, unique per CA. 20 random bytes with the top
- * bit cleared (and a non-zero leading octet, so the DER INTEGER is minimal) — the EU reference wallet's
- * `eudi-lib-kmp-etsi-1196x2` profile check (`positiveSerialNumber`, mirrored in
- * `eu-certificate-profile-assessment.ts`) rejects anything else.
+ * RFC 5280 §4.1.2.2: a positive serial number, unique per CA: 20 random bytes, the top bit cleared and a non-zero
+ * leading octet (minimal DER). The EU reference wallet rejects anything else.
  */
 export function randomPositiveSerialNumberHex(): string {
   const serial = randomBytes(20)
@@ -129,10 +127,7 @@ export interface BuildEuIacaParams {
   notAfter: Date
 }
 
-/**
- * Build a self-signed EU/EUDI IACA (issuer CA) with an EN 319 412-1 DN, signed by its own key in the tenant KMS:
- * a CA with path length 0 that may sign certificates and CRLs, with a subject key identifier.
- */
+/** A self-signed EU/EUDI IACA with an EN 319 412-1 DN, signed by its own key in the tenant KMS. */
 export async function buildEuIaca(agentContext: AgentContext, params: BuildEuIacaParams): Promise<X509Certificate> {
   const { der } = await createCertificate({
     subject: distinguishedName(params.dn),
@@ -154,7 +149,6 @@ export interface BuildEuDscParams {
   issuerCertificate: string
   /** KMS key id of the IACA key, which signs the DSC. */
   issuerKeyId: string
-  /** The freshly-minted DSC subject key. */
   subjectPublicKey: Kms.PublicJwk
   subjectKeyId: string
   subjectDn: DistinguishedNameParams
@@ -171,10 +165,8 @@ export interface BuildEuDscParams {
 }
 
 /**
- * Build an EU/EUDI DSC (document signer) chaining to the IACA, signed by the IACA key in the tenant KMS: key usage
- * digitalSignature (critical), subject and authority key identifiers, and the optional EKU, certificatePolicies,
- * qcStatements and AIA. `@owf/x509` always writes basicConstraints, for an end entity `cA: false` and critical, which
- * TS 119 412-6 PID-4.1-02 allows.
+ * `@owf/x509` always writes basicConstraints, for an end entity `cA: false` and critical, which TS 119 412-6
+ * PID-4.1-02 allows.
  */
 export async function buildEuDsc(agentContext: AgentContext, params: BuildEuDscParams): Promise<X509Certificate> {
   const extensions: X509Extension[] = []

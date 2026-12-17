@@ -44,11 +44,8 @@ export const isDcApiSupported = (): boolean => {
 export type X509ClientIdPrefix = 'x509_hash' | 'x509_san_dns';
 
 /**
- * How the verifier signs `dc_api` authorization requests, as sent to the backend.
- *
- * - `did` — sign with the verifier DID (`requestSigner: { method: 'did', did }`).
- * - `x5c` — sign with the verifier's X.509 signer. The backend resolves the certificate
- *   from `certificateId` when given, else the tenant's default signer for `clientIdPrefix`.
+ * The `requestSigner` sent to the backend. For `x5c` the backend signs with `certificateId` when
+ * given, else with the tenant's default signer for `clientIdPrefix`.
  */
 export type DcApiRequestSigner =
   | { method: 'did'; did: string }
@@ -59,9 +56,8 @@ export type DcApiRequestSigner =
     };
 
 /**
- * A runtime signer choice from the presentation flow's picker. Unlike {@link DcApiRequestSigner}, the
- * `did` variant carries no `did` — it is resolved at build time from the verifier id (see
- * {@link getDcApiRequestSigner}). `undefined` means "use the build-time `.env` default".
+ * The picker's choice: `did` carries no DID (`getDcApiRequestSigner` adds the verifier's);
+ * `undefined` = the `.env` default.
  */
 export type RequestSignerSelection =
   | { method: 'did' }

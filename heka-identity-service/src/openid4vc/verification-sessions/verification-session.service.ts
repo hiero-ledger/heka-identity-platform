@@ -52,8 +52,6 @@ export class OpenId4VcVerificationSessionService {
       | { method: 'x5c'; x5c: X509Certificate[]; clientIdPrefix: 'x509_hash' | 'x509_san_dns' }
       | { method: 'none' }
     if (signer?.method === 'x5c') {
-      // Sign with the tenant's X.509 signer: resolve the explicit certificateId,
-      // else the tenant default for the prefix. Throws if none is provisioned (no silent provisioning).
       // A signer named by id is used with its own prefix unless the request names one
       const clientIdPrefix =
         signer.clientIdPrefix ??

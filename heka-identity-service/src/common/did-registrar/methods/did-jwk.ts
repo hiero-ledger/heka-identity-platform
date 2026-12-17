@@ -12,11 +12,8 @@ export class DidJwkRegistrar implements DidRegistrar {
   public readonly supportsController = false
 
   /**
-   * Creates a did:jwk for the tenant.
-   *
-   * Defaults to EC P-256, the HAIP signing curve (ES256) — unlike did:key, which uses Ed25519 and
-   * produces EdDSA signatures that many platform / EUDI wallets reject. X.509 request signers have
-   * keys of their own.
+   * Defaults to EC P-256, the HAIP signing curve (ES256): did:key uses Ed25519, whose EdDSA signatures many platform /
+   * EUDI wallets reject.
    */
   public async createDid(tenantAgent: TenantAgent, options: CreateDidOptions): Promise<DidCreateResult> {
     const keyResult = await tenantAgent.kms.createKey({

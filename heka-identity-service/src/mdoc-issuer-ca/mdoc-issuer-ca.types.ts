@@ -1,10 +1,3 @@
-/**
- * Per-tenant mdoc (ISO 18013-5) issuer PKI. Each tenant is its own issuing authority: a self-signed
- * IACA (the trust anchor) signs short-lived Document Signer Certificates (DSCs), and a DSC signs the
- * Mobile Security Object (MSO) of every issued mdoc. The IACA is distributed to wallets via the Heka
- * scheme trust list; the DSC travels in the MSO `x5chain`.
- */
-
 /** A per-tenant IACA — the ISO 18013-5 trust anchor (self-signed CA). One per tenant. */
 export interface MdocIaca {
   id: string
@@ -22,8 +15,8 @@ export interface MdocIaca {
   authorityName: string
   /** Default mdoc docType this IACA is authoritative for (scheme trust list `docTypes`), e.g. the mDL docType. */
   docType: string
-  /** Certificate profile this IACA was minted under (`'mdl-us'` | `'mdl-eu'` | `'eudi-pid'` | `'eudi-eaa'`). Absent on legacy records → mDL. */
-  profile?: string
+  /** Name of the certificate profile this IACA was minted under. */
+  profile: string
   /** EN 319 412-1 `organizationIdentifier` baked into the EU DN; reused verbatim for EU DSC issuance. */
   organizationIdentifier?: string
   /** `certificatePolicies` OID every DSC under this IACA carries (EU profiles, EN 319 412-2 §4.3.3). */
@@ -32,7 +25,7 @@ export interface MdocIaca {
   notAfter: string
 }
 
-/** A per-tenant DSC — signs MSOs and chains to the tenant IACA. Short-lived (≤457 days). */
+/** A per-tenant DSC: signs MSOs and chains to the tenant IACA. Short-lived (DSC_VALIDITY_DAYS). */
 export interface MdocDsc {
   id: string
   /** KMS key id, re-attached to the parsed certificate so Credo signs the MSO with it. */
@@ -60,10 +53,7 @@ export interface ProvisionIacaOptions {
   docType?: string
   /** IACA validity in days. Defaults to the selected profile's IACA validity. */
   validityDays?: number
-  /**
-   * Certificate profile: `'mdl'` (default, ISO 18013-5 / AAMVA), `'mdl-eu'`, `'eudi-pid'` or `'eudi-eaa'`
-   * (EU/EUDI). Defaults to the service-wide `MDOC_ISSUER_PROFILE`.
-   */
+  /** Certificate profile name (see PROFILE_NAMES). Defaults to the service-wide MDOC_ISSUER_PROFILE. */
   profile?: string
   /**
    * EN 319 412-1 `organizationIdentifier` for EU profiles (e.g. `VATDE-0123456789`). Defaults to the
@@ -71,9 +61,8 @@ export interface ProvisionIacaOptions {
    */
   organizationIdentifier?: string
   /**
-   * `certificatePolicies` OID for EU profiles (EN 319 412-2 §4.3.3 requires the extension on every EU
-   * sign/seal certificate; the OID is the operator's TSP policy identifier). Defaults to the service-wide
-   * `MDOC_ISSUER_CERTIFICATE_POLICY_OID`. Required (non-empty) when the profile is EU.
+   * certificatePolicies OID (EN 319 412-2 §4.3.3). Defaults to the service-wide MDOC_ISSUER_CERTIFICATE_POLICY_OID;
+   * required for EU profiles.
    */
   certificatePolicyOid?: string
 }
