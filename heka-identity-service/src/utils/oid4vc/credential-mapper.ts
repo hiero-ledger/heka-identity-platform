@@ -51,9 +51,13 @@ export type IssuerMode = (typeof ISSUER_MODES)[number]
 export interface CredentialMapperDependencies {
   /** The tenant's current mdoc DSC with its KMS key bound (400 if no mdoc issuer is provisioned). */
   getMdocIssuerCertificate: (agentContext: AgentContext) => Promise<X509Certificate>
-  /** The tenant's SD-JWT VC x5c chain `[leaf, service-root]` + `iss` URL (400 if no issuer domain is configured). */
+  /**
+   * The current SD-JWT VC x5c chain (the leaf, without the service root) and `iss` of the issuer whose
+   * credential issuer identifier is `issuerUrl`.
+   */
   getSdJwtVcIssuerCertificate: (
     agentContext: AgentContext,
+    issuerUrl: string,
   ) => Promise<{ certificateChain: X509Certificate[]; issuerUrl: string }>
 }
 
@@ -84,10 +88,20 @@ export function tokenStatusListClaim(
 export interface PinnedIssuerSigner {
   /** KMS key id of the leaf's private key (tenant store). */
   keyId: string
-  /** `[leaf, …, root]` as base64 DER. */
+  /** The leaf first, without the root, as base64 DER. */
   x5c: string[]
-  /** The credential `iss` (`https://<issuer domain>`). */
+  /** The credential `iss`: the issuer's credential issuer identifier, which the leaf carries as a URI SAN. */
   issuer: string
+}
+
+/**
+ * `exp` of an x5c SD-JWT VC: never later than the leaf's `notAfter`, because a verifier validates the chain at
+ * the current time and a credential that outlives its issuer certificate stops verifying. An earlier `exp` from
+ * the offer is kept.
+ */
+function expWithinCertificateValidity(exp: unknown, leaf: X509Certificate): number {
+  const notAfter = Math.floor(leaf.data.notAfter.getTime() / 1000)
+  return typeof exp === 'number' && exp < notAfter ? exp : notAfter
 }
 
 /**
@@ -208,8 +222,11 @@ export const createCredentialRequestToCredentialMapper =
           const signer = issuanceMetadata.issuerSigner
           sdJwtVcIssuer = { method: 'x5c', x5c: await pinnedIssuerChain(agentContext, signer), issuer: signer.issuer }
         } else {
-          // No pin stored: the current chain.
-          const { certificateChain, issuerUrl } = await getSdJwtVcIssuerCertificate(agentContext)
+          // No pin stored: the current chain of the issuer that made the offer.
+          const { certificateChain, issuerUrl } = await getSdJwtVcIssuerCertificate(
+            agentContext,
+            issuanceSession.credentialOfferPayload.credential_issuer,
+          )
           sdJwtVcIssuer = { method: 'x5c', x5c: certificateChain, issuer: issuerUrl }
         }
       } else {
@@ -226,6 +243,9 @@ export const createCredentialRequestToCredentialMapper =
           payload: {
             vct,
             ...issuanceMetadata.payload,
+            ...(sdJwtVcIssuer.method === 'x5c'
+              ? { exp: expWithinCertificateValidity(issuanceMetadata.payload?.exp, sdJwtVcIssuer.x5c[0]) }
+              : {}),
             ...tokenStatusListClaim(issuanceMetadata.credentialStatus, position),
           },
           disclosureFrame: issuanceMetadata.disclosureFrame,

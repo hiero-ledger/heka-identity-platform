@@ -16,8 +16,8 @@ export interface FetchX509SignersResult {
 /**
  * List the verifier's X.509 signers to populate the DC API signer picker.
  *
- * This degrades gracefully: any failure (none provisioned, or the tenant/role can't read them)
- * rejects with `'failed'` and the picker simply falls back to the verifier DID. It deliberately does
+ * This degrades gracefully: any failure (a network error, an error status) rejects with `'failed'`
+ * and the picker simply falls back to the verifier DID. It deliberately does
  * NOT route through `handleError` — the picker is optional, so a missing list must not raise a toast
  * or trigger the demo sign-out side effects.
  */
@@ -43,5 +43,6 @@ export const getX509Signers = async (
     agencyEndpoints.getX509Signers,
   );
 
-  return { signers: response.data };
+  // A body that is not a list (a proxy's error page, an empty answer) counts as "no signers"
+  return { signers: Array.isArray(response.data) ? response.data : [] };
 };

@@ -132,8 +132,8 @@ export class OpenId4VcIssuanceSessionCreateOfferSdJwtCredentialOptions extends O
 
   /**
    * Issuer mode for this SD-JWT VC: `did` (default) signs with the issuer DID; `x5c` signs with the
-   * per-tenant X.509 issuer cert (HAIP) and sets `iss` to `https://<SD_JWT_VC_ISSUER_DOMAIN>`. When
-   * `x5c`, the `issuer.did` is ignored.
+   * X.509 certificate of the OpenID4VCI issuer (HAIP) and sets `iss` to its credential issuer identifier.
+   * When `x5c`, the `issuer.did` is ignored.
    */
   @ApiPropertyOptional({ enum: [...ISSUER_MODES], default: 'did' })
   @IsOptional()

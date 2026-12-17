@@ -1,11 +1,14 @@
 import { createMock } from '@golevelup/ts-vitest'
-import { BadRequestException } from '@nestjs/common'
 
 import { Agent } from 'common/agent'
-import { ManagedCertificate, ManagedCertificateService } from 'x509-signing'
+import { Logger } from 'common/logger'
+import { ManagedCertificate, ManagedCertificateService, X509SignerService } from 'x509-signing'
 
-import { SDJWT_ISSUER_REGISTRY_RECORD_TYPE } from '../sdjwt-issuer-registry'
+import { startInMemoryAgent } from '../../__tests__/in-memory-agent'
+import { readSdJwtIssuerRegistry, SDJWT_ISSUER_REGISTRY_RECORD_TYPE } from '../sdjwt-issuer-registry'
 import { SdJwtVcIssuerService } from '../sdjwt-vc-issuer.service'
+
+const ISSUER_URL = 'https://heka.example/oid4vci/issuer-1'
 
 describe('SdJwtVcIssuerService', () => {
   let managedCertificateService: ManagedCertificateService
@@ -13,19 +16,15 @@ describe('SdJwtVcIssuerService', () => {
   const agentContext: any = { contextCorrelationId: 'tenant-1' }
 
   const leaf = { keyId: 'sdjwt-key', toString: () => 'LEAF-B64', data: { notAfter: new Date('2031-01-01T00:00:00Z') } }
-  const root = {}
-  const managed = { keyId: 'sdjwt-key', certificate: leaf, root, chain: [leaf, root], record: { id: 'rec-1' } }
+  const managed = { keyId: 'sdjwt-key', certificate: leaf, root: {}, chain: [leaf], record: { id: 'rec-1' } }
 
-  const buildService = (
-    agencyConfig: Record<string, unknown>,
-    mirrored: { certificateBase64: string; domain: string }[] = [],
-  ) => {
+  const buildService = (mirrored: { certificateBase64: string; issuerUrl: string }[] = []) => {
     const genericRecords = {
       findAllByQuery: vi.fn().mockResolvedValue(mirrored.map((content) => ({ content }))),
       save: vi.fn(),
       update: vi.fn(),
     }
-    const agent = createMock<Agent>({ agencyConfig, genericRecords } as unknown as Partial<Agent>)
+    const agent = createMock<Agent>({ genericRecords } as unknown as Partial<Agent>)
     return { service: new SdJwtVcIssuerService(agent, managedCertificateService), genericRecords }
   }
 
@@ -35,44 +34,128 @@ describe('SdJwtVcIssuerService', () => {
     vi.mocked(managedCertificateService.ensureCertificate).mockResolvedValue(managed as unknown as ManagedCertificate)
   })
 
-  test('throws 400 (and mints nothing) when no issuer domain is configured', async () => {
-    const { service } = buildService({ sdJwtVcIssuerDomain: '' })
-    await expect(service.loadIssuerCertificateChain(agentContext)).rejects.toThrow(BadRequestException)
-    expect(managedCertificateService.ensureCertificate).not.toHaveBeenCalled()
-  })
+  test('requests a leaf keyed by the issuer URL, with the URL as URI SAN, and returns the chain + iss', async () => {
+    const { service, genericRecords } = buildService()
 
-  test('requests a domain-keyed leaf (CN + SAN = domain) and returns the chain + iss URL', async () => {
-    const { service, genericRecords } = buildService({ sdJwtVcIssuerDomain: 'issuer.heka.example' })
-
-    const result = await service.loadIssuerCertificateChain(agentContext)
+    const result = await service.loadIssuerCertificateChain(agentContext, ISSUER_URL)
 
     expect(managedCertificateService.ensureCertificate).toHaveBeenCalledWith(agentContext, {
       recordType: 'sdjwt-vc-issuer',
-      tags: { domain: 'issuer.heka.example' }, // domain-keyed: a domain change mints a fresh identity
-      commonName: 'issuer.heka.example',
-      sanDnsName: 'issuer.heka.example',
+      tags: { issuerUrl: ISSUER_URL }, // one identity per tenant and issuer
+      commonName: 'heka.example',
+      sanUri: ISSUER_URL,
     })
-    expect(result.issuerUrl).toBe('https://issuer.heka.example')
-    expect(result.certificateChain).toHaveLength(2) // [leaf, service-root]
+    expect(result.issuerUrl).toBe(ISSUER_URL)
+    expect(result.certificateChain).toEqual([leaf]) // the leaf, without the service root
     expect(result.certificateChain[0].keyId).toBe('sdjwt-key')
     // The public leaf is mirrored into the global SD-JWT issuer registry for the scheme trust list.
+    const tags = { recordType: SDJWT_ISSUER_REGISTRY_RECORD_TYPE, tenantContextId: 'tenant-1', issuerUrl: ISSUER_URL }
+    expect(genericRecords.findAllByQuery).toHaveBeenCalledWith(tags)
     expect(genericRecords.save).toHaveBeenCalledWith({
       content: {
         tenantContextId: 'tenant-1',
-        domain: 'issuer.heka.example',
+        issuerUrl: ISSUER_URL,
         certificateBase64: 'LEAF-B64',
         notAfter: '2031-01-01T00:00:00.000Z',
       },
-      tags: { recordType: SDJWT_ISSUER_REGISTRY_RECORD_TYPE, tenantContextId: 'tenant-1' },
+      tags,
     })
   })
 
   test('does not rewrite the registry mirror when the mirrored certificate is unchanged', async () => {
-    const { service, genericRecords } = buildService({ sdJwtVcIssuerDomain: 'issuer.heka.example' }, [
-      { certificateBase64: 'LEAF-B64', domain: 'issuer.heka.example' },
-    ])
-    await service.loadIssuerCertificateChain(agentContext)
+    const { service, genericRecords } = buildService([{ certificateBase64: 'LEAF-B64', issuerUrl: ISSUER_URL }])
+    await service.loadIssuerCertificateChain(agentContext, ISSUER_URL)
     expect(genericRecords.save).not.toHaveBeenCalled()
     expect(genericRecords.update).not.toHaveBeenCalled()
+  })
+
+  test('replaces the mirrored certificate of the issuer after a renewal', async () => {
+    const { service, genericRecords } = buildService([{ certificateBase64: 'OLD-LEAF-B64', issuerUrl: ISSUER_URL }])
+    await service.loadIssuerCertificateChain(agentContext, ISSUER_URL)
+    expect(genericRecords.save).not.toHaveBeenCalled()
+    expect(genericRecords.update).toHaveBeenCalledWith({
+      content: expect.objectContaining({ certificateBase64: 'LEAF-B64', issuerUrl: ISSUER_URL }),
+    })
+  })
+})
+
+/** Real keys and certificates in an in-memory Askar store, signed and verified by Credo. */
+describe('SdJwtVcIssuerService: the issuer certificate and `iss`', () => {
+  // An issuer whose id is a DID has the DID in its URL
+  const OTHER_ISSUER_URL = 'https://heka.example/oid4vci/did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK'
+  let agent: Agent
+  let service: SdJwtVcIssuerService
+  let rootBase64: string
+
+  const sign = (issuer: string, { certificateChain }: { certificateChain: ManagedCertificate['chain'] }) =>
+    agent.sdJwtVc.sign({
+      payload: { vct: 'https://example.com/vct', given_name: 'Ada' },
+      issuer: { method: 'x5c', x5c: certificateChain, issuer },
+    })
+
+  beforeAll(async () => {
+    agent = await startInMemoryAgent()
+    const x509SignerService = new X509SignerService(agent)
+    service = new SdJwtVcIssuerService(agent, new ManagedCertificateService(x509SignerService, createMock<Logger>()))
+    await service.loadIssuerCertificateChain(agent.context, ISSUER_URL)
+    rootBase64 = (await x509SignerService.getServiceRootCertificate())?.certificateBase64 ?? ''
+  })
+
+  afterAll(async () => {
+    await agent.shutdown()
+  })
+
+  test('the URI SAN of the leaf equals `iss`, and the chain carries no root', async () => {
+    const { certificateChain, issuerUrl } = await service.loadIssuerCertificateChain(agent.context, ISSUER_URL)
+
+    expect(issuerUrl).toBe(ISSUER_URL)
+    expect(certificateChain).toHaveLength(1)
+    expect(certificateChain[0].sanUriNames).toEqual([ISSUER_URL])
+    expect(certificateChain[0].subject).toBe('CN=heka.example')
+    expect(certificateChain[0].issuer).not.toBe(certificateChain[0].subject)
+  })
+
+  test('two issuers of one wallet get different leaves, each mirrored to the registry', async () => {
+    const first = await service.loadIssuerCertificateChain(agent.context, ISSUER_URL)
+    const second = await service.loadIssuerCertificateChain(agent.context, OTHER_ISSUER_URL)
+
+    expect(second.certificateChain[0].sanUriNames).toEqual([OTHER_ISSUER_URL])
+    expect(second.certificateChain[0].equal(first.certificateChain[0])).toBe(false)
+    expect(second.certificateChain[0].publicJwk.keyId).not.toBe(first.certificateChain[0].publicJwk.keyId)
+    // each issuer keeps its own identity: asking again returns the same leaves
+    const again = await service.loadIssuerCertificateChain(agent.context, ISSUER_URL)
+    expect(again.certificateChain[0].equal(first.certificateChain[0])).toBe(true)
+
+    const registry = await readSdJwtIssuerRegistry(agent)
+    expect(registry.map((entry) => [entry.tenantContextId, entry.issuerUrl, entry.certificateBase64]).sort()).toEqual(
+      [first, second]
+        .map(({ certificateChain, issuerUrl }) => [
+          agent.context.contextCorrelationId,
+          issuerUrl,
+          certificateChain[0].toString('base64'),
+        ])
+        .sort(),
+    )
+  })
+
+  test('Credo signs with the returned `iss` and verifies the credential against the service root', async () => {
+    const identity = await service.loadIssuerCertificateChain(agent.context, ISSUER_URL)
+
+    const { compact, header, payload } = await sign(identity.issuerUrl, identity)
+
+    expect(payload.iss).toBe(ISSUER_URL)
+    expect(header.x5c).toEqual([identity.certificateChain[0].toString('base64')])
+    const verification = await agent.sdJwtVc.verify({ compactSdJwtVc: compact, trustedCertificates: [rootBase64] })
+    expect(verification.isValid).toBe(true)
+  })
+
+  test.each([
+    ['another issuer of the same wallet', OTHER_ISSUER_URL],
+    ['the URL in another case', ISSUER_URL.replace('issuer-1', 'Issuer-1')],
+    ['the URL with a trailing slash', `${ISSUER_URL}/`],
+  ])('Credo refuses an `iss` that is %s: the URI SAN is compared as an exact string', async (_label, iss) => {
+    const identity = await service.loadIssuerCertificateChain(agent.context, ISSUER_URL)
+
+    await expect(sign(iss, identity)).rejects.toThrow("The 'iss' claim in the payload does not match a 'SAN-URI' name")
   })
 })

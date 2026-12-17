@@ -228,13 +228,16 @@ describe('createCredentialRequestToCredentialMapper', () => {
 type SdJwtResult = {
   credentials: Array<{
     issuer: { method: string; x5c?: X509Certificate[]; issuer?: string; didUrl?: string }
-    payload: { status?: { status_list: { idx: number; uri: string } } }
+    payload: { exp?: number; status?: { status_list: { idx: number; uri: string } } }
   }>
 }
 
+const ISSUER_URL = 'https://heka.example/oid4vci/issuer-1'
+// `notAfter` of the test certificates, in seconds
+const LEAF_NOT_AFTER = Date.parse('2031-01-01Z') / 1000
+
 describe('credential mapper — SD-JWT VC issuance', () => {
   let pinnedLeaf: string
-  let root: string
   let currentLeaf: string
   const getPublicKey = vi.fn()
   const getSdJwtVcIssuerCertificate = vi.fn()
@@ -245,10 +248,9 @@ describe('credential mapper — SD-JWT VC issuance', () => {
   })
 
   beforeAll(async () => {
-    ;[pinnedLeaf, root, currentLeaf] = await Promise.all([
-      makeCertificateBase64('issuer.example (pinned)'),
-      makeCertificateBase64('Heka Service Root'),
-      makeCertificateBase64('issuer.example (current)'),
+    ;[pinnedLeaf, currentLeaf] = await Promise.all([
+      makeCertificateBase64('heka.example (pinned)'),
+      makeCertificateBase64('heka.example (current)'),
     ])
   })
 
@@ -257,10 +259,7 @@ describe('credential mapper — SD-JWT VC issuance', () => {
     // "The" current chain: what a tenant would sign with today (a renewal since the offer).
     const current = X509Certificate.fromEncodedCertificate(currentLeaf)
     current.keyId = 'current-key'
-    getSdJwtVcIssuerCertificate.mockReset().mockResolvedValue({
-      certificateChain: [current, X509Certificate.fromEncodedCertificate(root)],
-      issuerUrl: 'https://issuer.example',
-    })
+    getSdJwtVcIssuerCertificate.mockReset().mockResolvedValue({ certificateChain: [current], issuerUrl: ISSUER_URL })
   })
 
   const metadata = (overrides: Partial<CredentialIssuanceMetadata> = {}): CredentialIssuanceMetadata => ({
@@ -275,7 +274,10 @@ describe('credential mapper — SD-JWT VC issuance', () => {
   const map = (credential: CredentialIssuanceMetadata, holderKeys = 1): Promise<SdJwtResult> =>
     mapper({
       agentContext,
-      issuanceSession: { issuanceMetadata: { credentials: [credential] } },
+      issuanceSession: {
+        issuanceMetadata: { credentials: [credential] },
+        credentialOfferPayload: { credential_issuer: ISSUER_URL },
+      },
       holderBinding: {
         keys: Array.from({ length: holderKeys }, (_, index) => ({ method: 'jwk', jwk: { kid: `holder-${index}` } })),
       },
@@ -292,15 +294,15 @@ describe('credential mapper — SD-JWT VC issuance', () => {
     const result = await map(
       metadata({
         issuerMode: 'x5c',
-        issuerSigner: { keyId: 'pinned-key', x5c: [pinnedLeaf, root], issuer: 'https://issuer.example' },
+        issuerSigner: { keyId: 'pinned-key', x5c: [pinnedLeaf], issuer: ISSUER_URL },
         credentialStatus: statusList,
       }),
     )
 
     const { issuer } = result.credentials[0]
     expect(issuer.method).toBe('x5c')
-    expect(issuer.issuer).toBe('https://issuer.example')
-    expect(issuer.x5c?.map((certificate) => certificate.toString('base64'))).toEqual([pinnedLeaf, root])
+    expect(issuer.issuer).toBe(ISSUER_URL)
+    expect(issuer.x5c?.map((certificate) => certificate.toString('base64'))).toEqual([pinnedLeaf])
     expect(issuer.x5c?.[0].keyId).toBe('pinned-key')
     expect(getPublicKey).toHaveBeenCalledWith({ keyId: 'pinned-key' })
     expect(getSdJwtVcIssuerCertificate).not.toHaveBeenCalled()
@@ -312,20 +314,62 @@ describe('credential mapper — SD-JWT VC issuance', () => {
       map(
         metadata({
           issuerMode: 'x5c',
-          issuerSigner: { keyId: 'gone-key', x5c: [pinnedLeaf, root], issuer: 'https://issuer.example' },
+          issuerSigner: { keyId: 'gone-key', x5c: [pinnedLeaf], issuer: ISSUER_URL },
         }),
       ),
     ).rejects.toThrow(/pinned at offer time \(gone-key\) no longer exists/)
     expect(getSdJwtVcIssuerCertificate).not.toHaveBeenCalled()
   })
 
-  test('x5c sessions created before the pin existed use the current chain', async () => {
+  test('x5c sessions without a pin use the current chain of the issuer that made the offer', async () => {
     const result = await map(metadata({ issuerMode: 'x5c' }))
-    expect(result.credentials[0].issuer.x5c?.map((certificate) => certificate.toString('base64'))).toEqual([
-      currentLeaf,
-      root,
-    ])
-    expect(result.credentials[0].issuer.x5c?.[0].keyId).toBe('current-key')
+
+    expect(getSdJwtVcIssuerCertificate).toHaveBeenCalledWith(agentContext, ISSUER_URL)
+    const { issuer } = result.credentials[0]
+    expect(issuer.issuer).toBe(ISSUER_URL)
+    expect(issuer.x5c?.map((certificate) => certificate.toString('base64'))).toEqual([currentLeaf])
+    expect(issuer.x5c?.[0].keyId).toBe('current-key')
+  })
+
+  describe('`exp` of an x5c credential never outlives the issuer certificate', () => {
+    const x5c = (payload: Record<string, unknown> = {}, pinned = true) =>
+      metadata({
+        issuerMode: 'x5c',
+        ...(pinned ? { issuerSigner: { keyId: 'pinned-key', x5c: [pinnedLeaf], issuer: ISSUER_URL } } : {}),
+        payload: { vct: 'https://example.com/vct', given_name: 'Ada', ...payload },
+      })
+
+    test.each([
+      ['signed with the pinned chain', true],
+      ['signed with the current chain', false],
+    ])('a credential without `exp`, %s, expires with the leaf', async (_label, pinned) => {
+      const result = await map(x5c({}, pinned), 2)
+
+      expect(result.credentials.map((credential) => credential.payload.exp)).toEqual([LEAF_NOT_AFTER, LEAF_NOT_AFTER])
+    })
+
+    test('a later `exp` from the offer is cut back to the leaf expiry', async () => {
+      const result = await map(x5c({ exp: LEAF_NOT_AFTER + 1 }))
+
+      expect(result.credentials[0].payload.exp).toBe(LEAF_NOT_AFTER)
+    })
+
+    test('an earlier `exp` from the offer is kept', async () => {
+      const result = await map(x5c({ exp: LEAF_NOT_AFTER - 1 }))
+
+      expect(result.credentials[0].payload.exp).toBe(LEAF_NOT_AFTER - 1)
+    })
+
+    test('a DID-signed credential gets no `exp` of its own, and keeps the one from the offer', async () => {
+      const did = { issuer: { didUrl: 'did:key:z6MkIssuer#key-1' } }
+      const without = await map(metadata(did))
+      const withExp = await map(
+        metadata({ ...did, payload: { vct: 'https://example.com/vct', exp: LEAF_NOT_AFTER + 1 } }),
+      )
+
+      expect(without.credentials[0].payload).not.toHaveProperty('exp')
+      expect(withExp.credentials[0].payload.exp).toBe(LEAF_NOT_AFTER + 1)
+    })
   })
 
   test('every credential of a batch carries its own status-list entry', async () => {

@@ -171,3 +171,111 @@ describe('agent config — startup validation', () => {
     })
   })
 })
+
+const ACCESS_CERTIFICATE_ENV = [
+  'ACCESS_CERTIFICATE_ORGANIZATION_NAME',
+  'ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER',
+  'ACCESS_CERTIFICATE_COUNTRY',
+  'ACCESS_CERTIFICATE_COMMON_NAME',
+  'ACCESS_CERTIFICATE_CPS_URI',
+  'ACCESS_CERTIFICATE_CONTACT_URI',
+  'ACCESS_CERTIFICATE_CONTACT_EMAIL',
+  'ACCESS_CERTIFICATE_CONTACT_PHONE',
+] as const
+
+describe('agent config: the organisation named in access certificates', () => {
+  let originalEnv: NodeJS.ProcessEnv
+
+  beforeEach(() => {
+    originalEnv = { ...process.env }
+    for (const name of ACCESS_CERTIFICATE_ENV) delete process.env[name]
+  })
+
+  afterEach(() => {
+    process.env = originalEnv
+  })
+
+  it('falls back to the placeholders, which have the form of real values', () => {
+    expect(agentConfig().accessCertificate).toEqual({
+      subject: {
+        commonName: INSECURE_DEFAULTS.ACCESS_CERTIFICATE_ORGANIZATION_NAME,
+        organizationName: INSECURE_DEFAULTS.ACCESS_CERTIFICATE_ORGANIZATION_NAME,
+        organizationIdentifier: INSECURE_DEFAULTS.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER,
+        countryName: INSECURE_DEFAULTS.ACCESS_CERTIFICATE_COUNTRY,
+      },
+      cpsUri: INSECURE_DEFAULTS.ACCESS_CERTIFICATE_CPS_URI,
+      contact: { uris: [INSECURE_DEFAULTS.ACCESS_CERTIFICATE_CONTACT_URI], emails: [], phoneNumbers: [] },
+    })
+  })
+
+  it('takes the configured organisation; the common name defaults to its name', () => {
+    process.env.ACCESS_CERTIFICATE_ORGANIZATION_NAME = 'Example Operator GmbH'
+    process.env.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER = 'VATDE-123456789'
+    process.env.ACCESS_CERTIFICATE_COUNTRY = 'DE'
+    process.env.ACCESS_CERTIFICATE_CPS_URI = 'https://operator.example/cps'
+    process.env.ACCESS_CERTIFICATE_CONTACT_URI = 'https://operator.example/support'
+    process.env.ACCESS_CERTIFICATE_CONTACT_EMAIL = 'support@operator.example'
+    process.env.ACCESS_CERTIFICATE_CONTACT_PHONE = '+4930000000'
+
+    expect(agentConfig().accessCertificate).toEqual({
+      subject: {
+        commonName: 'Example Operator GmbH',
+        organizationName: 'Example Operator GmbH',
+        organizationIdentifier: 'VATDE-123456789',
+        countryName: 'DE',
+      },
+      cpsUri: 'https://operator.example/cps',
+      contact: {
+        uris: ['https://operator.example/support'],
+        emails: ['support@operator.example'],
+        phoneNumbers: ['+4930000000'],
+      },
+    })
+
+    process.env.ACCESS_CERTIFICATE_COMMON_NAME = 'Example Verifier'
+    expect(agentConfig().accessCertificate.subject.commonName).toBe('Example Verifier')
+  })
+
+  it.each([
+    ['ACCESS_CERTIFICATE_CONTACT_EMAIL', 'support@operator.example', { emails: ['support@operator.example'] }],
+    ['ACCESS_CERTIFICATE_CONTACT_PHONE', '+4930000000', { phoneNumbers: ['+4930000000'] }],
+  ])('adds no placeholder contact URI when only %s is set', (name, value, expected) => {
+    process.env[name] = value
+
+    expect(agentConfig().accessCertificate.contact).toEqual({ uris: [], emails: [], phoneNumbers: [], ...expected })
+  })
+
+  it.each(['NTRDE-HRB12345', 'VATDE-123456789', 'LEIXG-529900T8BM49AURSDO55', 'PSDES-BDE-3DFD21'])(
+    'accepts the semantic identifier %s',
+    (identifier) => {
+      process.env.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER = identifier
+
+      expect(agentConfig().accessCertificate.subject.organizationIdentifier).toBe(identifier)
+    },
+  )
+
+  it.each([
+    ['ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER', 'HRB12345', /ORGANIZATION_IDENTIFIER must be a semantic identifier/],
+    ['ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER', 'ntrde-HRB12345', /ORGANIZATION_IDENTIFIER must be a semantic/],
+    ['ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER', 'VATGR-123456789', /Greece is written EL/],
+    ['ACCESS_CERTIFICATE_COUNTRY', 'Germany', /ACCESS_CERTIFICATE_COUNTRY must be an ISO 3166-1 alpha-2/],
+    ['ACCESS_CERTIFICATE_COUNTRY', 'de', /ACCESS_CERTIFICATE_COUNTRY must be an ISO 3166-1 alpha-2/],
+    ['ACCESS_CERTIFICATE_CPS_URI', 'operator.example/cps', /ACCESS_CERTIFICATE_CPS_URI must be an http\(s\) URL/],
+    ['ACCESS_CERTIFICATE_CONTACT_URI', 'mailto:support@operator.example', /CONTACT_URI must be an http\(s\) URL/],
+    ['ACCESS_CERTIFICATE_CONTACT_EMAIL', 'support', /ACCESS_CERTIFICATE_CONTACT_EMAIL must be an e-mail address/],
+    ['ACCESS_CERTIFICATE_CONTACT_PHONE', '030 000000', /ACCESS_CERTIFICATE_CONTACT_PHONE must be an international/],
+  ])('refuses to start with %s=%s', (name, value, message) => {
+    process.env[name] = value
+
+    expect(() => agentConfig()).toThrow(message)
+  })
+
+  it('names every invalid value at once', () => {
+    process.env.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER = 'HRB12345'
+    process.env.ACCESS_CERTIFICATE_COUNTRY = 'Germany'
+
+    expect(() => agentConfig()).toThrow(
+      /The access certificate configuration is invalid:\n - ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER .*\n - ACCESS_CERTIFICATE_COUNTRY /,
+    )
+  })
+})

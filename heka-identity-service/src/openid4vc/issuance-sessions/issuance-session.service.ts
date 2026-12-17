@@ -6,6 +6,7 @@ import {
   OpenId4VcIssuanceSessionRecord,
   OpenId4VcIssuanceSessionRepository,
   OpenId4VcIssuanceSessionState,
+  OpenId4VcIssuerRecord,
   OpenId4VcIssuerService,
 } from '@credo-ts/openid4vc'
 import {
@@ -159,7 +160,7 @@ export class OpenId4VcIssuanceSessionService {
         }
         credentialIndex += 1
       } else if (credential.format === OpenId4VciCredentialFormatProfile.SdJwtVc && (issuerDidUrl || isX5cSdJwt)) {
-        const signer = await this.resolveSdJwtSigningIdentity(tenantAgent, isX5cSdJwt, issuerDidUrl)
+        const signer = await this.resolveSdJwtSigningIdentity(tenantAgent, issuer, isX5cSdJwt, issuerDidUrl)
         // One entry per credential the wallet may request in a batch. The entries are reserved before the offer
         // exists: if creating the offer fails, they stay allocated and unused, which only costs list capacity.
         const reference = await this.tokenStatusListService.reserveIndexes(
@@ -428,17 +429,23 @@ export class OpenId4VcIssuanceSessionService {
 
   /**
    * The key Credo will sign this SD-JWT VC with, as the status-list signer: Credo verifies a status list with
-   * the credential's issuer key only. x5c: the tenant's issuer leaf. DID: resolved exactly as Credo resolves it
-   * for signing (`resolveSigningPublicJwkFromDidUrl`), legacy key id fallback included.
+   * the credential's issuer key only. x5c: the leaf of this issuer, whose `iss` is the issuer's credential issuer
+   * identifier. DID: resolved exactly as Credo resolves it for signing (`resolveSigningPublicJwkFromDidUrl`),
+   * legacy key id fallback included.
    */
   private async resolveSdJwtSigningIdentity(
     tenantAgent: TenantAgent,
+    issuer: OpenId4VcIssuerRecord,
     isX5c: boolean,
     issuerDidUrl: string | undefined,
   ): Promise<TokenStatusListSignerIdentity> {
     if (isX5c) {
+      const { credentialIssuer } = await tenantAgent.dependencyManager
+        .resolve(OpenId4VcIssuerService)
+        .getIssuerMetadata(tenantAgent.context, issuer)
       const { certificateChain, issuerUrl } = await this.sdJwtVcIssuerService.loadIssuerCertificateChain(
         tenantAgent.context,
+        credentialIssuer.credential_issuer,
       )
       const leafJwk = certificateChain[0].publicJwk
       if (!leafJwk.hasKeyId)

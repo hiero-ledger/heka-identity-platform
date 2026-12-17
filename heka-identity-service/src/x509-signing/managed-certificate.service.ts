@@ -16,13 +16,15 @@ export interface ManagedCertificateSpec {
   /** GenericRecord `recordType` identifying this certificate identity within the store. */
   recordType: string
   /**
-   * Extra tags that discriminate identities within the record type (e.g. `{ domain }`) — they extend
+   * Extra tags that discriminate identities within the record type (e.g. `{ issuerUrl }`) — they extend
    * both the record query and the provisioning lock key. Omit for a single identity per store.
    */
   tags?: Record<string, string>
   commonName: string
-  /** Optional dNSName SAN (HAIP iss-host binding). */
+  /** Optional dNSName SAN. */
   sanDnsName?: string
+  /** Optional URI SAN: an SD-JWT VC issuer leaf carries the credentials' `iss` here. */
+  sanUri?: string
   /** Certificate validity. Default: `X509SignerService`'s default (365 days). */
   validityDays?: number
   /** Renew this long before `notAfter`. Default: 30 days. */
@@ -33,8 +35,9 @@ export interface ManagedCertificate {
   keyId: string
   /** The leaf with its KMS `keyId` bound — ready to sign. */
   certificate: X509Certificate
+  /** The service root that issued the leaf. A trust anchor: verifiers hold it, and it never goes into an `x5c`. */
   root: X509Certificate
-  /** `[leaf, root]` — the x5c / x5chain form. */
+  /** The `x5c` form: the leaf, without the root. */
   chain: X509Certificate[]
   /** Backing record. Callers MAY persist extra content fields; they are preserved across renewals. */
   record: GenericRecord
@@ -52,7 +55,8 @@ interface ManagedCertificateContent {
 
 /**
  * Shared lifecycle for **managed signing certificates**: a KMS P-256 key + a service-root-signed leaf,
- * persisted as a GenericRecord and returned as an `[leaf, root]` chain with the leaf's `keyId` bound.
+ * persisted as a GenericRecord and returned as the `x5c` chain (the leaf with its `keyId` bound, without
+ * the root) plus the root as a separate trust anchor.
  * Shared by every service-root-signed identity (the SD-JWT VC issuer and the scheme-trust-list signer).
  *
  * Lifecycle invariants:
@@ -126,6 +130,7 @@ export class ManagedCertificateService {
       subjectPublicKey, // the caller-store key is the subject; signed by the service root
       commonName: profile.commonName,
       sanDnsName: profile.sanDnsName,
+      sanUri: profile.sanUri,
       ...(profile.validityDays !== undefined ? { validityDays: profile.validityDays } : {}),
     })
 
@@ -184,7 +189,7 @@ export class ManagedCertificateService {
     const certificate = X509Certificate.fromEncodedCertificate(content.certificateBase64)
     certificate.keyId = content.keyId // bind the KMS key so the consumer can sign with the leaf
     const root = X509Certificate.fromEncodedCertificate(content.rootCertificateBase64)
-    return { keyId: content.keyId, certificate, root, chain: [certificate, root], record }
+    return { keyId: content.keyId, certificate, root, chain: [certificate], record }
   }
 
   private records(agentContext: AgentContext): GenericRecordsApi {

@@ -44,6 +44,7 @@ describe('OpenId4VcVerificationSessionService', () => {
   const mockGetVerifiedAuthorizationResponse = vi.fn()
   const mockVerifyAuthorizationResponse = vi.fn()
   const mockLoadSigningCertificate = vi.fn()
+  const mockGetSigner = vi.fn()
 
   const makeSessionRecord = (overrides: Record<string, unknown> = {}) =>
     verificationSessionRecordStub({
@@ -57,7 +58,7 @@ describe('OpenId4VcVerificationSessionService', () => {
 
   beforeEach(() => {
     service = new OpenId4VcVerificationSessionService(
-      createMock<X509SignerService>({ loadSigningCertificate: mockLoadSigningCertificate }),
+      createMock<X509SignerService>({ loadSigningCertificate: mockLoadSigningCertificate, get: mockGetSigner }),
     )
 
     mockFindByQuery.mockReset()
@@ -67,6 +68,7 @@ describe('OpenId4VcVerificationSessionService', () => {
     mockGetVerifiedAuthorizationResponse.mockReset()
     mockVerifyAuthorizationResponse.mockReset()
     mockLoadSigningCertificate.mockReset()
+    mockGetSigner.mockReset()
 
     tenantAgent = createMock<TenantAgent>({
       openid4vc: {
@@ -782,6 +784,43 @@ describe('OpenId4VcVerificationSessionService', () => {
       expect(result.authorizationRequestObject).toEqual({ response_mode: 'dc_api', nonce: 'abc' })
     })
 
+    test('an explicit method "none" leaves a DC API request unsigned', async () => {
+      mockCreateAuthorizationRequest.mockResolvedValue({
+        authorizationRequest: 'openid4vp://?...',
+        authorizationRequestObject: { response_mode: 'dc_api.jwt' },
+        verificationSession: makeSessionRecord(),
+      })
+
+      await service.createRequest(tenantAgent, {
+        publicVerifierId: 'verifier-1',
+        requestSigner: { method: 'none' },
+        responseMode: 'dc_api.jwt',
+        dcql: { query: { credentials: [{ id: 'requested-credential', format: 'mso_mdoc' }] } },
+      } as any)
+
+      expect(mockCreateAuthorizationRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ requestSigner: { method: 'none' }, responseMode: 'dc_api.jwt' }),
+      )
+    })
+
+    test.each([undefined, 'direct_post', 'direct_post.jwt'])(
+      'refuses method "none" with response mode %s and says where an unsigned request is allowed',
+      async (responseMode) => {
+        const req = {
+          publicVerifierId: 'verifier-1',
+          requestSigner: { method: 'none' },
+          responseMode,
+          dcql: { query: { credentials: [{ id: 'requested-credential', format: 'mso_mdoc' }] } },
+        } as any
+
+        await expect(service.createRequest(tenantAgent, req)).rejects.toThrow(UnprocessableEntityException)
+        await expect(service.createRequest(tenantAgent, req)).rejects.toThrow(
+          'requestSigner.method "none" (an unsigned request) is allowed only with the dc_api and dc_api.jwt response modes',
+        )
+        expect(mockCreateAuthorizationRequest).not.toHaveBeenCalled()
+      },
+    )
+
     test('should sign the DC API request with the verifier DID and embed origins when a requestSigner is given', async () => {
       const dcql = { query: { credentials: [{ id: 'requested-credential', format: 'mso_mdoc' }] } }
       const req = {
@@ -884,6 +923,41 @@ describe('OpenId4VcVerificationSessionService', () => {
 
       await service.createRequest(tenantAgent, req)
 
+      expect(mockLoadSigningCertificate).toHaveBeenCalledWith(expect.anything(), {
+        clientIdPrefix: 'x509_san_dns',
+        certificateId: 'cert-9',
+      })
+      expect(mockCreateAuthorizationRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestSigner: { method: 'x5c', x5c: [certificate], clientIdPrefix: 'x509_san_dns' },
+        }),
+      )
+      expect(mockGetSigner).not.toHaveBeenCalled()
+    })
+
+    test('should use the own prefix of a signer named by certificateId alone', async () => {
+      const certificate = { marker: 'leaf-cert' }
+      mockLoadSigningCertificate.mockResolvedValue(certificate)
+      mockGetSigner.mockResolvedValue({ id: 'cert-9', clientIdPrefix: 'x509_san_dns' })
+
+      const req = {
+        publicVerifierId: 'verifier-1',
+        requestSigner: { method: 'x5c', certificateId: 'cert-9' },
+        responseMode: 'dc_api',
+        expectedOrigins: ['https://verifier.example.com'],
+        version: 'v1',
+        dcql: { query: {} },
+      } as any
+
+      mockCreateAuthorizationRequest.mockResolvedValue({
+        authorizationRequest: 'openid4vp://?...',
+        authorizationRequestObject: {},
+        verificationSession: makeSessionRecord(),
+      })
+
+      await service.createRequest(tenantAgent, req)
+
+      expect(mockGetSigner).toHaveBeenCalledWith(expect.anything(), 'cert-9')
       expect(mockLoadSigningCertificate).toHaveBeenCalledWith(expect.anything(), {
         clientIdPrefix: 'x509_san_dns',
         certificateId: 'cert-9',

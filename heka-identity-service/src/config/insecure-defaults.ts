@@ -19,6 +19,12 @@ export const INSECURE_DEFAULTS = {
   MDL_ISSUER_PRIVATE_KEY:
     '{"kty":"EC","x":"1nIrm3O9VX8MdPrKWMhqqV0QMS4UtxKj6uUc8IdGE2c","y":"0rFsou10Ddx6BNS5_Uw7TiB70slvBMq_fDJVhgQRf74","crv":"P-256","d":"ioXmEeGGMTLWF8AZwFwufaR5e_oGTfxR2IrZSQ9niLA","kid":"4f138202-31fb-4f13-b779-8f61b2bef253"}',
   FILE_STORAGE_MINIO_SECRET_KEY: 'secret_key',
+  // Not secrets: placeholders for the organisation that X.509 request-signing certificates name, none of them real
+  ACCESS_CERTIFICATE_ORGANIZATION_NAME: 'Example Organization (placeholder)',
+  ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER: 'NTRXX-PLACEHOLDER',
+  ACCESS_CERTIFICATE_COUNTRY: 'XX',
+  ACCESS_CERTIFICATE_CPS_URI: 'https://placeholder.invalid/cps',
+  ACCESS_CERTIFICATE_CONTACT_URI: 'https://placeholder.invalid/support',
 } as const
 
 export type InsecureDefaultName = keyof typeof INSECURE_DEFAULTS
@@ -34,11 +40,18 @@ export function parseDidMethods(env: Record<string, unknown>): string[] {
 // `credentialsConfiguration` in `agent.ts` and the Askar wallet always uses PostgreSQL,
 // so the mDL issuer key, the wallet DB password and the wallet store key are unconditional as well.
 // There is no token-signing secret: access tokens are verified against the OIDC provider's public keys.
+// Any tenant can provision an X.509 request signer, and its certificate names the operator's organisation,
+// so that organisation is unconditional too.
 const UNCONDITIONAL: InsecureDefaultName[] = [
   'MIKRO_ORM_PASSWORD',
   'WALLET_POSTGRES_PASSWORD',
   'AGENT_WALLET_KEY',
   'MDL_ISSUER_PRIVATE_KEY',
+  'ACCESS_CERTIFICATE_ORGANIZATION_NAME',
+  'ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER',
+  'ACCESS_CERTIFICATE_COUNTRY',
+  'ACCESS_CERTIFICATE_CPS_URI',
+  'ACCESS_CERTIFICATE_CONTACT_URI',
 ]
 
 // Variables checked only when the corresponding integration is enabled.
@@ -81,6 +94,10 @@ export function walletKeyFromLabel(label: string): string {
 
 function isInsecure(env: Record<string, unknown>, name: InsecureDefaultName): boolean {
   const value = env[name]
+  // One contact of any kind is enough (see `agent.ts`): the placeholder URI is used only when none is configured
+  if (name === 'ACCESS_CERTIFICATE_CONTACT_URI' && (value === undefined || value === '')) {
+    return !env.ACCESS_CERTIFICATE_CONTACT_EMAIL && !env.ACCESS_CERTIFICATE_CONTACT_PHONE
+  }
   if (value === undefined || value === '' || value === INSECURE_DEFAULTS[name]) return true
   // The key is consumed normalised (see `agent.ts`), so `0x`, upper case or a trailing newline is still the default
   if (name === 'INDY_BESU_ENDORSER_PRIVATE_KEY' && typeof value === 'string') {

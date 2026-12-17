@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator'
+import { IsBoolean, IsIn, IsInt, IsOptional, Max, Min } from 'class-validator'
 
 import {
   X509_CLIENT_ID_PREFIXES,
@@ -9,25 +9,14 @@ import {
 } from '../x509-signer.types'
 
 export class ProvisionX509SignerDto {
-  @ApiPropertyOptional({ enum: [...X509_CLIENT_ID_PREFIXES], default: 'x509_hash' })
+  @ApiPropertyOptional({
+    enum: [...X509_CLIENT_ID_PREFIXES],
+    default: 'x509_hash',
+    description: 'For x509_san_dns the certificate carries the public host of the service as its SAN dNSName.',
+  })
   @IsOptional()
   @IsIn(X509_CLIENT_ID_PREFIXES)
   public clientIdPrefix?: X509ClientIdPrefix
-
-  @ApiPropertyOptional({ description: 'Certificate subject/issuer common name.' })
-  @IsOptional()
-  @IsString()
-  public commonName?: string
-
-  @ApiPropertyOptional({ description: 'SAN dNSName; required for the x509_san_dns trust model.' })
-  @IsOptional()
-  @IsString()
-  public sanDnsName?: string
-
-  @ApiPropertyOptional({ default: true, description: 'Also create a did:jwk bound to the same key.' })
-  @IsOptional()
-  @IsBoolean()
-  public alsoCreateDid?: boolean
 
   @ApiPropertyOptional({ default: true, description: 'Mark as the default for its clientIdPrefix.' })
   @IsOptional()
@@ -38,8 +27,7 @@ export class ProvisionX509SignerDto {
     default: 365,
     minimum: 1,
     maximum: X509_SIGNER_MAX_VALIDITY_DAYS,
-    description:
-      'Certificate validity in whole days. Root-signed (x509_san_dns) leaves must also expire before the service root CA.',
+    description: 'Certificate validity in whole days. The certificate must also expire before the service root CA.',
   })
   @IsOptional()
   @IsInt()
@@ -60,15 +48,6 @@ export class X509SignerDto {
 
   @ApiProperty({ description: 'Base64 DER certificate — register this in the wallet request-signer trust set.' })
   public certificateBase64!: string
-
-  @ApiPropertyOptional({ description: 'did:jwk projection of the same key.' })
-  public did?: string
-
-  @ApiPropertyOptional({ description: 'Certificate subject/issuer common name.' })
-  public commonName?: string
-
-  @ApiPropertyOptional()
-  public sanDnsName?: string
 
   @ApiProperty()
   public isDefault!: boolean
@@ -92,9 +71,6 @@ export class X509SignerDto {
     dto.clientIdPrefix = identity.clientIdPrefix
     dto.fingerprint = identity.fingerprint
     dto.certificateBase64 = identity.certificateBase64
-    dto.did = identity.did
-    dto.commonName = identity.commonName
-    dto.sanDnsName = identity.sanDnsName
     dto.isDefault = identity.isDefault
     dto.createdAt = identity.createdAt
     dto.notAfter = identity.notAfter
@@ -108,7 +84,7 @@ export class X509SignerDto {
 
 export class X509RootCertificateDto {
   @ApiProperty({
-    description: 'Base64 DER root CA certificate — register as the wallet trust anchor for x509_san_dns.',
+    description: 'Base64 DER root CA certificate — the wallet trust anchor for every X.509 signer of the service.',
   })
   public certificateBase64!: string
 

@@ -34,6 +34,7 @@ const generateCertB64 = async (commonName: string): Promise<string> => {
 
 type Service = {
   ServiceInformation: {
+    ServiceName?: { value: string }[]
     ServiceTypeIdentifier?: string
     ServiceStatus?: string
     ServiceDigitalIdentity?: { X509Certificates?: { val: string }[] }
@@ -62,6 +63,7 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
   let iacaA: string
   let iacaB: string
   let sdJwtA: string
+  let sdJwtA2: string
   let partner: string
   let signingKey: Key
 
@@ -71,6 +73,7 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     iacaA = await generateCertB64('Tenant A IACA')
     iacaB = await generateCertB64('Tenant B IACA')
     sdJwtA = await generateCertB64('Tenant A SD-JWT issuer')
+    sdJwtA2 = await generateCertB64('Tenant A second SD-JWT issuer')
     partner = await generateCertB64('Partner Issuer CA')
   })
 
@@ -85,7 +88,7 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
         country: string
         docType: string
       }[]
-      sdJwtIssuers?: { tenantContextId: string; certificateBase64: string; domain: string }[]
+      sdJwtIssuers?: { tenantContextId: string; certificateBase64: string; issuerUrl: string }[]
       partnerCertificates?: string
       serviceRoot?: string | null
       pointers?: { location: string; signerCertificates: string[] }[]
@@ -117,7 +120,8 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     const managed: ManagedCertificateService = createMock<ManagedCertificateService>()
     vi.mocked(managed.ensureCertificate).mockResolvedValue({
       keyId: 'list-key',
-      chain: [{ toString: () => leafB64 }, { toString: () => rootB64 }],
+      chain: [{ toString: () => leafB64 }],
+      root: { toString: () => rootB64 },
       record: { id: 'signer-rec', content: {} },
     } as unknown as ManagedCertificate)
     const x509SignerService: X509SignerService = createMock<X509SignerService>()
@@ -128,7 +132,7 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     return { service, registries, findAllByQuery }
   }
 
-  test('eaa-providers: one entity per tenant (IACA + SD-JWT issuer), partners tagged as such, EU EAA service type throughout', async () => {
+  test('eaa-providers: one entity per tenant (IACA + SD-JWT issuers), partners tagged as such, EU EAA service type throughout', async () => {
     const { service } = build({
       iacas: [
         {
@@ -146,7 +150,10 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
           docType: 'eu.europa.ec.eudi.pid.1',
         },
       ],
-      sdJwtIssuers: [{ tenantContextId: 'tenant-a', certificateBase64: sdJwtA, domain: 'a.example' }],
+      sdJwtIssuers: [
+        { tenantContextId: 'tenant-a', certificateBase64: sdJwtA, issuerUrl: 'https://heka.example/oid4vci/issuer-1' },
+        { tenantContextId: 'tenant-a', certificateBase64: sdJwtA2, issuerUrl: 'https://heka.example/oid4vci/issuer-2' },
+      ],
       partnerCertificates: partner,
     })
     const jws = await service.getList('eaa-providers')
@@ -154,7 +161,7 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
 
     const header = JSON.parse(Buffer.from(h, 'base64url').toString('utf8'))
     expect(header).toMatchObject({ alg: 'ES256', typ: 'trustlist+jwt', kid: 'list-key' })
-    expect(header.x5c).toEqual([leafB64, rootB64]) // signer leaf → service root
+    expect(header.x5c).toEqual([leafB64]) // the signer leaf; the service root is the reader's pinned anchor
 
     const { LoTE } = decodePayload(jws)
     expect(LoTE.ListAndSchemeInformation).toMatchObject({
@@ -168,7 +175,12 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     const tenantA = LoTE.TrustedEntitiesList.find(
       (entity) => entity.TrustedEntityInformation.TEName[0].value === 'Tenant A',
     )
-    expect(tenantA?.TrustedEntityServices).toHaveLength(2)
+    // the IACA and one service per SD-JWT VC issuer of the tenant, named by the issuer URL
+    expect(tenantA?.TrustedEntityServices.map((entry) => entry.ServiceInformation.ServiceName?.[0].value)).toEqual([
+      'mdoc issuer CA (IACA)',
+      'SD-JWT VC issuer (https://heka.example/oid4vci/issuer-1)',
+      'SD-JWT VC issuer (https://heka.example/oid4vci/issuer-2)',
+    ])
     expect(tenantA?.TrustedEntityInformation.TEInformationURI?.[0].uriValue).toBe(
       'http://uri.etsi.org/19602/ListOfTrustedEntities/EAAProvider/DE',
     )
@@ -176,7 +188,7 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     expect(
       services.every((entry) => entry.ServiceInformation.ServiceTypeIdentifier === EU_LOTE_SERVICE_TYPE.eaaIssuance),
     ).toBe(true)
-    expect(new Set(certsOf(jws))).toEqual(new Set([iacaA, iacaB, sdJwtA, partner]))
+    expect(new Set(certsOf(jws))).toEqual(new Set([iacaA, iacaB, sdJwtA, sdJwtA2, partner]))
 
     const membership = (certificate: string) =>
       services.find(

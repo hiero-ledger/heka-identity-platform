@@ -1,8 +1,12 @@
-import { DidJwk, GenericRecord, JwkDidCreateOptions, Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
+import { randomBytes } from 'node:crypto'
+
+import { GenericRecord, getDomainFromUrl, Hasher, Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
 import { Inject, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common'
+import { createAccessCertificate } from '@owf/eudi-access-certificate'
 
 import { Agent, AGENT_TOKEN, TenantAgent } from 'common/agent'
 
+import { toPlainBytes } from './plain-bytes'
 import {
   ProvisionX509SignerOptions,
   X509ClientIdPrefix,
@@ -21,19 +25,28 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000
 
 type StoredSigner = Omit<X509Signer, 'id'>
 type StoredRootCa = { keyId: string; certificateBase64: string; createdAt: string }
+type ServiceRootCa = { certificate: X509Certificate; keyId: string; certificateBase64: string }
+
+/** A random certificate serial number of 16 octets, as hex. */
+function randomSerialNumber(): string {
+  const bytes = randomBytes(16)
+  // A serial number is a positive integer: the sign bit is cleared and the first octet kept non-zero
+  bytes[0] = Math.max(bytes[0] & 0x7f, 1)
+  return bytes.toString('hex')
+}
 
 /**
- * Provisions and loads per-tenant X.509 signers.
+ * Provisions and loads per-tenant X.509 request signers.
  *
- * A fresh P-256 key is projected into both a signing certificate and a did:jwk that
- * share one KMS keyId. Identities are persisted in the tenant agent's `genericRecords` (Askar,
- * per-tenant). `x509_hash` identities are **self-signed** leaves the wallet pins directly;
- * `x509_san_dns` leaves are issued under the service-wide root CA.
+ * A signer is a P-256 key in the tenant's KMS and a certificate for it, issued by the service-wide root CA
+ * and persisted in the tenant agent's `genericRecords` (Askar, per-tenant). The certificate is an
+ * ETSI TS 119 411-8 access certificate that names the operator's organisation, for `x509_hash` and
+ * `x509_san_dns` alike: a wallet pins the leaf, or trusts the service root.
  */
 @Injectable()
 export class X509SignerService {
   // The global (agency) agent holds the service-wide root CA key — a service-level Askar store,
-  // distinct from any tenant. Tenant `x509_san_dns` leaves are signed against it.
+  // distinct from any tenant. Every signer certificate is signed with it.
   public constructor(@Inject(AGENT_TOKEN) private readonly agent: Agent) {}
 
   public async provision(tenantAgent: TenantAgent, options: ProvisionX509SignerOptions = {}): Promise<X509Signer> {
@@ -50,43 +63,40 @@ export class X509SignerService {
     const clientIdPrefix: X509ClientIdPrefix = options.clientIdPrefix ?? 'x509_hash'
     const validityDays = options.validityDays ?? DEFAULT_VALIDITY_DAYS
 
-    const key = await tenantAgent.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
-    const publicJwk = Kms.PublicJwk.fromPublicJwk(key.publicJwk)
-
     const now = Date.now()
     const notBefore = new Date(now - CLOCK_SKEW_MS)
     const notAfter = new Date(now + validityDays * MS_PER_DAY)
 
-    const certificate = await this.createLeafCertificate({
-      tenantAgent,
-      clientIdPrefix,
-      subjectPublicKey: publicJwk,
-      options,
+    const rootCa = await this.ensureServiceRootCa()
+    // A leaf outliving its CA fails chain validation as soon as the root expires — refuse it up front.
+    const rootNotAfter = rootCa.certificate.data.notAfter
+    if (notAfter > rootNotAfter) {
+      throw new UnprocessableEntityException(
+        `validityDays exceeds the service root CA lifetime (the root expires ${rootNotAfter.toISOString()})`,
+      )
+    }
+
+    const key = await tenantAgent.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
+    const certificate = await this.issueAccessCertificate({
+      rootCa,
+      subjectPublicKey: key.publicJwk,
+      // A wallet compares an `x509_san_dns` client id with the host of the response URL, which Credo builds
+      // from the verifier module's base URL.
+      sanDnsName:
+        clientIdPrefix === 'x509_san_dns'
+          ? getDomainFromUrl(this.agent.agencyConfig.oidConfig.verificationEndpoint)
+          : undefined,
       notBefore,
       notAfter,
     })
     // The cert bytes don't carry the KMS key id; bind it to the TENANT key so Credo signs requests with it.
     certificate.keyId = key.keyId
 
-    let did: string | undefined
-    if (options.alsoCreateDid ?? true) {
-      const didResult = await tenantAgent.dids.create<JwkDidCreateOptions>({
-        method: 'jwk',
-        options: { keyId: key.keyId },
-      })
-      if (didResult.didState.state === 'finished') {
-        did = didResult.didState.did
-      }
-    }
-
     return this.persistSigner(tenantAgent, {
       certificate,
       keyId: key.keyId,
       clientIdPrefix,
-      did,
-      commonName: options.commonName,
-      sanDnsName: options.sanDnsName,
-      notAfter,
+      notAfter: certificate.data.notAfter,
       makeDefault: options.makeDefault,
     })
   }
@@ -96,23 +106,36 @@ export class X509SignerService {
    * parsed and its KMS keyId re-attached (`fromEncodedCertificate` does not restore it). Throws when
    * no matching identity has been provisioned — there is no silent provisioning. An explicit
    * `certificateId` must name one of the tenant's request-signing records: any other generic record
-   * (an IACA, a DSC, an SD-JWT issuer certificate) is "not found", never signed with.
+   * (an IACA, a DSC, an SD-JWT issuer certificate) is "not found", never signed with. A signer of the
+   * other clientIdPrefix and an expired certificate are refused: a wallet would reject either request.
    */
   public async loadSigningCertificate(
     tenantAgent: TenantAgent,
     { clientIdPrefix, certificateId }: { clientIdPrefix: X509ClientIdPrefix; certificateId?: string },
   ): Promise<X509Certificate> {
-    const content = certificateId
-      ? (await this.requireSignerRecord(tenantAgent, certificateId)).content
-      : ((await this.findDefaultRecord(tenantAgent, clientIdPrefix))?.content as unknown as StoredSigner | undefined)
+    const record = certificateId
+      ? (await this.requireSignerRecord(tenantAgent, certificateId)).record
+      : await this.findDefaultRecord(tenantAgent, clientIdPrefix)
 
-    if (!content) {
+    if (!record) {
       throw new UnprocessableEntityException(
         `No X.509 signer found for clientIdPrefix '${clientIdPrefix}'. Provision one first.`,
       )
     }
+    const content = record.content as unknown as StoredSigner
+    if (certificateId && content.clientIdPrefix !== clientIdPrefix) {
+      throw new UnprocessableEntityException(
+        `X.509 signer '${record.id}' is an ${content.clientIdPrefix} signer, but the request asks for clientIdPrefix '${clientIdPrefix}'`,
+      )
+    }
 
     const certificate = X509Certificate.fromEncodedCertificate(content.certificateBase64)
+    const { notAfter } = certificate.data
+    if (notAfter.getTime() <= Date.now()) {
+      throw new UnprocessableEntityException(
+        `The certificate of X.509 signer '${record.id}' expired on ${notAfter.toISOString()}. Rotate the signer or choose another one.`,
+      )
+    }
     certificate.keyId = content.keyId
     return certificate
   }
@@ -144,11 +167,10 @@ export class X509SignerService {
   }
 
   /**
-   * Rotate a signer: reissue a fresh key + certificate carrying the same clientIdPrefix,
-   * SAN, common name and did projection, inheriting the default flag, then retire the old record and
-   * its KMS key. Returns the new identity — for `x509_hash` its new fingerprint must be pushed to the
-   * wallet trust list in lockstep; for `x509_san_dns` the leaf re-chains to the same service root, so
-   * no wallet change is needed.
+   * Rotate a signer: reissue a fresh key + certificate with the same clientIdPrefix, inheriting the
+   * default flag, then retire the old record and its KMS key. Returns the new identity. The new leaf
+   * chains to the same service root, so a wallet that trusts the root needs no change; a wallet that
+   * pins the leaf (`x509_hash`) needs the new fingerprint.
    */
   public async rotate(
     tenantAgent: TenantAgent,
@@ -158,9 +180,6 @@ export class X509SignerService {
     const { record, content } = await this.requireSignerRecord(tenantAgent, id)
     const replacement = await this.provision(tenantAgent, {
       clientIdPrefix: content.clientIdPrefix,
-      commonName: content.commonName,
-      sanDnsName: content.sanDnsName,
-      alsoCreateDid: Boolean(content.did),
       makeDefault: content.isDefault,
       validityDays: options.validityDays,
     })
@@ -175,17 +194,9 @@ export class X509SignerService {
   }
 
   /**
-   * cert → did primitive: derive the did:jwk for a certificate's public key (the reverse of the
-   * provisioning projection). The DID is usable for signing only if its key lives in this KMS.
-   */
-  public didFromCertificate(certificate: X509Certificate): string {
-    return DidJwk.fromPublicJwk(certificate.publicJwk).did
-  }
-
-  /**
-   * The service-wide root CA certificate (base64 DER) + hex fingerprint — register this as the
-   * wallet's trust anchor for the x509_san_dns model. Returns null until the root is created (lazily,
-   * on the first x509_san_dns provision).
+   * The service-wide root CA certificate (base64 DER) + hex fingerprint — the wallet's trust anchor for
+   * every certificate the service issues under it. Returns null until the root is created (lazily, with
+   * the first certificate).
    */
   public async getServiceRootCertificate(): Promise<{ certificateBase64: string; fingerprint: string } | null> {
     const record = (await this.agent.genericRecords.findAllByQuery({ recordType: ROOT_CA_RECORD_TYPE }))[0]
@@ -200,28 +211,34 @@ export class X509SignerService {
 
   /**
    * Issue a certificate for `subjectPublicKey` signed by the service-wide root CA (global store) — a
-   * generic service leaf distinct from the request-signing x509_san_dns leaves. Used by
+   * generic service leaf distinct from the request-signing leaves. Used by
    * `ManagedCertificateService` for every service-root-signed identity (the scheme-trust-list signer and
    * the SD-JWT VC issuer), so a wallet that trusts the one long-lived service root can verify them.
    * Returns the leaf (keyId NOT attached — the caller owns the subject key) and the root cert
-   * (base64 DER) for assembling an x5chain.
+   * (base64 DER), the trust anchor of the leaf.
    */
   public async issueServiceRootSignedCertificate({
     subjectPublicKey,
     commonName,
     sanDnsName,
+    sanUri,
     validityDays = DEFAULT_VALIDITY_DAYS,
     keyUsages = [X509KeyUsage.DigitalSignature],
   }: {
     subjectPublicKey: Kms.PublicJwk
     commonName: string
-    /** Optional SAN dNSName — set for HAIP SD-JWT VC x5c issuer leaves (iss host must match it). */
     sanDnsName?: string
+    /** Optional SAN URI — set for SD-JWT VC x5c issuer leaves, whose credentials carry it as `iss`. */
+    sanUri?: string
     validityDays?: number
     keyUsages?: X509KeyUsage[]
   }): Promise<{ certificate: X509Certificate; rootCertificateBase64: string }> {
     const rootCa = await this.ensureServiceRootCa()
     const now = Date.now()
+    const subjectAlternativeNames = [
+      ...(sanDnsName ? [{ type: 'dns' as const, value: sanDnsName }] : []),
+      ...(sanUri ? [{ type: 'url' as const, value: sanUri }] : []),
+    ]
     const certificate = await this.agent.x509.createCertificate({
       authorityKey: rootCa.certificate.publicJwk, // signs with the root key (global/service store)
       subjectPublicKey, // the caller's key is the subject; its private key is not used to sign
@@ -231,7 +248,7 @@ export class X509SignerService {
       extensions: {
         keyUsage: { usages: keyUsages, markAsCritical: true },
         basicConstraints: { ca: false },
-        ...(sanDnsName ? { subjectAlternativeName: { name: [{ type: 'dns' as const, value: sanDnsName }] } } : {}),
+        ...(subjectAlternativeNames.length > 0 ? { subjectAlternativeName: { name: subjectAlternativeNames } } : {}),
         authorityKeyIdentifier: { include: true },
         subjectKeyIdentifier: { include: true },
       },
@@ -240,39 +257,46 @@ export class X509SignerService {
   }
 
   /**
-   * Build the leaf certificate for a new signer: an x509_san_dns leaf is issued under the service
-   * root; x509_hash is always a self-signed leaf.
+   * Issue the certificate of a request signer: an ETSI TS 119 411-8 access certificate (policy
+   * `NCP-l-eudiwrp`) for the operator's organisation, signed on the GLOBAL agent, where the root key lives.
+   * The tenant key is only the subject, so its private key never leaves the tenant store. No CRL
+   * distribution point is set: the service publishes no CRL, and a verifier would try to fetch it.
    */
-  private async createLeafCertificate({
-    tenantAgent,
-    clientIdPrefix,
+  private async issueAccessCertificate({
+    rootCa,
     subjectPublicKey,
-    options,
+    sanDnsName,
     notBefore,
     notAfter,
   }: {
-    tenantAgent: TenantAgent
-    clientIdPrefix: X509ClientIdPrefix
-    subjectPublicKey: Kms.PublicJwk
-    options: ProvisionX509SignerOptions
+    rootCa: ServiceRootCa
+    subjectPublicKey: Kms.KmsJwkPublic
+    sanDnsName?: string
     notBefore: Date
     notAfter: Date
   }): Promise<X509Certificate> {
-    if (clientIdPrefix === 'x509_san_dns') {
-      return this.issueRootSignedRequestSignerLeaf({ subjectPublicKey, options, notBefore, notAfter })
-    }
-
-    return tenantAgent.x509.createCertificate({
-      authorityKey: subjectPublicKey,
-      issuer: { commonName: options.commonName ?? 'Heka Verifier Request Signer' },
-      validity: { notBefore, notAfter },
-      extensions: {
-        keyUsage: { usages: [X509KeyUsage.DigitalSignature], markAsCritical: true },
-        ...(options.sanDnsName
-          ? { subjectAlternativeName: { name: [{ type: 'dns', value: options.sanDnsName }] } }
-          : {}),
+    const { certificate } = await createAccessCertificate({
+      policy: 'NCP-l-eudiwrp',
+      ...this.agent.agencyConfig.accessCertificate,
+      dnsNames: sanDnsName ? [sanDnsName] : undefined,
+      subjectPublicKey,
+      issuerCertificate: rootCa.certificateBase64,
+      serialNumber: randomSerialNumber(),
+      notBefore,
+      notAfter,
+      signatureAlgorithm: 'ES256',
+      // Gives the leaf a subject key identifier; the authority key identifier comes from the root's own
+      hasher: (data, algorithm) => toPlainBytes(Hasher.hash(new Uint8Array(data), algorithm)),
+      signer: async (tbsCertificate) => {
+        const { signature } = await this.agent.kms.sign({
+          keyId: rootCa.keyId,
+          algorithm: 'ES256',
+          data: tbsCertificate,
+        })
+        return toPlainBytes(signature)
       },
     })
+    return X509Certificate.fromRawCertificate(certificate.der)
   }
 
   /**
@@ -285,18 +309,12 @@ export class X509SignerService {
       certificate,
       keyId,
       clientIdPrefix,
-      did,
-      commonName,
-      sanDnsName,
       notAfter,
       makeDefault,
     }: {
       certificate: X509Certificate
       keyId: string
       clientIdPrefix: X509ClientIdPrefix
-      did?: string
-      commonName?: string
-      sanDnsName?: string
       notAfter: Date
       makeDefault?: boolean
     },
@@ -313,9 +331,6 @@ export class X509SignerService {
       keyId,
       certificateBase64: certificate.toString('base64'),
       fingerprint,
-      did,
-      commonName,
-      sanDnsName,
       isDefault,
       createdAt: new Date().toISOString(),
       notAfter: notAfter.toISOString(),
@@ -335,57 +350,11 @@ export class X509SignerService {
   }
 
   /**
-   * Issue a leaf signed by the service-wide root CA (x509_san_dns). Signed on the GLOBAL agent, where
-   * the root key lives; the tenant key is only the cert subject, so its private key never leaves the
-   * tenant store. Requires sanDnsName — the leaf SAN the wallet matches against the request origin.
-   */
-  private async issueRootSignedRequestSignerLeaf({
-    subjectPublicKey,
-    options,
-    notBefore,
-    notAfter,
-  }: {
-    subjectPublicKey: Kms.PublicJwk
-    options: ProvisionX509SignerOptions
-    notBefore: Date
-    notAfter: Date
-  }): Promise<X509Certificate> {
-    if (!options.sanDnsName) {
-      throw new UnprocessableEntityException('sanDnsName is required for the x509_san_dns trust model')
-    }
-    const rootCa = await this.ensureServiceRootCa()
-    // A leaf outliving its CA fails chain validation as soon as the root expires — refuse it up front.
-    const rootNotAfter = rootCa.certificate.data.notAfter
-    if (notAfter > rootNotAfter) {
-      throw new UnprocessableEntityException(
-        `validityDays exceeds the service root CA lifetime (the root expires ${rootNotAfter.toISOString()})`,
-      )
-    }
-    return this.agent.x509.createCertificate({
-      authorityKey: rootCa.certificate.publicJwk, // signs with the root key (global/service store)
-      subjectPublicKey, // the tenant key is the subject; its private key is not used to sign
-      issuer: { commonName: ROOT_CA_COMMON_NAME, organizationalUnit: 'Heka' },
-      subject: { commonName: options.commonName ?? options.sanDnsName },
-      validity: { notBefore, notAfter },
-      extensions: {
-        keyUsage: { usages: [X509KeyUsage.DigitalSignature], markAsCritical: true },
-        subjectAlternativeName: { name: [{ type: 'dns', value: options.sanDnsName }] },
-        authorityKeyIdentifier: { include: true },
-        subjectKeyIdentifier: { include: true },
-      },
-    })
-  }
-
-  /**
    * Find-or-create the single service-wide root CA (P-256, self-signed, long-lived) in the global
    * agent's store. NOTE: find-or-create is not atomic — concurrent first-time provisions could race
    * to create two roots; acceptable for an infrequent admin action.
    */
-  private async ensureServiceRootCa(): Promise<{
-    certificate: X509Certificate
-    keyId: string
-    certificateBase64: string
-  }> {
+  private async ensureServiceRootCa(): Promise<ServiceRootCa> {
     const existing = (await this.agent.genericRecords.findAllByQuery({ recordType: ROOT_CA_RECORD_TYPE }))[0]
     if (existing) {
       const content = existing.content as unknown as StoredRootCa
@@ -436,8 +405,7 @@ export class X509SignerService {
   /**
    * Delete a signer record and best-effort delete its KMS key. The record (the trust/listing
    * surface) is authoritative; a key-deletion failure must not block removal, so it is swallowed — the
-   * orphaned key signs nothing once its certificate record is gone. The did:jwk record is left behind
-   * intentionally (it becomes verify-only without the key).
+   * orphaned key signs nothing once its certificate record is gone.
    */
   private async deleteRecordAndKey(tenantAgent: TenantAgent, record: GenericRecord, keyId: string): Promise<void> {
     await tenantAgent.genericRecords.deleteById(record.id)

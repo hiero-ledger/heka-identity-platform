@@ -82,14 +82,11 @@ export const DcApiPresentation = ({
 
   const signerItems = useMemo<Array<SelectOption>>(() => {
     const signerOption = (signer: X509Signer): SelectOption => {
-      const label =
-        signer.commonName ??
-        signer.sanDnsName ??
-        `${signer.fingerprint.slice(0, 12)}…`;
+      // Every signer certificate names the same organisation: the fingerprint tells them apart
       const content =
         t('PresentationOptions.signer.x509', {
           prefix: signer.clientIdPrefix,
-          label,
+          label: `${signer.fingerprint.slice(0, 12)}…`,
         }) +
         (signer.isDefault ? ` ${t('PresentationOptions.signer.defaultTag')}` : '') +
         (signer.expired ? ` ${t('PresentationOptions.signer.expiredTag')}` : '');

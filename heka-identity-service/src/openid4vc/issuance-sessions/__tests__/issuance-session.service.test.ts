@@ -54,6 +54,7 @@ describe('OpenId4VcIssuanceSessionService', () => {
   let authInfo: AuthInfo
 
   const mockFindIssuanceSessionsByQuery = vi.fn()
+  const mockGetIssuerMetadata = vi.fn()
   const mockDeleteById = vi.fn()
 
   beforeEach(() => {
@@ -102,7 +103,10 @@ describe('OpenId4VcIssuanceSessionService', () => {
         resolve: vi.fn().mockImplementation((token: any) => {
           // Return different mocks depending on which class is being resolved
           if (token?.name === 'OpenId4VcIssuerService' || token?.prototype?.findIssuanceSessionsByQuery) {
-            return { findIssuanceSessionsByQuery: mockFindIssuanceSessionsByQuery }
+            return {
+              findIssuanceSessionsByQuery: mockFindIssuanceSessionsByQuery,
+              getIssuerMetadata: mockGetIssuerMetadata,
+            }
           }
           return { deleteById: mockDeleteById }
         }),
@@ -819,22 +823,24 @@ describe('OpenId4VcIssuanceSessionService', () => {
     })
 
     describe('x5c-mode SdJwtVc', () => {
+      const issuerUrl = 'https://heka.example/oid4vci/issuer-1'
+      const issuerRecord = issuerRecordStub({
+        issuerId: 'issuer-1',
+        credentialConfigurationsSupported: {
+          'cred-sd-1': { format: 'vc+sd-jwt', vct: 'https://example.com/vct' },
+        },
+      })
+
       beforeEach(() => {
-        vi.mocked(tenantAgent.openid4vc.issuer.getIssuerByIssuerId).mockResolvedValue(
-          issuerRecordStub({
-            issuerId: 'issuer-1',
-            credentialConfigurationsSupported: {
-              'cred-sd-1': { format: 'vc+sd-jwt', vct: 'https://example.com/vct' },
-            },
+        vi.mocked(tenantAgent.openid4vc.issuer.getIssuerByIssuerId).mockResolvedValue(issuerRecord)
+        mockGetIssuerMetadata.mockReset().mockResolvedValue({ credentialIssuer: { credential_issuer: issuerUrl } })
+        // The chain carries the leaf only: the service root is a trust anchor and stays out of every x5c
+        vi.mocked(sdJwtVcIssuerService.loadIssuerCertificateChain).mockImplementation((_agentContext, url) =>
+          Promise.resolve({
+            issuerUrl: url,
+            certificateChain: [{ publicJwk: { hasKeyId: true, keyId: 'leaf-key' }, toString: () => 'LEAF' }] as never,
           }),
         )
-        vi.mocked(sdJwtVcIssuerService.loadIssuerCertificateChain).mockResolvedValue({
-          issuerUrl: 'https://issuer.example',
-          certificateChain: [
-            { publicJwk: { hasKeyId: true, keyId: 'leaf-key' }, toString: () => 'LEAF' },
-            { publicJwk: {}, toString: () => 'ROOT' },
-          ] as never,
-        })
         vi.mocked(tokenStatusListService.reserveIndexes).mockResolvedValue({
           id: 'tsl-1',
           uri: 'https://example.com/token-status-lists/tsl-1',
@@ -862,13 +868,16 @@ describe('OpenId4VcIssuanceSessionService', () => {
         } as any)
 
         expect(tenantAgent.dids.resolve).not.toHaveBeenCalled()
+        // the certificate is that of the offering issuer: asked for by its credential issuer identifier
+        expect(mockGetIssuerMetadata).toHaveBeenCalledWith(tenantAgent.context, issuerRecord)
+        expect(sdJwtVcIssuerService.loadIssuerCertificateChain).toHaveBeenCalledWith(tenantAgent.context, issuerUrl)
         expect(tokenStatusListService.reserveIndexes).toHaveBeenCalledWith(
           tenantAgent.context,
           authInfo,
           {
-            issuer: 'https://issuer.example',
+            issuer: issuerUrl,
             keyId: 'leaf-key',
-            signer: { method: 'x5c', x5c: ['LEAF', 'ROOT'] },
+            signer: { method: 'x5c', x5c: ['LEAF'] },
           },
           1,
         )
@@ -879,7 +888,7 @@ describe('OpenId4VcIssuanceSessionService', () => {
               credentials: [
                 expect.objectContaining({
                   issuerMode: 'x5c',
-                  issuerSigner: { keyId: 'leaf-key', x5c: ['LEAF', 'ROOT'], issuer: 'https://issuer.example' },
+                  issuerSigner: { keyId: 'leaf-key', x5c: ['LEAF'], issuer: issuerUrl },
                   credentialStatus: {
                     type: 'token-status-list',
                     location: 'https://example.com/token-status-lists/tsl-1',
@@ -919,7 +928,7 @@ describe('OpenId4VcIssuanceSessionService', () => {
 
       test('rejects an issuer certificate without a signing key bound, before reserving an entry', async () => {
         vi.mocked(sdJwtVcIssuerService.loadIssuerCertificateChain).mockResolvedValue({
-          issuerUrl: 'https://issuer.example',
+          issuerUrl,
           certificateChain: [{ publicJwk: { hasKeyId: false }, toString: () => 'LEAF' }] as never,
         })
 

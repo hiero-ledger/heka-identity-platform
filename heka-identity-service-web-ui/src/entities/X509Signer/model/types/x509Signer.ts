@@ -8,9 +8,6 @@ export interface X509Signer {
   id: string;
   clientIdPrefix: X509ClientIdPrefix;
   fingerprint: string;
-  did?: string;
-  commonName?: string;
-  sanDnsName?: string;
   isDefault: boolean;
   expiresInDays: number;
   expired: boolean;

@@ -178,7 +178,7 @@ export class SchemeTrustListService {
       lote,
       keyId: signer.keyId,
       algorithm: 'ES256',
-      certificates: signer.chainBase64.map(toPemCertificate), // x5c: [signer leaf, service root]
+      certificates: signer.chainBase64.map(toPemCertificate), // x5c: the signer leaf, without the service root
       signer: async (data) => {
         const { signature } = await this.agent.kms.sign({
           keyId: signer.keyId,
@@ -200,7 +200,7 @@ export class SchemeTrustListService {
     return listId === 'eaa-providers' ? this.eaaProviderEntities() : this.wrpacProviderEntities()
   }
 
-  /** One entity per tenant (IACA and/or SD-JWT issuer certificate) + one per curated partner anchor. */
+  /** One entity per tenant (IACA and/or SD-JWT issuer certificates) + one per curated partner anchor. */
   private async eaaProviderEntities(): Promise<TrustedEntity[]> {
     const defaultCountry = this.agent.agencyConfig.mdocIssuerCountry
     const byTenant = new Map<string, TenantEntry>()
@@ -224,10 +224,10 @@ export class SchemeTrustListService {
       )
     }
     for (const issuer of await readSdJwtIssuerRegistry(this.agent)) {
-      const entry = tenantEntry(issuer.tenantContextId, issuer.domain, defaultCountry)
+      const entry = tenantEntry(issuer.tenantContextId, issuer.issuerUrl, defaultCountry)
       entry.services.push(
         this.service(
-          `SD-JWT VC issuer (${issuer.domain})`,
+          `SD-JWT VC issuer (${issuer.issuerUrl})`,
           EU_LOTE_SERVICE_TYPE.eaaIssuance,
           issuer.certificateBase64,
           {

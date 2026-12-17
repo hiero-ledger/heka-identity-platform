@@ -54,12 +54,21 @@ export class OpenId4VcVerificationSessionService {
     if (signer?.method === 'x5c') {
       // Sign with the tenant's X.509 signer: resolve the explicit certificateId,
       // else the tenant default for the prefix. Throws if none is provisioned (no silent provisioning).
-      const clientIdPrefix = signer.clientIdPrefix ?? 'x509_hash'
+      // A signer named by id is used with its own prefix unless the request names one
+      const clientIdPrefix =
+        signer.clientIdPrefix ??
+        (signer.certificateId
+          ? (await this.x509SignerService.get(tenantAgent, signer.certificateId)).clientIdPrefix
+          : 'x509_hash')
       const certificate = await this.x509SignerService.loadSigningCertificate(tenantAgent, {
         clientIdPrefix,
         certificateId: signer.certificateId,
       })
       requestSigner = { method: 'x5c', x5c: [certificate], clientIdPrefix }
+    } else if (signer?.method === 'none' && !isDcApi) {
+      throw new UnprocessableEntityException(
+        'requestSigner.method "none" (an unsigned request) is allowed only with the dc_api and dc_api.jwt response modes',
+      )
     } else if (isDcApi && !signer?.did) {
       requestSigner = { method: 'none' }
     } else {

@@ -65,10 +65,10 @@ export function buildCredentialMapperDependencies(moduleRef: ModuleRef): Credent
   return {
     getMdocIssuerCertificate: (agentContext) =>
       moduleRef.get<MdocIssuerCaService>(MDOC_ISSUER_CA_SERVICE, { strict: false }).loadCurrentDsc(agentContext),
-    getSdJwtVcIssuerCertificate: (agentContext) =>
+    getSdJwtVcIssuerCertificate: (agentContext, issuerUrl) =>
       moduleRef
         .get<SdJwtVcIssuerService>(SDJWT_VC_ISSUER_SERVICE, { strict: false })
-        .loadIssuerCertificateChain(agentContext),
+        .loadIssuerCertificateChain(agentContext, issuerUrl),
   }
 }
 

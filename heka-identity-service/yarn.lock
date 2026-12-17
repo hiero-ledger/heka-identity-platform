@@ -2240,6 +2240,16 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@owf/eudi-access-certificate@npm:0.8.0":
+  version: 0.8.0
+  resolution: "@owf/eudi-access-certificate@npm:0.8.0"
+  dependencies:
+    "@owf/identity-common": "npm:0.9.0"
+    "@owf/x509": "npm:0.9.0"
+  checksum: 10c0/a46788eaade571156507eebcbbc4ff489b29a1bd7f93880257fdbbaf58a8988e776cb1bc5b01c5b471a88151fa1f6f0bd1fe3ae39a9ac5af7ab63bef22742fd7
+  languageName: node
+  linkType: hard
+
 "@owf/eudi-lote@npm:0.3.2":
   version: 0.3.2
   resolution: "@owf/eudi-lote@npm:0.3.2"
@@ -2265,6 +2275,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@owf/identity-common@npm:0.9.0":
+  version: 0.9.0
+  resolution: "@owf/identity-common@npm:0.9.0"
+  dependencies:
+    zod: "npm:^4.6.7"
+  checksum: 10c0/e664c7fe9f22e3837ed75e9786c0076a94cd1846f5a70e80b7f6316bd63912b0a9a90629cdf2880629b72afc39d66bb2a8117ee880893b9ec2e0287e112a34fa
+  languageName: node
+  linkType: hard
+
 "@owf/mdoc@npm:0.8.1":
   version: 0.8.1
   resolution: "@owf/mdoc@npm:0.8.1"
@@ -2287,6 +2306,20 @@ __metadata:
     pako: "npm:^3.0.2"
     zod: "npm:^4.6.5"
   checksum: 10c0/4fcf84660a8f99002a69cab8aeefad1af9e21e0aa68a545211496b3786dff1e8340c9d2aaaf23f2ba7437313ea14a5c4142a26331eeb5c76acb085b6833b95af
+  languageName: node
+  linkType: hard
+
+"@owf/x509@npm:0.9.0":
+  version: 0.9.0
+  resolution: "@owf/x509@npm:0.9.0"
+  dependencies:
+    "@owf/identity-common": "npm:0.9.0"
+    "@peculiar/asn1-schema": "npm:^3.1.0"
+    "@peculiar/asn1-x509": "npm:^3.1.0"
+    "@peculiar/asn1-x509-qualified": "npm:^3.1.0"
+    "@peculiar/asn1-x509-qualified-etsi": "npm:^3.1.0"
+    asn1js: "npm:^4.1.0"
+  checksum: 10c0/f053be6f3b54f52e410b447bfc412990c49110a770485bcd7f32af79aba99801c8e3a129676c8217eddd2c406a515bb769f2433319c4f9c9d148afab438fb0dc
   languageName: node
   linkType: hard
 
@@ -2463,6 +2496,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@peculiar/asn1-schema@npm:^3.1.0":
+  version: 3.1.0
+  resolution: "@peculiar/asn1-schema@npm:3.1.0"
+  dependencies:
+    "@peculiar/utils": "npm:^4.1.0"
+  peerDependencies:
+    asn1js: ^4.0.0
+  checksum: 10c0/f02e82185fc7f035d4a83891b36e13cb8e4ccaec229c001a38ff9c6a4b6abd00a25966dc2de7d9dc93ef5e4ecbb9a2a644a7a6ff7f3f1d3ad1657fe9b947910b
+  languageName: node
+  linkType: hard
+
 "@peculiar/asn1-x509-attr@npm:^2.11.1":
   version: 2.11.1
   resolution: "@peculiar/asn1-x509-attr@npm:2.11.1"
@@ -2485,6 +2529,26 @@ __metadata:
     asn1js: "npm:^3.0.10"
     tslib: "npm:^2.8.1"
   checksum: 10c0/6f398192d31daa3e2399517175d374d125aa4cf04ba37cb96eaf3fa8407728a74556c9242664c8fe15fd6407a1eff88a8e8c3c50ee0af590308e65c037fd4258
+  languageName: node
+  linkType: hard
+
+"@peculiar/asn1-x509-qualified-etsi@npm:^3.1.0":
+  version: 3.1.0
+  resolution: "@peculiar/asn1-x509-qualified-etsi@npm:3.1.0"
+  peerDependencies:
+    "@peculiar/asn1-schema": ^3.1.0
+  checksum: 10c0/3dcf4b49130fe34193e3440a6118a920e8ad3e0b49a060d38de6f59d096a192551ab6214f0394eb9d887273cf3e765133d7733b1cd043f4a8776d97a75588c15
+  languageName: node
+  linkType: hard
+
+"@peculiar/asn1-x509-qualified@npm:^3.1.0":
+  version: 3.1.0
+  resolution: "@peculiar/asn1-x509-qualified@npm:3.1.0"
+  dependencies:
+    "@peculiar/asn1-x509": "npm:^3.1.0"
+  peerDependencies:
+    "@peculiar/asn1-schema": ^3.1.0
+  checksum: 10c0/13304c72c596d86fc52dd8e279665d077ee9b04372381cea4026134bb5dc6c388cef375801ae2ac4ad2cad752ab4b9331585a270c99ab93811781403063b5b3c
   languageName: node
   linkType: hard
 
@@ -2512,6 +2576,18 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@peculiar/asn1-x509@npm:^3.1.0":
+  version: 3.1.0
+  resolution: "@peculiar/asn1-x509@npm:3.1.0"
+  dependencies:
+    "@peculiar/utils": "npm:^4.1.0"
+  peerDependencies:
+    "@peculiar/asn1-schema": ^3.1.0
+    asn1js: ^4.0.0
+  checksum: 10c0/0715ec4ddd19398611f13370e78616e14a1a6d2e2aa7e7791d991fa1fd5ac30025b95fcf17084eed87651bb336c47554b9a77ee4be78572fd1f4074c68719c83
+  languageName: node
+  linkType: hard
+
 "@peculiar/json-schema@npm:^1.1.12":
   version: 1.1.12
   resolution: "@peculiar/json-schema@npm:1.1.12"
@@ -2527,6 +2603,13 @@ __metadata:
   dependencies:
     tslib: "npm:^2.8.1"
   checksum: 10c0/e111a51c83334d6ff3c96b993ed0d718210620f3ad176853a4bf229f1cf4cd14e9388075318351b188862d34d2192d80f206f6bea53aa1459df3ec638cbcdbd5
+  languageName: node
+  linkType: hard
+
+"@peculiar/utils@npm:^4.1.0":
+  version: 4.1.1
+  resolution: "@peculiar/utils@npm:4.1.1"
+  checksum: 10c0/b7425c4b09845c9ca0101db261ad8b19b7ebe598d54bee9e10ee4f36e3a005fd55f01cef48d18aa88fe7868bd1eab95fa18449dc89a835c4210434f274c172cc
   languageName: node
   linkType: hard
 
@@ -4007,6 +4090,15 @@ __metadata:
     pvutils: "npm:^1.2.0"
     tslib: "npm:^2.8.1"
   checksum: 10c0/099916f13b6b696570b73dfd92902dac1d891af8bf8004af388d090d14933a07146bd986c7a0e9bfb3c903eaedaedab807b779048814f304945fc525562d9805
+  languageName: node
+  linkType: hard
+
+"asn1js@npm:^4.1.0":
+  version: 4.1.0
+  resolution: "asn1js@npm:4.1.0"
+  dependencies:
+    "@peculiar/utils": "npm:^4.1.0"
+  checksum: 10c0/4189330ecb9c60082f37b7def309add6e3dea3444d55366594f0cf45307d6537d00225761b175f026f9bfb480f60c7c4b4171b788cdfee7b3153017dbd490651
   languageName: node
   linkType: hard
 
@@ -6138,6 +6230,7 @@ __metadata:
     "@nestjs/websockets": "npm:11.1.24"
     "@openwallet-foundation/askar-nodejs": "npm:0.6.0"
     "@openwallet-foundation/askar-shared": "npm:0.6.0"
+    "@owf/eudi-access-certificate": "npm:0.8.0"
     "@owf/eudi-lote": "npm:0.3.2"
     "@owf/token-status-list": "npm:0.4.2"
     "@peculiar/asn1-schema": "npm:2.11.1"
@@ -9992,7 +10085,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"zod@npm:4.6.7, zod@npm:^4.4.3, zod@npm:^4.6.5":
+"zod@npm:4.6.7, zod@npm:^4.4.3, zod@npm:^4.6.5, zod@npm:^4.6.7":
   version: 4.6.7
   resolution: "zod@npm:4.6.7"
   checksum: 10c0/4ce2eb14034317b7254e347ca37b5ad591cf8333147030cf05b9b5d31692d45073f7f2747aa50cf8c6b29012194d2b22978cecc89969cf34a0d18e89d0ee7d7b

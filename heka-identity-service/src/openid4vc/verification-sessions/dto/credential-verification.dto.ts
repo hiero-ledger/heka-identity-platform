@@ -9,8 +9,10 @@ import {
   IsOptional,
   IsString,
   Matches,
+  registerDecorator,
   ValidateIf,
   ValidateNested,
+  ValidationArguments,
 } from 'class-validator'
 
 import { X509_CLIENT_ID_PREFIXES, X509ClientIdPrefix } from 'x509-signing/x509-signer.types'
@@ -25,18 +27,34 @@ export enum VerificationSessionVersion {
   V1Draft24 = 'v1.draft24',
 }
 
+/** `none` asks for an unsigned request, so a signing `did` beside it is a contradiction, not a fallback. */
+function IsNotNoneWithDid() {
+  return (object: object, propertyName: string) =>
+    registerDecorator({
+      name: 'isNotNoneWithDid',
+      target: object.constructor,
+      propertyName,
+      options: { message: 'method "none" asks for an unsigned request and cannot be combined with a did' },
+      validator: {
+        validate: (method: unknown, { object: signer }: ValidationArguments) =>
+          method !== 'none' || (signer as RequestSignerDto).did == null,
+      },
+    })
+}
+
 /**
  * How the OpenID4VP authorization request is signed.
  * - `did`  — sign with `did` (the default).
  * - `x5c`  — sign with the tenant's X.509 signer (`clientIdPrefix` / `certificateId`).
- * - `none` — unsigned (the DC API `web-origin` fallback).
+ * - `none` — unsigned: only with the DC API response modes, and without a `did`.
  */
 export class RequestSignerDto {
   @ApiProperty({ enum: ['did', 'x5c', 'none'] })
   @IsIn(['did', 'x5c', 'none'])
+  @IsNotNoneWithDid()
   public method!: 'did' | 'x5c' | 'none'
 
-  @ApiPropertyOptional({ description: 'Signing DID. Required when method is "did".' })
+  @ApiPropertyOptional({ description: 'Signing DID. Required when method is "did"; not allowed with "none".' })
   @ValidateIf((o: RequestSignerDto) => o.method === 'did')
   @IsString()
   @IsNotEmpty()

@@ -260,6 +260,8 @@ At startup the service checks whether any of these is unset, empty, or still equ
 
 Real deployments should set `NODE_ENV=production` explicitly: an unset `NODE_ENV` is treated as local development and only produces the warning.
 
+The same check covers the organisation named in [X.509 request-signing certificates](#x509-request-signing-and-sd-jwt-vc-issuer-certificates), whose defaults are placeholders rather than credentials: `ACCESS_CERTIFICATE_ORGANIZATION_NAME`, `ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER`, `ACCESS_CERTIFICATE_COUNTRY`, `ACCESS_CERTIFICATE_CPS_URI`, and `ACCESS_CERTIFICATE_CONTACT_URI` unless an e-mail or phone contact is set.
+
 ### HTTP server (Express)
 
 | Variable               | Default                                                           | Description                                                                                          |
@@ -546,11 +548,22 @@ Each tenant provisions its own mdoc issuer PKI through `POST /mdoc-issuers`: a s
 
 ### X.509 request signing and SD-JWT VC issuer certificates
 
-Tenants provision X.509 request-signing identities through `POST /x509/signers` (OpenID4VP `x509_hash` / `x509_san_dns` client id schemes) and, for HAIP-style SD-JWT VC issuance, receive an issuer certificate under the service-wide root CA. Certificate validity requested through the API is bounded (1 day up to 10 years, and never beyond the root CA's own lifetime for root-signed leaves).
+Tenants provision X.509 request-signing identities through `POST /x509/signers` (OpenID4VP `x509_hash` / `x509_san_dns` client id schemes). Every signer certificate is issued by the service-wide root CA as an ETSI TS 119 411-8 access certificate (policy `NCP-l-eudiwrp`) that names the operator's organisation, configured below; for `x509_san_dns` it also carries the host of `AGENT_OID4VCI_ENDPOINT` as SAN dNSName. A wallet pins the signer's certificate or trusts the root CA (`GET /x509/signers/root-certificate`). Certificate validity requested through the API is bounded (1 day up to 10 years, and never beyond the root CA's own lifetime).
 
-| Variable                  | Default   | Description                                                                                                                                                                                                    |
-| ------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SD_JWT_VC_ISSUER_DOMAIN` | _(unset)_ | FQDN of the HAIP SD-JWT VC issuer: the per-tenant issuer certificate carries it as a dNSName SAN and the credential `iss` is `https://<domain>`. Required only for credential offers with `issuerMode: "x5c"`. |
+For HAIP-style SD-JWT VC issuance (`issuerMode: "x5c"`) every OpenID4VCI issuer receives an issuer certificate under the same root CA, with its credential issuer identifier as SAN URI. This needs no configuration.
+
+| Variable                                     | Default                                                     | Description                                                                                                                                                                     |
+| -------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACCESS_CERTIFICATE_ORGANIZATION_NAME`       | `Example Organization (placeholder)`                        | Legal name of the operator (`O`).                                                                                                                                               |
+| `ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER` | `NTRXX-PLACEHOLDER`                                         | The operator's `organizationIdentifier`: a semantic identifier per ETSI EN 319 412-1 clause 5.1.4, such as `VATDE-123456789`, `NTRDE-HRB12345` or `LEIXG-529900T8BM49AURSDO55`. |
+| `ACCESS_CERTIFICATE_COUNTRY`                 | `XX`                                                        | ISO 3166-1 alpha-2 country code of the operator (`C`), in upper case.                                                                                                           |
+| `ACCESS_CERTIFICATE_COMMON_NAME`             | the organisation name                                       | Trade or service name that users recognise (`CN`).                                                                                                                              |
+| `ACCESS_CERTIFICATE_CPS_URI`                 | `https://placeholder.invalid/cps`                           | URL of the certification practice statement the certificates refer to.                                                                                                          |
+| `ACCESS_CERTIFICATE_CONTACT_URI`             | `https://placeholder.invalid/support`, if no contact is set | Support website of the operator. One contact of the three is enough.                                                                                                            |
+| `ACCESS_CERTIFICATE_CONTACT_EMAIL`           | _(unset)_                                                   | Support e-mail address of the operator.                                                                                                                                         |
+| `ACCESS_CERTIFICATE_CONTACT_PHONE`           | _(unset)_                                                   | Support phone number in international form, digits only, such as `+4930000000`.                                                                                                 |
+
+The placeholders are for local development: the [startup check](#security-sensitive-variables) refuses them in production. A value of the wrong form stops the service at startup.
 
 ### Trust lists and verifier trust anchors
 

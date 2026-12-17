@@ -1,10 +1,26 @@
-import { DidJwk, Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
+import { Kms, X509Certificate, X509KeyUsage } from '@credo-ts/core'
 import { createMock } from '@golevelup/ts-vitest'
 import { NotFoundException, UnprocessableEntityException } from '@nestjs/common'
+import { createAccessCertificate } from '@owf/eudi-access-certificate'
 
 import { Agent, TenantAgent } from 'common/agent'
 
 import { X509SignerService } from '../x509-signer.service'
+
+// The certificates themselves are covered with real keys in `x509-certificates.test.ts`; here the package is
+// replaced, to look at what the service asks of it and at the signer records.
+vi.mock('@owf/eudi-access-certificate', () => ({ createAccessCertificate: vi.fn() }))
+
+const accessCertificate = {
+  subject: {
+    commonName: 'Example Verifier',
+    organizationName: 'Example Operator GmbH',
+    organizationIdentifier: 'NTRDE-HRB123456',
+    countryName: 'DE',
+  },
+  cpsUri: 'https://operator.example/cps',
+  contact: { uris: ['https://operator.example/support'], emails: [], phoneNumbers: [] },
+}
 
 describe('X509SignerService', () => {
   let service: X509SignerService
@@ -23,6 +39,7 @@ describe('X509SignerService', () => {
   const mockGlobalSave = vi.fn()
   const mockGlobalCreateKey = vi.fn()
   const mockGlobalCreateCertificate = vi.fn()
+  const mockGlobalSign = vi.fn()
 
   let globalAgent: Agent
 
@@ -39,9 +56,13 @@ describe('X509SignerService', () => {
 
     globalAgent = createMock<Agent>({
       genericRecords: { findAllByQuery: mockGlobalFindAllByQuery, save: mockGlobalSave },
-      kms: { createKey: mockGlobalCreateKey },
+      kms: { createKey: mockGlobalCreateKey, sign: mockGlobalSign },
       x509: { createCertificate: mockGlobalCreateCertificate },
       context: {},
+      agencyConfig: {
+        accessCertificate,
+        oidConfig: { verificationEndpoint: 'https://verifier.example.com:8443/oid4vp' },
+      },
     })
     service = new X509SignerService(globalAgent)
 
@@ -65,30 +86,40 @@ describe('X509SignerService', () => {
   })
 
   describe('provision', () => {
+    const tenantPublicJwk = { kty: 'EC', crv: 'P-256', kid: 'kms-1' }
+    let leaf: ReturnType<typeof buildCert>
+
+    /** The options of the only `createAccessCertificate` call. */
+    const accessCertificateOptions = () => vi.mocked(createAccessCertificate).mock.calls[0][0]
+
     beforeEach(() => {
-      // Stub PublicJwk wrapping so we don't need a fully-valid EC JWK in the mock.
-      vi.spyOn(Kms.PublicJwk, 'fromPublicJwk').mockReturnValue({})
-      mockCreateKey.mockResolvedValue({ keyId: 'kms-1', publicJwk: { kty: 'EC', crv: 'P-256', kid: 'kms-1' } })
-      mockDidsCreate.mockResolvedValue({ didState: { state: 'finished', did: 'did:jwk:abc' } })
+      mockCreateKey.mockResolvedValue({ keyId: 'kms-1', publicJwk: tenantPublicJwk })
       mockFindAllByQuery.mockResolvedValue([]) // no existing default
       mockSave.mockImplementation(({ content }) => ({ id: 'rec-1', content }))
+      // The service root exists (it expires 2036-01-01)
+      mockGlobalFindAllByQuery.mockResolvedValue([{ content: { keyId: 'root-key', certificateBase64: 'ROOTB64' } }])
+      vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockReturnValue(buildCert() as never)
+      leaf = buildCert()
+      vi.mocked(createAccessCertificate).mockResolvedValue({ certificate: { der: new Uint8Array([1, 2, 3]) } } as never)
+      vi.spyOn(X509Certificate, 'fromRawCertificate').mockReturnValue(leaf as never)
     })
 
-    test('mints a P-256 key, a self-signed DigitalSignature cert and a did:jwk, then persists it', async () => {
-      const cert = buildCert()
-      mockCreateCertificate.mockResolvedValue(cert)
-
+    test('mints a P-256 key in the tenant store and an access certificate under the service root, then persists it', async () => {
       const identity = await service.provision(tenantAgent, { clientIdPrefix: 'x509_hash' })
 
       expect(mockCreateKey).toHaveBeenCalledWith({ type: { kty: 'EC', crv: 'P-256' } })
+      expect(mockCreateCertificate).not.toHaveBeenCalled() // nothing is self-signed in the tenant store
+      expect(mockDidsCreate).not.toHaveBeenCalled() // a signer is a key and a certificate, not a DID
 
-      const certOpts = mockCreateCertificate.mock.calls[0][0]
-      expect(certOpts.subjectPublicKey).toBeUndefined() // self-signed
-      expect(certOpts.extensions.keyUsage).toEqual({ usages: [X509KeyUsage.DigitalSignature], markAsCritical: true })
-      expect(certOpts.extensions.subjectAlternativeName).toBeUndefined()
-
-      expect(cert.keyId).toBe('kms-1') // signing linkage bound onto the cert
-      expect(mockDidsCreate).toHaveBeenCalledWith({ method: 'jwk', options: { keyId: 'kms-1' } })
+      expect(accessCertificateOptions()).toMatchObject({
+        policy: 'NCP-l-eudiwrp',
+        ...accessCertificate, // the operator's organisation, not the tenant or the caller
+        subjectPublicKey: tenantPublicJwk,
+        issuerCertificate: 'ROOTB64',
+        signatureAlgorithm: 'ES256',
+      })
+      expect(X509Certificate.fromRawCertificate).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]))
+      expect(leaf.keyId).toBe('kms-1') // signing linkage bound onto the cert
 
       const saveArg = mockSave.mock.calls[0][0]
       expect(saveArg.tags).toMatchObject({
@@ -96,15 +127,53 @@ describe('X509SignerService', () => {
         clientIdPrefix: 'x509_hash',
         isDefault: 'true',
       })
-      expect(saveArg.content).toMatchObject({
+      expect(saveArg.content).toEqual({
+        purpose: 'request-signing',
+        clientIdPrefix: 'x509_hash',
         keyId: 'kms-1',
         certificateBase64: 'BASE64_CERT',
         fingerprint: 'abcd1234',
-        did: 'did:jwk:abc',
         isDefault: true,
+        createdAt: expect.any(String),
+        notAfter: '2036-01-01T00:00:00.000Z',
       })
 
-      expect(identity).toMatchObject({ id: 'rec-1', clientIdPrefix: 'x509_hash', keyId: 'kms-1', did: 'did:jwk:abc' })
+      expect(identity).toMatchObject({ id: 'rec-1', clientIdPrefix: 'x509_hash', keyId: 'kms-1' })
+    })
+
+    test('defaults to x509_hash, without a SAN dNSName', async () => {
+      const identity = await service.provision(tenantAgent)
+
+      expect(identity.clientIdPrefix).toBe('x509_hash')
+      expect(accessCertificateOptions().dnsNames).toBeUndefined()
+    })
+
+    test('x509_san_dns: the SAN dNSName is the host of the verifier base URL', async () => {
+      const identity = await service.provision(tenantAgent, { clientIdPrefix: 'x509_san_dns' })
+
+      expect(identity.clientIdPrefix).toBe('x509_san_dns')
+      expect(accessCertificateOptions().dnsNames).toEqual(['verifier.example.com'])
+    })
+
+    test('asks for no CRL distribution point and leaves the signature encoding at its default', async () => {
+      await service.provision(tenantAgent)
+
+      expect(accessCertificateOptions()).not.toHaveProperty('crlDistributionPoints')
+      expect(accessCertificateOptions()).not.toHaveProperty('signatureEncoding')
+    })
+
+    test('signs with the root key in the root agent, and hands the package a plain copy of a pooled Buffer', async () => {
+      const signature = Buffer.from('raw r||s signature')
+      mockGlobalSign.mockResolvedValue({ signature })
+      await service.provision(tenantAgent)
+
+      const tbsCertificate = new Uint8Array([4, 5, 6])
+      const signed = await accessCertificateOptions().signer(tbsCertificate)
+
+      expect(mockGlobalSign).toHaveBeenCalledWith({ keyId: 'root-key', algorithm: 'ES256', data: tbsCertificate })
+      expect(Buffer.isBuffer(signed)).toBe(false)
+      expect(signed.buffer.byteLength).toBe(signature.length)
+      expect(Buffer.from(signed).equals(signature)).toBe(true)
     })
 
     test.each([0, -7, 1.5, 365 * 10 + 1])('rejects validityDays %p before creating a key', async (validityDays) => {
@@ -112,24 +181,56 @@ describe('X509SignerService', () => {
       expect(mockCreateKey).not.toHaveBeenCalled()
     })
 
-    test('skips did creation when alsoCreateDid is false', async () => {
-      mockCreateCertificate.mockResolvedValue(buildCert())
-
-      const identity = await service.provision(tenantAgent, { alsoCreateDid: false })
-
-      expect(mockDidsCreate).not.toHaveBeenCalled()
-      expect(identity.did).toBeUndefined()
-    })
+    test.each(['x509_hash', 'x509_san_dns'] as const)(
+      'refuses an %s certificate that would outlive the service root CA, before creating a key',
+      async (clientIdPrefix) => {
+        // the (mock) root expires 2036-01-01; ten years from now is later than that
+        await expect(service.provision(tenantAgent, { clientIdPrefix, validityDays: 365 * 10 })).rejects.toThrow(
+          /exceeds the service root CA lifetime/,
+        )
+        expect(mockCreateKey).not.toHaveBeenCalled()
+        expect(createAccessCertificate).not.toHaveBeenCalled()
+        expect(mockSave).not.toHaveBeenCalled()
+      },
+    )
 
     test('clears an existing default when provisioning a new default', async () => {
       const existing = { id: 'rec-old', content: { isDefault: true }, setTag: vi.fn() }
       mockFindAllByQuery.mockResolvedValue([existing])
-      mockCreateCertificate.mockResolvedValue(buildCert())
 
       await service.provision(tenantAgent, { clientIdPrefix: 'x509_hash', makeDefault: true })
 
       expect(existing.setTag).toHaveBeenCalledWith('isDefault', 'false')
       expect(mockUpdate).toHaveBeenCalledWith(existing)
+    })
+
+    test('creates the service root with the first signer and reuses it afterwards', async () => {
+      mockGlobalFindAllByQuery.mockResolvedValue([])
+      // Stub PublicJwk wrapping so we don't need a fully-valid EC JWK in the mock.
+      vi.spyOn(Kms.PublicJwk, 'fromPublicJwk').mockReturnValue({})
+      mockGlobalCreateKey.mockResolvedValue({ keyId: 'root-key', publicJwk: { kty: 'EC', crv: 'P-256' } })
+      const root = buildCert()
+      root.toString.mockReturnValue('NEWROOTB64')
+      mockGlobalCreateCertificate.mockResolvedValue(root)
+      mockGlobalSave.mockResolvedValue({ id: 'root-rec' })
+
+      await service.provision(tenantAgent)
+
+      expect(mockGlobalCreateCertificate).toHaveBeenCalledTimes(1)
+      const rootOptions = mockGlobalCreateCertificate.mock.calls[0][0]
+      expect(rootOptions.extensions.keyUsage).toEqual({
+        usages: [X509KeyUsage.KeyCertSign, X509KeyUsage.CrlSign],
+        markAsCritical: true,
+      })
+      expect(rootOptions.extensions.basicConstraints).toMatchObject({ ca: true })
+      expect(accessCertificateOptions().issuerCertificate).toBe('NEWROOTB64')
+
+      // the root is found from now on: no second key, no second root certificate
+      mockGlobalFindAllByQuery.mockResolvedValue([{ content: { keyId: 'root-key', certificateBase64: 'NEWROOTB64' } }])
+      await service.provision(tenantAgent)
+
+      expect(mockGlobalCreateKey).toHaveBeenCalledTimes(1)
+      expect(mockGlobalCreateCertificate).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -143,7 +244,7 @@ describe('X509SignerService', () => {
     })
 
     test('loads the default identity and re-attaches the keyId', async () => {
-      const parsed = { keyId: undefined as string | undefined }
+      const parsed = { keyId: undefined as string | undefined, data: { notAfter: new Date('2036-01-01T00:00:00Z') } }
       const spy = vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockReturnValue(parsed as never)
       mockFindAllByQuery.mockResolvedValue([{ id: 'rec-1', content: { certificateBase64: 'B64', keyId: 'kms-1' } }])
 
@@ -154,11 +255,11 @@ describe('X509SignerService', () => {
     })
 
     test('loads a specific identity by certificateId', async () => {
-      const parsed = { keyId: undefined as string | undefined }
+      const parsed = { keyId: undefined as string | undefined, data: { notAfter: new Date('2036-01-01T00:00:00Z') } }
       const spy = vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockReturnValue(parsed as never)
       mockFindById.mockResolvedValue({
         id: 'rec-9',
-        content: { certificateBase64: 'B9', keyId: 'kms-9', purpose: 'request-signing' },
+        content: { certificateBase64: 'B9', keyId: 'kms-9', purpose: 'request-signing', clientIdPrefix: 'x509_hash' },
       })
 
       const cert = await service.loadSigningCertificate(tenantAgent, {
@@ -182,94 +283,6 @@ describe('X509SignerService', () => {
         service.loadSigningCertificate(tenantAgent, { clientIdPrefix: 'x509_san_dns', certificateId: 'iaca-rec' }),
       ).rejects.toThrow(NotFoundException)
       expect(spy).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('didFromCertificate', () => {
-    test('derives a did:jwk from the certificate public key', () => {
-      const spy = vi.spyOn(DidJwk, 'fromPublicJwk').mockReturnValue({ did: 'did:jwk:xyz' } as never)
-      const certificate = { publicJwk: { marker: true } } as never
-
-      expect(service.didFromCertificate(certificate)).toBe('did:jwk:xyz')
-      expect(spy).toHaveBeenCalledWith({ marker: true })
-    })
-  })
-
-  describe('provision (x509_san_dns — CA-issued)', () => {
-    beforeEach(() => {
-      vi.spyOn(Kms.PublicJwk, 'fromPublicJwk').mockReturnValue({})
-      mockCreateKey.mockResolvedValue({
-        keyId: 'tenant-key',
-        publicJwk: { kty: 'EC', crv: 'P-256', kid: 'tenant-key' },
-      })
-      mockDidsCreate.mockResolvedValue({ didState: { state: 'finished', did: 'did:jwk:leaf' } })
-      mockFindAllByQuery.mockResolvedValue([]) // tenant default lookup
-      mockSave.mockImplementation(({ content }) => ({ id: 'rec-1', content }))
-      // global agent: no existing root → create one, then issue the leaf
-      mockGlobalFindAllByQuery.mockResolvedValue([])
-      mockGlobalCreateKey.mockResolvedValue({
-        keyId: 'root-key',
-        publicJwk: { kty: 'EC', crv: 'P-256', kid: 'root-key' },
-      })
-      mockGlobalCreateCertificate.mockResolvedValueOnce(buildCert()).mockResolvedValueOnce(buildCert())
-      mockGlobalSave.mockResolvedValue({ id: 'root-rec' })
-    })
-
-    test('issues a CA-signed leaf under the service root (signed on the global agent, not self-signed)', async () => {
-      const identity = await service.provision(tenantAgent, {
-        clientIdPrefix: 'x509_san_dns',
-        sanDnsName: 'verifier.example.com',
-      })
-
-      // The leaf is NOT self-signed via the tenant agent.
-      expect(mockCreateCertificate).not.toHaveBeenCalled()
-      // Root CA + leaf are both created on the global agent.
-      expect(mockGlobalCreateCertificate).toHaveBeenCalledTimes(2)
-      const leafOpts = mockGlobalCreateCertificate.mock.calls[1][0]
-      expect(leafOpts.subjectPublicKey).toBeDefined()
-      expect(leafOpts.extensions.subjectAlternativeName).toEqual({
-        name: [{ type: 'dns', value: 'verifier.example.com' }],
-      })
-      expect(leafOpts.extensions.keyUsage).toEqual({ usages: [X509KeyUsage.DigitalSignature], markAsCritical: true })
-      // Persisted as an x509_san_dns identity bound to the tenant key.
-      expect(mockSave.mock.calls[0][0].content).toMatchObject({
-        clientIdPrefix: 'x509_san_dns',
-        keyId: 'tenant-key',
-        sanDnsName: 'verifier.example.com',
-      })
-      expect(identity.clientIdPrefix).toBe('x509_san_dns')
-    })
-
-    test('refuses a root-signed leaf that would outlive the service root CA', async () => {
-      // the (mock) root expires 2036-01-01; ten years from now is later than that
-      await expect(
-        service.provision(tenantAgent, {
-          clientIdPrefix: 'x509_san_dns',
-          sanDnsName: 'verifier.example.com',
-          validityDays: 365 * 10,
-        }),
-      ).rejects.toThrow(/exceeds the service root CA lifetime/)
-      // the root was created, but no leaf was issued and nothing persisted for the tenant
-      expect(mockGlobalCreateCertificate).toHaveBeenCalledTimes(1)
-      expect(mockSave).not.toHaveBeenCalled()
-    })
-
-    test('reuses an existing root CA instead of creating a second one', async () => {
-      mockGlobalFindAllByQuery.mockResolvedValue([{ content: { keyId: 'root-key', certificateBase64: 'ROOTB64' } }])
-      const fromEncoded = vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockReturnValue(buildCert() as never)
-      mockGlobalCreateCertificate.mockReset().mockResolvedValueOnce(buildCert()) // only the leaf
-
-      await service.provision(tenantAgent, { clientIdPrefix: 'x509_san_dns', sanDnsName: 'verifier.example.com' })
-
-      expect(mockGlobalCreateKey).not.toHaveBeenCalled() // no new root key
-      expect(fromEncoded).toHaveBeenCalledWith('ROOTB64')
-      expect(mockGlobalCreateCertificate).toHaveBeenCalledTimes(1) // leaf only
-    })
-
-    test('throws when sanDnsName is missing', async () => {
-      await expect(service.provision(tenantAgent, { clientIdPrefix: 'x509_san_dns' })).rejects.toThrow(
-        UnprocessableEntityException,
-      )
     })
   })
 
@@ -308,8 +321,29 @@ describe('X509SignerService', () => {
       expect(opts.subject).toMatchObject({ commonName: 'Heka Scheme Trust List Signer' })
       expect(opts.extensions.keyUsage).toEqual({ usages: [X509KeyUsage.DigitalSignature], markAsCritical: true })
       expect(opts.extensions.basicConstraints).toEqual({ ca: false })
+      expect(opts.extensions.subjectAlternativeName).toBeUndefined()
       expect(mockGlobalCreateKey).not.toHaveBeenCalled() // reuses the existing root
       expect(result).toEqual({ certificate: leaf, rootCertificateBase64: 'ROOTB64' })
+    })
+
+    test('puts the requested dNSName and URI into the SAN', async () => {
+      vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockReturnValue({ publicJwk: {} } as never)
+      mockGlobalFindAllByQuery.mockResolvedValue([{ content: { keyId: 'root-key', certificateBase64: 'ROOTB64' } }])
+      mockGlobalCreateCertificate.mockResolvedValue(buildCert())
+
+      await service.issueServiceRootSignedCertificate({
+        subjectPublicKey: {} as never,
+        commonName: 'issuer.example',
+        sanDnsName: 'issuer.example',
+        sanUri: 'https://issuer.example/oid4vci/issuer-1',
+      })
+
+      expect(mockGlobalCreateCertificate.mock.calls[0][0].extensions.subjectAlternativeName).toEqual({
+        name: [
+          { type: 'dns', value: 'issuer.example' },
+          { type: 'url', value: 'https://issuer.example/oid4vci/issuer-1' },
+        ],
+      })
     })
   })
 
@@ -363,38 +397,33 @@ describe('X509SignerService', () => {
 
   describe('rotate', () => {
     beforeEach(() => {
-      vi.spyOn(Kms.PublicJwk, 'fromPublicJwk').mockReturnValue({})
       mockCreateKey.mockResolvedValue({ keyId: 'new-key', publicJwk: { kty: 'EC', crv: 'P-256', kid: 'new-key' } })
-      mockDidsCreate.mockResolvedValue({ didState: { state: 'finished', did: 'did:jwk:new' } })
-      mockCreateCertificate.mockResolvedValue(buildCert())
       mockFindAllByQuery.mockResolvedValue([]) // no existing default during reprovision
       mockSave.mockImplementation(({ content }) => ({ id: 'rec-new', content }))
+      mockGlobalFindAllByQuery.mockResolvedValue([{ content: { keyId: 'root-key', certificateBase64: 'ROOTB64' } }])
+      vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockReturnValue(buildCert() as never)
+      vi.mocked(createAccessCertificate).mockResolvedValue({ certificate: { der: new Uint8Array([1]) } } as never)
+      vi.spyOn(X509Certificate, 'fromRawCertificate').mockReturnValue(buildCert() as never)
     })
 
-    test('reissues a fresh key + cert, carries the default flag, and retires the old record + key', async () => {
+    test('reissues a fresh key + cert, carries the prefix and the default flag, and retires the old record + key', async () => {
       mockFindById.mockResolvedValue({
         id: 'rec-old',
-        content: {
-          purpose: 'request-signing',
-          clientIdPrefix: 'x509_hash',
-          keyId: 'old-key',
-          did: 'did:jwk:old',
-          commonName: 'Acme Verifier',
-          isDefault: true,
-        },
+        content: { purpose: 'request-signing', clientIdPrefix: 'x509_san_dns', keyId: 'old-key', isDefault: true },
       })
 
       const identity = await service.rotate(tenantAgent, 'rec-old', {})
 
       expect(mockCreateKey).toHaveBeenCalledWith({ type: { kty: 'EC', crv: 'P-256' } }) // fresh key minted
-      expect(mockDidsCreate).toHaveBeenCalled() // did re-projected (original had one)
-      expect(mockSave.mock.calls[0][0].content).toMatchObject({ clientIdPrefix: 'x509_hash', isDefault: true })
+      expect(vi.mocked(createAccessCertificate).mock.calls[0][0].dnsNames).toEqual(['verifier.example.com'])
+      expect(mockSave.mock.calls[0][0].content).toMatchObject({ clientIdPrefix: 'x509_san_dns', isDefault: true })
       expect(mockDeleteById).toHaveBeenCalledWith('rec-old') // old record retired
       expect(mockDeleteKey).toHaveBeenCalledWith({ keyId: 'old-key' }) // old key removed
-      expect(identity).toMatchObject({ id: 'rec-new', clientIdPrefix: 'x509_hash', keyId: 'new-key' })
+      expect(mockDidsCreate).not.toHaveBeenCalled()
+      expect(identity).toMatchObject({ id: 'rec-new', clientIdPrefix: 'x509_san_dns', keyId: 'new-key' })
     })
 
-    test('skips did re-projection when the original had none', async () => {
+    test('a signer that was not the default stays that way', async () => {
       mockFindById.mockResolvedValue({
         id: 'rec-old',
         content: { purpose: 'request-signing', clientIdPrefix: 'x509_hash', keyId: 'old-key', isDefault: false },
@@ -402,7 +431,7 @@ describe('X509SignerService', () => {
 
       await service.rotate(tenantAgent, 'rec-old', {})
 
-      expect(mockDidsCreate).not.toHaveBeenCalled()
+      expect(mockSave.mock.calls[0][0].content).toMatchObject({ clientIdPrefix: 'x509_hash', isDefault: false })
       expect(mockDeleteById).toHaveBeenCalledWith('rec-old')
     })
 

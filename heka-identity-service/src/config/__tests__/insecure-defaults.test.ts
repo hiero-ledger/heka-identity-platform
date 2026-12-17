@@ -19,6 +19,11 @@ const secureEnv: Record<string, string> = {
   HEDERA_OPERATOR_KEY: '302e020100300506032b657004220420custom',
   MDL_ISSUER_PRIVATE_KEY: '{"kty":"EC","crv":"P-256","d":"custom"}',
   FILE_STORAGE_MINIO_SECRET_KEY: 'minio-secret',
+  ACCESS_CERTIFICATE_ORGANIZATION_NAME: 'Example Operator GmbH',
+  ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER: 'NTRDE-HRB123456',
+  ACCESS_CERTIFICATE_COUNTRY: 'DE',
+  ACCESS_CERTIFICATE_CPS_URI: 'https://operator.example/cps',
+  ACCESS_CERTIFICATE_CONTACT_URI: 'https://operator.example/support',
 }
 
 function thrownMessage(fn: () => void): string {
@@ -47,16 +52,23 @@ describe('insecure defaults', () => {
       expect(findInsecureDefaults(secureEnv)).toEqual([])
     })
 
-    it.each(['MIKRO_ORM_PASSWORD', 'WALLET_POSTGRES_PASSWORD', 'AGENT_WALLET_KEY', 'MDL_ISSUER_PRIVATE_KEY'] as const)(
-      'always flags %s when unset, empty or equal to the known default',
-      (name) => {
-        const withoutVar = { ...secureEnv }
-        delete withoutVar[name]
-        expect(findInsecureDefaults(withoutVar)).toEqual([name])
-        expect(findInsecureDefaults({ ...secureEnv, [name]: '' })).toEqual([name])
-        expect(findInsecureDefaults({ ...secureEnv, [name]: INSECURE_DEFAULTS[name] })).toEqual([name])
-      },
-    )
+    it.each([
+      'MIKRO_ORM_PASSWORD',
+      'WALLET_POSTGRES_PASSWORD',
+      'AGENT_WALLET_KEY',
+      'MDL_ISSUER_PRIVATE_KEY',
+      'ACCESS_CERTIFICATE_ORGANIZATION_NAME',
+      'ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER',
+      'ACCESS_CERTIFICATE_COUNTRY',
+      'ACCESS_CERTIFICATE_CPS_URI',
+      'ACCESS_CERTIFICATE_CONTACT_URI',
+    ] as const)('always flags %s when unset, empty or equal to the known default', (name) => {
+      const withoutVar = { ...secureEnv }
+      delete withoutVar[name]
+      expect(findInsecureDefaults(withoutVar)).toEqual([name])
+      expect(findInsecureDefaults({ ...secureEnv, [name]: '' })).toEqual([name])
+      expect(findInsecureDefaults({ ...secureEnv, [name]: INSECURE_DEFAULTS[name] })).toEqual([name])
+    })
 
     it('does not check JWT_SECRET: tokens are verified against the OIDC provider, not a shared secret', () => {
       expect(findInsecureDefaults({ ...secureEnv, JWT_SECRET: 'test' })).toEqual([])
@@ -145,9 +157,38 @@ describe('insecure defaults', () => {
         'WALLET_POSTGRES_PASSWORD',
         'AGENT_WALLET_KEY',
         'MDL_ISSUER_PRIVATE_KEY',
+        'ACCESS_CERTIFICATE_ORGANIZATION_NAME',
+        'ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER',
+        'ACCESS_CERTIFICATE_COUNTRY',
+        'ACCESS_CERTIFICATE_CPS_URI',
+        'ACCESS_CERTIFICATE_CONTACT_URI',
         'INDY_ENDORSER_SEED',
         'HEDERA_OPERATOR_KEY',
       ])
+    })
+
+    describe('the contact in access certificates: one of any kind is enough', () => {
+      const withoutContactUri = { ...secureEnv }
+      delete withoutContactUri.ACCESS_CERTIFICATE_CONTACT_URI
+
+      it.each(['ACCESS_CERTIFICATE_CONTACT_EMAIL', 'ACCESS_CERTIFICATE_CONTACT_PHONE'])(
+        'does not ask for a contact URI when %s is set',
+        (name) => {
+          expect(findInsecureDefaults({ ...withoutContactUri, [name]: 'configured' })).toEqual([])
+          expect(
+            findInsecureDefaults({ ...withoutContactUri, ACCESS_CERTIFICATE_CONTACT_URI: '', [name]: 'x' }),
+          ).toEqual([])
+        },
+      )
+
+      it('still flags the placeholder URI beside another contact: it would end up in the certificate', () => {
+        const env = {
+          ...secureEnv,
+          ACCESS_CERTIFICATE_CONTACT_URI: INSECURE_DEFAULTS.ACCESS_CERTIFICATE_CONTACT_URI,
+          ACCESS_CERTIFICATE_CONTACT_EMAIL: 'support@operator.example',
+        }
+        expect(findInsecureDefaults(env)).toEqual(['ACCESS_CERTIFICATE_CONTACT_URI'])
+      })
     })
 
     it('checks ledger keys only for enabled DID methods', () => {
@@ -203,6 +244,19 @@ describe('insecure defaults', () => {
 
       expect(() => assertSecureConfiguration(env)).toThrow(/MIKRO_ORM_PASSWORD, WALLET_POSTGRES_PASSWORD/)
       expect(warnSpy).not.toHaveBeenCalled()
+    })
+
+    it('refuses the placeholder organisation of access certificates in production and warns in development', () => {
+      const env: Record<string, unknown> = { ...secureEnv }
+      delete env.ACCESS_CERTIFICATE_ORGANIZATION_NAME
+      env.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER = INSECURE_DEFAULTS.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER
+      const names = /ACCESS_CERTIFICATE_ORGANIZATION_NAME, ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER are unset or use/
+
+      expect(() => assertSecureConfiguration({ ...env, NODE_ENV: 'production' })).toThrow(names)
+      expect(warnSpy).not.toHaveBeenCalled()
+
+      expect(() => assertSecureConfiguration({ ...env, NODE_ENV: 'development' })).not.toThrow()
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(names))
     })
 
     describe('wallet store key', () => {

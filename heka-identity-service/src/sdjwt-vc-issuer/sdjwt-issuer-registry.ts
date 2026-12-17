@@ -1,18 +1,18 @@
 import type { GenericRecord } from '@credo-ts/core'
 
 /**
- * The **global SD-JWT VC issuer registry**: every tenant's public SD-JWT VC issuer certificate (the
- * x5c leaf under the service root) mirrored by `SdJwtVcIssuerService` into the root agent's generic
- * records, so service-wide consumers — the scheme trust list — can enumerate the tenants' SD-JWT
- * issuer identities without opening tenant stores. Only public certificates live here.
+ * The **global SD-JWT VC issuer registry**: the public SD-JWT VC issuer certificates of every tenant
+ * (the x5c leaves under the service root, one per tenant and issuer) mirrored by `SdJwtVcIssuerService`
+ * into the root agent's generic records, so service-wide consumers — the scheme trust list — can
+ * enumerate the SD-JWT issuer identities without opening tenant stores. Only public certificates live here.
  */
 export const SDJWT_ISSUER_REGISTRY_RECORD_TYPE = 'sdjwt-issuer-registry'
 
-/** Registry entry content (a public projection of the tenant's managed SD-JWT issuer certificate). */
+/** Registry entry content (a public projection of one managed SD-JWT issuer certificate of a tenant). */
 export interface SdJwtIssuerRegistryEntry {
   tenantContextId: string
-  /** The issuer domain carried as the dNSName SAN (and `iss` host). */
-  domain: string
+  /** The issuer's credential issuer identifier: the leaf's URI SAN and the `iss` of its credentials. */
+  issuerUrl: string
   /** Base64 DER of the issuer leaf certificate. */
   certificateBase64: string
   notAfter: string

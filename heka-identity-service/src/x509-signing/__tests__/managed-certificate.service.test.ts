@@ -70,16 +70,24 @@ describe('ManagedCertificateService', () => {
   afterEach(() => vi.restoreAllMocks())
 
   test('provisions on an empty store: key + service-root-signed leaf, one record, keyId bound', async () => {
-    const result = await service.ensureCertificate(agentContext, { ...profile, sanDnsName: 'issuer.example' })
+    const result = await service.ensureCertificate(agentContext, {
+      ...profile,
+      sanDnsName: 'issuer.example',
+      sanUri: 'https://issuer.example/oid4vci/issuer-1',
+    })
 
     expect(mockCreateKey).toHaveBeenCalledWith({ type: { kty: 'EC', crv: 'P-256' } })
     expect(x509SignerService.issueServiceRootSignedCertificate).toHaveBeenCalledWith(
-      expect.objectContaining({ commonName: 'Test Managed Cert', sanDnsName: 'issuer.example' }),
+      expect.objectContaining({
+        commonName: 'Test Managed Cert',
+        sanDnsName: 'issuer.example',
+        sanUri: 'https://issuer.example/oid4vci/issuer-1',
+      }),
     )
     expect(mockSave).toHaveBeenCalledTimes(1)
     expect(mockSave.mock.calls[0][0].tags).toEqual({ recordType: 'test-managed-cert' })
     expect(mockSave.mock.calls[0][0].content).toMatchObject({ keyId: 'fresh-key', certificateBase64: 'LEAF_B64' })
-    expect(result.chain).toHaveLength(2) // [leaf, root]
+    expect(result.chain).toEqual([result.certificate]) // the x5c form: the leaf, without the root
     expect(result.certificate.keyId).toBe('fresh-key')
     expect(result.keyId).toBe('fresh-key')
   })
@@ -166,11 +174,12 @@ describe('ManagedCertificateService', () => {
   })
 
   test('tags discriminate identities: they extend the record query and the saved tags', async () => {
-    await service.ensureCertificate(agentContext, { ...profile, tags: { domain: 'a.example' } })
+    const tags = { issuerUrl: 'https://issuer.example/oid4vci/issuer-1' }
+    await service.ensureCertificate(agentContext, { ...profile, tags })
 
-    expect(mockFindAllByQuery).toHaveBeenCalledWith({ recordType: 'test-managed-cert', domain: 'a.example' })
-    expect(mockSave.mock.calls[0][0].tags).toEqual({ recordType: 'test-managed-cert', domain: 'a.example' })
-    expect(mockSave.mock.calls[0][0].content).toMatchObject({ domain: 'a.example' })
+    expect(mockFindAllByQuery).toHaveBeenCalledWith({ recordType: 'test-managed-cert', ...tags })
+    expect(mockSave.mock.calls[0][0].tags).toEqual({ recordType: 'test-managed-cert', ...tags })
+    expect(mockSave.mock.calls[0][0].content).toMatchObject(tags)
   })
 
   test('concurrent ensure calls single-flight (one mint, same result)', async () => {

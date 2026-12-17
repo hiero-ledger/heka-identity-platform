@@ -8,6 +8,7 @@ import { IndyVdrPoolConfig } from '@credo-ts/indy-vdr'
 import { OpenId4VciCredentialFormatProfile } from '@credo-ts/openid4vc'
 import { HederaNetwork } from '@hiero-did-sdk/client'
 import { registerAs } from '@nestjs/config'
+import { parseSemanticIdentifier } from '@owf/eudi-access-certificate'
 import { SigningKey } from 'ethers'
 import express from 'express'
 
@@ -60,6 +61,75 @@ function parseTrustListPointers(raw: string): TrustListPointer[] {
       ...(typeof pointer.schemeOperatorName === 'string' ? { schemeOperatorName: pointer.schemeOperatorName } : {}),
     }
   })
+}
+
+/**
+ * The operator's organisation as X.509 request-signing certificates name it (ETSI TS 119 411-8 access
+ * certificates), with its certification practice statement and contact, in the shape `createAccessCertificate` takes.
+ */
+export interface AccessCertificateIdentity {
+  subject: { commonName: string; organizationName: string; organizationIdentifier: string; countryName: string }
+  cpsUri: string
+  contact: { uris: string[]; emails: string[]; phoneNumbers: string[] }
+}
+
+const isHttpUrl = (value: string): boolean => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol)
+
+/**
+ * Every value is checked here, so that a bad one fails at startup and not when a tenant provisions a signer.
+ * Unset values fall back to placeholders, which `assertSecureConfiguration` refuses in production.
+ */
+function parseAccessCertificateIdentity(env: NodeJS.ProcessEnv): AccessCertificateIdentity {
+  const organizationName =
+    env.ACCESS_CERTIFICATE_ORGANIZATION_NAME || INSECURE_DEFAULTS.ACCESS_CERTIFICATE_ORGANIZATION_NAME
+  const organizationIdentifier =
+    env.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER || INSECURE_DEFAULTS.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER
+  const countryName = env.ACCESS_CERTIFICATE_COUNTRY || INSECURE_DEFAULTS.ACCESS_CERTIFICATE_COUNTRY
+  const cpsUri = env.ACCESS_CERTIFICATE_CPS_URI || INSECURE_DEFAULTS.ACCESS_CERTIFICATE_CPS_URI
+  const contactEmail = env.ACCESS_CERTIFICATE_CONTACT_EMAIL || undefined
+  const contactPhone = env.ACCESS_CERTIFICATE_CONTACT_PHONE || undefined
+  // The profile asks for one contact of any kind, so the placeholder stands in only when none is set
+  const contactUri =
+    env.ACCESS_CERTIFICATE_CONTACT_URI ||
+    (contactEmail || contactPhone ? undefined : INSECURE_DEFAULTS.ACCESS_CERTIFICATE_CONTACT_URI)
+
+  const problems: string[] = []
+  const identifier = parseSemanticIdentifier(organizationIdentifier)
+  if (!identifier || identifier.countryCode === 'GR') {
+    problems.push(
+      'ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER must be a semantic identifier of ETSI EN 319 412-1 clause 5.1.4, ' +
+        'such as VATDE-123456789, NTRDE-HRB12345 or LEIXG-529900T8BM49AURSDO55 (Greece is written EL)',
+    )
+  }
+  if (!/^[A-Z]{2}$/.test(countryName)) {
+    problems.push('ACCESS_CERTIFICATE_COUNTRY must be an ISO 3166-1 alpha-2 country code in upper case')
+  }
+  if (!isHttpUrl(cpsUri)) problems.push('ACCESS_CERTIFICATE_CPS_URI must be an http(s) URL')
+  if (contactUri && !isHttpUrl(contactUri)) problems.push('ACCESS_CERTIFICATE_CONTACT_URI must be an http(s) URL')
+  if (contactEmail && !/^[^\s@]+@[^\s@]+$/.test(contactEmail)) {
+    problems.push('ACCESS_CERTIFICATE_CONTACT_EMAIL must be an e-mail address')
+  }
+  if (contactPhone && !/^\+[0-9]{4,15}$/.test(contactPhone)) {
+    problems.push('ACCESS_CERTIFICATE_CONTACT_PHONE must be an international number in digits, such as +4930000000')
+  }
+  if (problems.length > 0) {
+    throw new Error(`The access certificate configuration is invalid:\n - ${problems.join('\n - ')}`)
+  }
+
+  return {
+    subject: {
+      commonName: env.ACCESS_CERTIFICATE_COMMON_NAME || organizationName,
+      organizationName,
+      organizationIdentifier,
+      countryName,
+    },
+    cpsUri,
+    contact: {
+      uris: contactUri ? [contactUri] : [],
+      emails: contactEmail ? [contactEmail] : [],
+      phoneNumbers: contactPhone ? [contactPhone] : [],
+    },
+  }
 }
 
 export default registerAs('agent', () => {
@@ -212,10 +282,7 @@ export default registerAs('agent', () => {
     throw new Error('VERIFIER_TRUST_REFRESH_SECONDS must be a positive integer number of seconds')
   }
 
-  // Domain (FQDN) for the opt-in SD-JWT VC x5c issuer (HAIP): the per-tenant issuer cert carries this as
-  // a dNSName SAN and the credential `iss` is `https://<domain>`. Required only when a credential offer
-  // opts into x5c issuance.
-  const sdJwtVcIssuerDomain = process.env.SD_JWT_VC_ISSUER_DOMAIN ?? ''
+  const accessCertificate = parseAccessCertificateIdentity(process.env)
 
   const indyEndorserSeed = process.env.INDY_ENDORSER_SEED ?? INSECURE_DEFAULTS.INDY_ENDORSER_SEED
   //const indyEndorserId = process.env.INDY_ENDORSER_ID ?? ''
@@ -330,7 +397,7 @@ export default registerAs('agent', () => {
     euLoteServiceTypes,
     verifierTrustSources,
     verifierTrustRefreshSeconds,
-    sdJwtVcIssuerDomain,
+    accessCertificate,
     indyEndorserSeed,
     indyEndorserDid,
     indyEndorseDidChanges,
