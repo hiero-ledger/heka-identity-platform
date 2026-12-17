@@ -274,6 +274,39 @@ describe('SchemeTrustListService — the Heka scheme trust lists', () => {
     expect(new Set(certsOf(second))).toEqual(new Set([iacaA, iacaB]))
   })
 
+  test('re-signs an unchanged list a day after its issue, so a served list has six days or more before its NextUpdate', async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000
+    const issueDates = (jws: string) => {
+      const { ListIssueDateTime, NextUpdate } = decodePayload(jws).LoTE.ListAndSchemeInformation as Record<
+        string,
+        string
+      >
+      return { issuedAt: Date.parse(ListIssueDateTime), nextUpdate: Date.parse(NextUpdate) }
+    }
+    const start = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'], now: start })
+    try {
+      const { service } = await build({
+        iacas: [{ tenantContextId: 'tenant-a', certificateBase64: iacaA, authorityName: 'Tenant A', docType: 'd' }],
+      })
+      const first = await service.getList('eaa-providers')
+      expect(issueDates(first).nextUpdate - issueDates(first).issuedAt).toBe(7 * DAY_MS)
+
+      vi.setSystemTime(start + DAY_MS - 60_000)
+      expect(await service.getList('eaa-providers')).toBe(first)
+
+      vi.setSystemTime(start + DAY_MS + 60_000)
+      const second = await service.getList('eaa-providers')
+      expect(second).not.toBe(first)
+      expect(decodePayload(second).LoTE.ListAndSchemeInformation.LoTESequenceNumber).toBe(2)
+      expect(issueDates(second).issuedAt).toBe(start + DAY_MS + 60_000)
+      expect(issueDates(second).nextUpdate).toBe(start + 8 * DAY_MS + 60_000)
+      expect(certsOf(second)).toEqual(certsOf(first))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test('index lists both scheme lists as application/jose and the configured external pointers; unknown ids are 404', async () => {
     const pointer = { location: 'https://ec.example/lote/pid-providers.jwt', signerCertificates: ['COMMISSION'] }
     const { service } = await build({ pointers: [pointer] })

@@ -175,8 +175,7 @@ export type ProfileName = 'mdl' | 'mdl-us' | 'mdl-eu' | 'eudi-pid' | 'eudi-eaa'
 
 /** Selector accepted by provisioning: a named preset or the explicit two-axis pair. */
 export type ProfileSelector =
-  | { readonly profile: ProfileName }
-  | { readonly credentialType: CredentialType; readonly ecosystem: Ecosystem }
+  { readonly profile: ProfileName } | { readonly credentialType: CredentialType; readonly ecosystem: Ecosystem }
 
 const NAMED_PROFILES: Record<ProfileName, CertificateProfile> = {
   mdl: MDL_US_PROFILE,

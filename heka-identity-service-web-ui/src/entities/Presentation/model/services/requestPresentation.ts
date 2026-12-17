@@ -22,12 +22,14 @@ import {
 import { agencyEndpoints } from '@/shared/api/config/endpoints';
 import { handleError } from '@/shared/api/utils/error';
 import { getUserId } from '@/shared/api/utils/token';
-import { DcApiProtocolIdentifier, RequestSignerSelection } from '@/shared/lib/dcApi';
+import {
+  DcApiProtocolIdentifier,
+  RequestSignerSelection,
+} from '@/shared/lib/dcApi';
 
 /**
- * `rejected` = the verifier refused to create the presentation request (HTTP 4xx from the identity
- * service, e.g. the chosen X.509 signer is missing or expired) — a configuration problem on this side,
- * not a wallet or browser problem.
+ * `refused` = the identity service refused the request signer (HTTP 422, e.g. the chosen X.509 signer
+ * is missing or expired) — a configuration problem on this side, not a wallet or browser problem.
  */
 export type DcApiErrorCode = 'cancelled' | 'unsupported' | 'failed' | 'refused';
 
@@ -198,8 +200,10 @@ const requestOpenId4VcPresentationDcApi = async (
       body,
     );
   } catch (error) {
-    const status = (error as { response?: { status?: number } }).response?.status;
-    if (status !== undefined && status >= 400 && status < 500) {
+    // 422 is how the service refuses a request signer; any other error takes the general path
+    const status = (error as { response?: { status?: number } }).response
+      ?.status;
+    if (status === 422) {
       throw new DcApiError('refused');
     }
     throw error;

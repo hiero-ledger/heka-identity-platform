@@ -16,12 +16,16 @@ const PUBLIC_ROUTES = [
   'GET /credentials/status/:id',
   'GET /demo/token',
   'GET /health',
+  'GET /mdoc-issuers/certificates/:fingerprint',
   'GET /revocation/tails/:hash',
   'GET /token-status-lists/:id',
+  'GET /trust-list',
+  'GET /trust-list/:listId',
 ]
 
 const ISSUING = [Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Issuer]
 const VERIFYING = [Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Issuer, Role.Verifier]
+const SIGNING_REQUESTS = [Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Verifier]
 
 async function loadControllers(): Promise<Type[]> {
   const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((file) =>
@@ -89,6 +93,10 @@ describe('route coverage of the role model', () => {
     ['POST /dids/:did/deactivate', [Role.Admin, Role.OrgAdmin, Role.Issuer, Role.Verifier]],
     ['POST /mdoc-issuers', ISSUING],
     ['POST /mdoc-issuers/dsc', ISSUING],
+    ['POST /x509/signers', SIGNING_REQUESTS],
+    ['POST /x509/signers/:id/default', SIGNING_REQUESTS],
+    ['POST /x509/signers/:id/rotate', SIGNING_REQUESTS],
+    ['DELETE /x509/signers/:id', SIGNING_REQUESTS],
   ])('%s is limited to the roles of its purpose', (route, roles) => {
     const found = routes.find((candidate) => key(candidate) === route)
     expect(found?.access).toEqual({ kind: 'roles', roles })

@@ -448,3 +448,51 @@ describe('agent config: the organisation named in access certificates', () => {
     )
   })
 })
+
+/** The variables of the X.509 signing, mdoc issuer and trust features, which the compose files pass through. */
+const X509_FEATURE_ENV = [
+  ...ACCESS_CERTIFICATE_ENV,
+  'MDOC_ISSUER_PROFILE',
+  'MDOC_ISSUER_COUNTRY',
+  'MDOC_ISSUER_AUTHORITY',
+  'MDOC_ISSUER_ORGANIZATION_IDENTIFIER',
+  'MDOC_ISSUER_CERTIFICATE_POLICY_OID',
+  'MDOC_DEFAULT_DOCTYPE',
+  'TRUST_LIST_SCHEME_OPERATOR',
+  'TRUST_LIST_PARTNER_CERTIFICATES',
+  'TRUST_LIST_POINTERS',
+  'VERIFIER_TRUST_SOURCES',
+  'VERIFIER_TRUST_REFRESH_SECONDS',
+  'EU_LOTL_URL',
+  'EU_LOTL_SIGNER_CERTIFICATES',
+  'EU_LOTL_SCHEME_TERRITORIES',
+  'EU_LOTE_SOURCES',
+  'EU_PID_CREDENTIAL_TYPES',
+] as const
+
+describe('agent config: an empty variable counts as unset', () => {
+  let originalEnv: NodeJS.ProcessEnv
+
+  beforeEach(() => {
+    originalEnv = { ...process.env }
+    for (const name of X509_FEATURE_ENV) delete process.env[name]
+  })
+
+  afterEach(() => {
+    process.env = originalEnv
+  })
+
+  // A compose pass-through (`VAR: ${VAR:-}`) hands the service an empty string for every variable nobody set
+  it('gives the same configuration with every variable of the X.509 and trust features empty as with none set', () => {
+    // The OID4VC express app is a new function on every call
+    const comparable = (config: ReturnType<typeof agentConfig>) => ({
+      ...config,
+      oidConfig: { ...config.oidConfig, app: undefined },
+    })
+    const unset = comparable(agentConfig())
+
+    for (const name of X509_FEATURE_ENV) process.env[name] = ''
+
+    expect(comparable(agentConfig())).toEqual(unset)
+  })
+})

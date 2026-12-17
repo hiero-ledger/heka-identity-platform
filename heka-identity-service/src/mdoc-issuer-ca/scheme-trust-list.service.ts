@@ -55,9 +55,11 @@ const SIGNER_RECORD_TYPE = 'scheme-trust-list-signer'
 const SIGNER_COMMON_NAME = 'Heka Scheme Trust List Signer'
 const SIGNER_VALIDITY_DAYS = 365
 const MS_PER_DAY = 24 * 60 * 60 * 1000
-// Lists are re-signed weekly at the latest and immediately when their content
-// changes; well inside the 6-month maximum LoTE validity (ETSI TS 119 602).
+// A list's NextUpdate is a week after its issue, well inside the 6-month maximum LoTE validity (ETSI TS 119 602).
 const NEXT_UPDATE_DAYS = 7
+// An unchanged list is re-signed a day after its issue, so a served list has six days or more before its NextUpdate:
+// the wallet refreshes daily and treats a list past its NextUpdate as absent. A content change re-signs at once.
+const RESIGN_AFTER_DAYS = 1
 // TS 119 612 §5.5.4 'granted' status URI, kept on the generic-profile entries (the EU profiles omit the
 // status altogether — "listed is granted" — and our consumers accept both forms).
 const GRANTED_STATUS_URI = 'http://uri.etsi.org/TrstSvc/Svcstatus/granted'
@@ -66,7 +68,7 @@ const LANG = 'en'
 interface CachedList {
   jws: string
   contentKey: string
-  expiresAtMs: number
+  resignAtMs: number
 }
 
 interface TenantEntry {
@@ -89,8 +91,8 @@ interface TenantEntry {
  * the `/trust-list` index only carries discovery **pointers** to them. Each entry carries a
  * {@link SchemeMembershipExtension} with its origin, so a consumer can display provenance.
  *
- * Freshness: a list is rebuilt when its content changes (registry / root / config) or when the weekly
- * window lapses, otherwise the cached JWS is served.
+ * Freshness: a list is rebuilt when its content changes (registry / root / config) or a day after its issue,
+ * otherwise the cached JWS is served.
  */
 @Injectable()
 export class SchemeTrustListService {
@@ -122,7 +124,7 @@ export class SchemeTrustListService {
     return (SCHEME_LIST_IDS as readonly string[]).includes(value)
   }
 
-  /** The current signed LoTE JWT (compact JWS) of one scheme list. */
+  /** The current signed LoTE of one scheme list, a compact JAdES signature. */
   public async getList(listId: string): Promise<string> {
     if (!this.isListId(listId)) {
       throw new NotFoundException(`Unknown trust list '${listId}' (available: ${SCHEME_LIST_IDS.join(', ')})`)
@@ -130,7 +132,7 @@ export class SchemeTrustListService {
     const entities = await this.collectEntities(listId)
     const contentKey = this.contentKey(entities)
     const cached = this.cache.get(listId)
-    if (cached && cached.contentKey === contentKey && Date.now() < cached.expiresAtMs) {
+    if (cached && cached.contentKey === contentKey && Date.now() < cached.resignAtMs) {
       return cached.jws
     }
     const inFlight = this.building.get(listId)
@@ -180,7 +182,7 @@ export class SchemeTrustListService {
       },
     })
 
-    this.cache.set(listId, { jws, contentKey, expiresAtMs: now.getTime() + NEXT_UPDATE_DAYS * MS_PER_DAY })
+    this.cache.set(listId, { jws, contentKey, resignAtMs: now.getTime() + RESIGN_AFTER_DAYS * MS_PER_DAY })
     this.logger.info({ listId, sequenceNumber, entities: entities.length }, 'Scheme trust list rebuilt')
     return jws
   }

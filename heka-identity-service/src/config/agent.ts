@@ -288,14 +288,16 @@ export default registerAs('agent', () => {
   // FIXME: Add `indybesu` DID method once we get public network deployed
   const didMethods = parseDidMethods(process.env)
 
-  const mdocIssuerCountry = process.env.MDOC_ISSUER_COUNTRY ?? 'US'
-  const mdocIssuerAuthority = process.env.MDOC_ISSUER_AUTHORITY ?? 'Heka'
-  const mdocDefaultDocType = process.env.MDOC_DEFAULT_DOCTYPE ?? 'org.iso.18013.5.1.mDL'
+  // For the mdoc, trust list and verifier trust variables an empty value counts as unset: the compose files pass each
+  // of them through, empty when nobody sets it
+  const mdocIssuerCountry = process.env.MDOC_ISSUER_COUNTRY || 'US'
+  const mdocIssuerAuthority = process.env.MDOC_ISSUER_AUTHORITY || 'Heka'
+  const mdocDefaultDocType = process.env.MDOC_DEFAULT_DOCTYPE || 'org.iso.18013.5.1.mDL'
 
   // mdoc issuer certificate profile: 'mdl' (ISO 18013-5 / AAMVA) or an EU profile ('mdl-eu' / 'eudi-pid' /
   // 'eudi-eaa', see mdoc-issuer-ca/certificate-profiles.ts). EU profiles require the two values below;
   // unknown names fail fast.
-  const mdocIssuerProfile = process.env.MDOC_ISSUER_PROFILE ?? 'mdl'
+  const mdocIssuerProfile = process.env.MDOC_ISSUER_PROFILE || 'mdl'
   if (!isProfileName(mdocIssuerProfile)) {
     throw new Error(
       `MDOC_ISSUER_PROFILE has an unknown value '${mdocIssuerProfile}' (allowed: ${PROFILE_NAMES.join(', ')})`,
@@ -311,7 +313,7 @@ export default registerAs('agent', () => {
   // operator for — the tenants' issuer certificates (IACA + SD-JWT issuer registries) plus the
   // operator-curated partner anchors below (PEM blocks or comma/whitespace-separated base64 DER; empty by
   // default).
-  const trustListSchemeOperator = process.env.TRUST_LIST_SCHEME_OPERATOR ?? mdocIssuerAuthority
+  const trustListSchemeOperator = process.env.TRUST_LIST_SCHEME_OPERATOR || mdocIssuerAuthority
   const trustListPartnerCertificates = process.env.TRUST_LIST_PARTNER_CERTIFICATES ?? ''
   // Optional discovery pointers served in the /trust-list index — a JSON array of
   // { location, signerCertificates: string[], loteType?, schemeOperatorName? } (e.g. the Commission LoTEs
@@ -345,7 +347,7 @@ export default registerAs('agent', () => {
   // service root for SD-JWT VC x5c chains); 'config' = TRUST_LIST_PARTNER_CERTIFICATES; 'lotl' / 'lote' =
   // the EU lists configured above, fetched in the background and cached (never inside a verification).
   // Unknown values fail fast at startup.
-  const verifierTrustSources = (process.env.VERIFIER_TRUST_SOURCES ?? 'registry,config')
+  const verifierTrustSources = (process.env.VERIFIER_TRUST_SOURCES || 'registry,config')
     .split(',')
     .map((value) => value.trim())
     .filter(Boolean) as ('registry' | 'config' | 'lotl' | 'lote')[]
@@ -361,7 +363,7 @@ export default registerAs('agent', () => {
     throw new Error('VERIFIER_TRUST_SOURCES includes lote, which requires EU_LOTE_SOURCES to name at least one list')
   }
   // How often the EU sources of the verifier trust set are re-fetched (seconds; default daily).
-  const verifierTrustRefreshSeconds = Number(process.env.VERIFIER_TRUST_REFRESH_SECONDS ?? '86400')
+  const verifierTrustRefreshSeconds = Number(process.env.VERIFIER_TRUST_REFRESH_SECONDS || '86400')
   if (!Number.isInteger(verifierTrustRefreshSeconds) || verifierTrustRefreshSeconds <= 0) {
     throw new Error('VERIFIER_TRUST_REFRESH_SECONDS must be a positive integer number of seconds')
   }

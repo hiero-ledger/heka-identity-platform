@@ -7,8 +7,8 @@ import { SchemeTrustListIndexDto } from './dto/scheme-trust-list.dto'
 import { SCHEME_LIST_IDS, SchemeTrustListService, TRUST_LIST_MIME_TYPE } from './scheme-trust-list.service'
 
 /**
- * Serves the Heka **scheme trust lists** — ETSI TS 119 602 LoTE JWTs of the anchors Heka is scheme
- * operator for (`/trust-list/eaa-providers`: the tenants' and partners' issuer certificates;
+ * Serves the Heka **scheme trust lists** — ETSI TS 119 602 LoTEs, signed as compact JAdES signatures, of the
+ * anchors Heka is scheme operator for (`/trust-list/eaa-providers`: the tenants' and partners' issuer certificates;
  * `/trust-list/wrpac-providers`: the service root as access-certificate authority) plus a discovery
  * index. Tenant-less and **unauthenticated** — the lists carry only public key material signed by the
  * list signer, and wallets fetch them before any session.

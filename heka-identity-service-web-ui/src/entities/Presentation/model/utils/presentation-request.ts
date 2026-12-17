@@ -9,7 +9,10 @@ import {
   Schema,
   SchemaRegistration,
 } from '@/entities/Schema/model/types/schema';
-import { getDcApiRequestSigner, RequestSignerSelection } from '@/shared/lib/dcApi';
+import {
+  getDcApiRequestSigner,
+  RequestSignerSelection,
+} from '@/shared/lib/dcApi';
 
 export interface BuildOpenIdPresentationRequestParams {
   format: Openid4CredentialFormat;
@@ -154,7 +157,10 @@ const buildDcApiPresentationRequest = (
   params: BuildOpenIdPresentationRequestParams,
 ) => ({
   publicVerifierId: params.id,
-  requestSigner: getDcApiRequestSigner(params.did, params.requestSignerSelection),
+  requestSigner: getDcApiRequestSigner(
+    params.did,
+    params.requestSignerSelection,
+  ),
   dcql: { query: buildDcqlQuery(params) },
   responseMode: 'dc_api' as const,
   version: 'v1' as const,

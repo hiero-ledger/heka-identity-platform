@@ -10,8 +10,12 @@ export const SIGNER_DID = 'did';
  * longer listed (or has expired meanwhile) falls back to the verifier default, so the UI never shows one
  * signer while the request would be sent with another.
  */
-export const reconcileSignerKey = (signerKey: string, signers: ReadonlyArray<X509Signer>): string => {
-  if (signerKey === SIGNER_DEFAULT || signerKey === SIGNER_DID) return signerKey;
+export const reconcileSignerKey = (
+  signerKey: string,
+  signers: ReadonlyArray<X509Signer>,
+): string => {
+  if (signerKey === SIGNER_DEFAULT || signerKey === SIGNER_DID)
+    return signerKey;
   const signer = signers.find((item) => item.id === signerKey);
   return signer && !signer.expired ? signerKey : SIGNER_DEFAULT;
 };
@@ -25,6 +29,10 @@ export const resolveSignerSelection = (
   if (signerKey === SIGNER_DID) return { method: 'did' };
   const signer = signers.find((item) => item.id === signerKey);
   return signer && !signer.expired
-    ? { method: 'x5c', clientIdPrefix: signer.clientIdPrefix, certificateId: signer.id }
+    ? {
+        method: 'x5c',
+        clientIdPrefix: signer.clientIdPrefix,
+        certificateId: signer.id,
+      }
     : undefined;
 };

@@ -543,6 +543,8 @@ Each tenant provisions its own mdoc issuer PKI through `POST /mdoc-issuers`: a s
 | `MDOC_ISSUER_ORGANIZATION_IDENTIFIER` | _(unset)_               | EN 319 412-1 `organizationIdentifier` of the issuing legal person (e.g. `VATDE-0123456789`, `NTRDE-…`, `LEIXG-…`). **Required for EU profiles**; provisioning fails without it. In a multi-tenant deployment every tenant should pass its own value in the provisioning request.                                                                                                                                                                                            |
 | `MDOC_ISSUER_CERTIFICATE_POLICY_OID`  | _(unset)_               | The operator's certificate-policy OID carried in `certificatePolicies` of every EU DSC (EN 319 412-2 §4.3.3). **Required for EU profiles**; provisioning fails without it.                                                                                                                                                                                                                                                                                                  |
 
+The mdoc issuer certificates cannot be revoked, and neither can the mdocs they sign: see [Limits of X.509 signing and trust](#limits-of-x509-signing-and-trust).
+
 ### X.509 request signing and SD-JWT VC issuer certificates
 
 Tenants provision X.509 request-signing identities through `POST /x509/signers` (OpenID4VP `x509_hash` / `x509_san_dns` client id schemes). Every signer certificate is issued by the service-wide root CA as an ETSI TS 119 411-8 access certificate (policy `NCP-l-eudiwrp`) that names the operator's organisation, configured below; for `x509_san_dns` it also carries the host of `AGENT_OID4VCI_ENDPOINT` as SAN dNSName. A wallet pins the signer's certificate or trusts the root CA (`GET /x509/signers/root-certificate`). Certificate validity requested through the API is bounded (1 day up to 10 years, and never beyond the root CA's own lifetime).
@@ -560,11 +562,11 @@ For HAIP-style SD-JWT VC issuance (`issuerMode: "x5c"`) every OpenID4VCI issuer 
 | `ACCESS_CERTIFICATE_CONTACT_EMAIL`           | _(unset)_                                                   | Support e-mail address of the operator.                                                                                                                                         |
 | `ACCESS_CERTIFICATE_CONTACT_PHONE`           | _(unset)_                                                   | Support phone number in international form, digits only, such as `+4930000000`.                                                                                                 |
 
-The placeholders are for local development: the [startup check](#security-sensitive-variables) refuses them in production. A value of the wrong form stops the service at startup.
+The placeholders are for local development: the [startup check](#security-sensitive-variables) refuses them in production. A value of the wrong form stops the service at startup. For what these certificates cannot do, see [Limits of X.509 signing and trust](#limits-of-x509-signing-and-trust).
 
 ### Trust lists and verifier trust anchors
 
-The service publishes **Heka scheme trust lists** (ETSI TS 119 602 LoTE JWTs at `GET /trust-list`, `GET /trust-list/eaa-providers`, `GET /trust-list/wrpac-providers`) carrying every tenant's issuer certificates. Nothing learned from an upstream (EU) list is ever republished.
+The service publishes **Heka scheme trust lists**, ETSI TS 119 602 lists of trusted entities (LoTEs), each a compact JAdES signature served as `application/jose` and signed (ES256, `x5c`) by a list signer certificate under the service root CA. `GET /trust-list/eaa-providers` carries every tenant's issuer certificates (mdoc IACAs and SD-JWT VC issuer certificates) and the certificates of `TRUST_LIST_PARTNER_CERTIFICATES`; `GET /trust-list/wrpac-providers` carries the service root CA, which issues the request-signing access certificates; `GET /trust-list` is their index, with the pointers of `TRUST_LIST_POINTERS`. These routes need no token. A list's `NextUpdate` is seven days after its issue; the service signs a new list when the content changes, and otherwise a day after the last one, so a list it serves has six days or more left. Nothing learned from an upstream (EU) list is ever republished.
 
 In its own relying-party role, the service verifies a credential that is signed under an X.509 certificate chain (an mdoc, an SD-JWT VC with `x5c`) against the issuers of the sources named in `VERIFIER_TRUST_SOURCES`, and against nothing else. A credential whose issuer chain leads to none of them is rejected. Credentials signed with a DID are not affected.
 
@@ -599,10 +601,7 @@ The EU lists are loaded at startup and then every `VERIFIER_TRUST_REFRESH_SECOND
 
 A list that is not accepted keeps its last accepted copy, and the log names the list and the reason. No copy is used past its own `NextUpdate`: from then on the list contributes nothing until it loads again. When the List of Trusted Lists itself is not accepted, or the document at `EU_LOTL_URL` is another list, no national list is read in that run. A certificate in a list that cannot be parsed is left out and logged, and the rest of the list is used.
 
-Two limits apply:
-
-- **Trust is deployment-wide.** An issuer that a source trusts is trusted in the verifications of every tenant. There is no admission of issuers per tenant or per scheme.
-- **Issuer chains signed with RSA keys cannot be verified.** The key management of the agents (Askar) verifies no RSA signature, so a credential whose issuer certificate chain has an RSA-signed certificate is rejected, also when its issuer is on a list. The lists themselves may be signed with RSA keys.
+What verifier trust cannot do is listed under [Limits of X.509 signing and trust](#limits-of-x509-signing-and-trust).
 
 | Variable                          | Default                                       | Description                                                                                                                                                                                                                                                                                                                                                                                     |
 | --------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -617,6 +616,8 @@ Two limits apply:
 | `EU_LOTE_SOURCES`                 | _(unset)_                                     | JSON array of the TS 119 602 lists to read, required with `lote`. Each entry has `url`; `signerCertificates`, at least one certificate (PEM or base64 DER) that may sign this list and no other; optionally `validation`, `"profile"` (the default) or `"schema"`; and optionally `territories` (see below). An invalid entry, also an unknown property or a URL named twice, refuses to start. |
 | `EU_PID_CREDENTIAL_TYPES`         | `eu.europa.ec.eudi.pid.1,urn:eudi:pid:1`      | Comma-separated credential types (mdoc doctype or SD-JWT VC `vct`, matched exactly) that count as person identification data.                                                                                                                                                                                                                                                                   |
 
+An empty value counts as unset for these variables, and for those of [mDoc issuance](#mdoc-issuance) and [X.509 request signing](#x509-request-signing-and-sd-jwt-vc-issuer-certificates): a Compose file that passes a variable through empty leaves the default in place.
+
 A list of `EU_LOTE_SOURCES` is a compact JAdES signature signed with ES256, ES384, ES512, RS256, RS384, RS512, PS256, PS384 or PS512. Its header names the signer certificate by `x5c`, or by `x5t#S256` or `x5t#o` when it has no `x5c`; the key always comes from the pinned copy of that certificate. The `validation` level says what the list has to be:
 
 - `profile`: an EU PID Providers List or an EU Pub-EAA Providers List as ETSI TS 119 602 profiles them, with the deviations of the lists in use that do not change who is trusted. `territories` names the `SchemeTerritory` values such a list may declare, for example `["DE"]` for a national list; without it the list has to declare `EU`.
@@ -625,6 +626,17 @@ A list of `EU_LOTE_SOURCES` is a compact JAdES signature signed with ES256, ES38
 ```bash
 EU_LOTE_SOURCES='[{"url":"https://lists.example.eu/pid-providers.json","signerCertificates":["MIIB..."]},{"url":"https://lists.example.de/pid-provider.jwt","signerCertificates":["MIIC..."],"validation":"schema"}]'
 ```
+
+#### Limits of X.509 signing and trust
+
+These limits apply to the request signers, the mdoc and SD-JWT VC issuer certificates, Heka's trust lists and verifier trust:
+
+- **Trust is deployment-wide.** An issuer that a source trusts is trusted in the verifications of every tenant. There is no admission of issuers per tenant or per scheme.
+- **Issuer chains signed with RSA keys cannot be verified.** The key management of the agents (Askar) verifies no RSA signature, so a credential whose issuer certificate chain has an RSA-signed certificate is rejected, also when its issuer is on a list. The lists themselves may be signed with RSA keys.
+- **Certificates the service issued cannot be revoked.** There is no CRL or OCSP, so a request signer or issuer certificate ends when it expires, is replaced by rotation, or leaves the trust lists.
+- **mdocs cannot be revoked.** An mdoc has no status entry: it stays valid until it expires.
+- **Access certificates name the operator, not the tenant.** Every request-signing certificate names the organisation of the deployment (`ACCESS_CERTIFICATE_*`), whichever tenant uses it. There are no registration certificates.
+- **EU formats, not EU recognition.** The certificates and lists follow the EU formats, but a deployment is not a notified or registered party of the EU scheme, so EU wallets and verifiers do not trust it on that ground.
 
 ### Logging
 

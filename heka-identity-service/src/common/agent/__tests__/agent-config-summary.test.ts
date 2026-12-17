@@ -6,6 +6,7 @@ import { ProtocolType } from 'common/types'
 import AgentConfig from 'config/agent'
 import { INSECURE_DEFAULTS } from 'config/insecure-defaults'
 
+import { createTestCertificate } from '../../../__tests__/test-certificates'
 import { summarizeAgentConfig } from '../agent-config-summary'
 import { Agent } from '../agent.provider'
 
@@ -22,6 +23,21 @@ const AGENT_ENV_KEYS = [
   'WALLET_POSTGRES_PORT',
   'INDY_ENDORSER_DID',
   'DID_METHODS',
+  'MDOC_ISSUER_PROFILE',
+  'MDOC_ISSUER_COUNTRY',
+  'MDOC_DEFAULT_DOCTYPE',
+  'ACCESS_CERTIFICATE_ORGANIZATION_NAME',
+  'ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER',
+  'ACCESS_CERTIFICATE_COUNTRY',
+  'TRUST_LIST_SCHEME_OPERATOR',
+  'TRUST_LIST_PARTNER_CERTIFICATES',
+  'TRUST_LIST_POINTERS',
+  'VERIFIER_TRUST_SOURCES',
+  'VERIFIER_TRUST_REFRESH_SECONDS',
+  'EU_LOTL_URL',
+  'EU_LOTL_SIGNER_CERTIFICATES',
+  'EU_LOTE_SOURCES',
+  'EU_PID_CREDENTIAL_TYPES',
 ]
 
 const SENTINELS = {
@@ -122,6 +138,49 @@ describe('summarizeAgentConfig', () => {
       networks: oid4vc.networks,
     })
     expect(JSON.stringify(summary)).not.toContain('CREDENTIALS-CONFIG-SENTINEL')
+  })
+
+  it('shows the mdoc issuer, the access certificates and the trust settings, and counts certificates instead of listing them', async () => {
+    const [partnerA, partnerB, lotlSigner, loteSigner] = (
+      await Promise.all(
+        ['Partner A', 'Partner B', 'LotL Signer', 'LoTE Signer'].map((name) => createTestCertificate(name)),
+      )
+    ).map((certificate) => certificate.base64)
+    process.env.MDOC_ISSUER_PROFILE = 'mdl-eu'
+    process.env.MDOC_ISSUER_COUNTRY = 'DE'
+    process.env.MDOC_DEFAULT_DOCTYPE = 'eu.europa.ec.eudi.pid.1'
+    process.env.ACCESS_CERTIFICATE_ORGANIZATION_NAME = 'Example Operator GmbH'
+    process.env.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER = 'VATDE-123456789'
+    process.env.ACCESS_CERTIFICATE_COUNTRY = 'DE'
+    process.env.TRUST_LIST_SCHEME_OPERATOR = 'Example Scheme'
+    process.env.TRUST_LIST_PARTNER_CERTIFICATES = `${partnerA},${partnerB}`
+    process.env.TRUST_LIST_POINTERS = JSON.stringify([
+      { location: 'https://ec.example/lote/pub-eaa.jwt', signerCertificates: [loteSigner] },
+    ])
+    process.env.VERIFIER_TRUST_SOURCES = 'registry,lotl,lote'
+    process.env.VERIFIER_TRUST_REFRESH_SECONDS = '3600'
+    process.env.EU_LOTL_SIGNER_CERTIFICATES = lotlSigner
+    process.env.EU_LOTE_SOURCES = JSON.stringify([
+      { url: 'https://ec.example/lote/pid-providers.jwt', signerCertificates: [loteSigner] },
+    ])
+
+    const summary = summarizeAgentConfig(AgentConfig())
+
+    expect(summary.mdocIssuer).toEqual({ profile: 'mdl-eu', country: 'DE', defaultDocType: 'eu.europa.ec.eudi.pid.1' })
+    expect(summary.accessCertificate).toEqual({
+      organizationName: 'Example Operator GmbH',
+      organizationIdentifier: 'VATDE-123456789',
+      country: 'DE',
+    })
+    expect(summary.trustLists).toEqual({ schemeOperator: 'Example Scheme', partnerCertificates: 2, pointers: 1 })
+    expect(summary.verifierTrust).toEqual({
+      sources: ['registry', 'lotl', 'lote'],
+      refreshSeconds: 3600,
+      euLotlUrl: 'https://ec.europa.eu/tools/lotl/eu-lotl.xml',
+      euLoteUrls: ['https://ec.example/lote/pid-providers.jwt'],
+      euPidCredentialTypes: ['eu.europa.ec.eudi.pid.1', 'urn:eudi:pid:1'],
+    })
+    expectNoSecrets(JSON.stringify(summary), [partnerA, partnerB, lotlSigner, loteSigner])
   })
 
   it('logs an unparsable node address as a placeholder', () => {

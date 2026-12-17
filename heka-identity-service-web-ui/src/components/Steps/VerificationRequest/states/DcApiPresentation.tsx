@@ -5,10 +5,7 @@ import { useSelector } from 'react-redux';
 import { PresentationRequestContext } from '@/components/Steps';
 import { getPresentationRequestIsLoading } from '@/entities/Presentation/model/selectors/presentationSelector';
 import { requestPresentation } from '@/entities/Presentation/model/services/requestPresentation';
-import {
-  fetchX509Signers,
-  X509Signer,
-} from '@/entities/X509Signer';
+import { fetchX509Signers, X509Signer } from '@/entities/X509Signer';
 import { isEnvDefaultSignerX5c } from '@/shared/lib/dcApi';
 import { useAppDispatch } from '@/shared/lib/hooks/useAppDispatch';
 import { Button } from '@/shared/ui/Button';
@@ -88,14 +85,21 @@ export const DcApiPresentation = ({
           prefix: signer.clientIdPrefix,
           label: `${signer.fingerprint.slice(0, 12)}…`,
         }) +
-        (signer.isDefault ? ` ${t('PresentationOptions.signer.defaultTag')}` : '') +
-        (signer.expired ? ` ${t('PresentationOptions.signer.expiredTag')}` : '');
+        (signer.isDefault
+          ? ` ${t('PresentationOptions.signer.defaultTag')}`
+          : '') +
+        (signer.expired
+          ? ` ${t('PresentationOptions.signer.expiredTag')}`
+          : '');
       // An expired certificate cannot sign a request the wallet would accept — shown, not selectable.
       return { value: signer.id, content, isDisabled: signer.expired };
     };
 
     return [
-      { value: SIGNER_DEFAULT, content: t('PresentationOptions.signer.default') },
+      {
+        value: SIGNER_DEFAULT,
+        content: t('PresentationOptions.signer.default'),
+      },
       { value: SIGNER_DID, content: t('PresentationOptions.signer.did') },
       ...signers.map(signerOption),
     ];
