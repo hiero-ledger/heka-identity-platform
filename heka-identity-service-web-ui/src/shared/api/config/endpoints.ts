@@ -25,11 +25,18 @@ export const agencyEndpoints = {
   createOpenIdIssuer: `/openid4vc/issuer`,
   createOpenIdVerifier: `/openid4vc/verifier`,
   getX509Signers: `/x509/signers`,
+  getConnections: 'connections',
   createConnection: 'connections/create-invitation',
   getConnectionState: (id: string) => `connections/${id}`,
   offerAnoncredsCredential: `/credentials/offer`,
   getCredentialConfig: '/credentials/config',
   getAnoncredsCredentialState: (id: string) => `credentials/${id}`,
+  getAnoncredsCredentials: '/credentials',
+  revokeAnoncredsCredential: (id: string) =>
+    `/credentials/${encodeURIComponent(id)}/revoke`,
+  getOpenIdIssuanceSessions: '/openid4vc/issuance-session',
+  revokeOpenIdIssuanceSession: (id: string) =>
+    `/openid4vc/issuance-session/${encodeURIComponent(id)}/revoke`,
   requestAnoncredsPresentation: `/proofs/request`,
   getAnoncredsPresentationState: (id: string) => `proofs/${id}`,
   getUserData: `/user`,
@@ -46,14 +53,13 @@ export const agencyEndpoints = {
   getSingleVerificationTemplate: (id: string) =>
     `/verification-templates/${id}`,
   prepareWallet: '/prepare-wallet',
-};
-
-export const authEndpoints = {
-  token: `/oauth/token`,
-  refresh: `/oauth/refresh`,
-  register: `/user/register`,
-  revoke: `/oauth/revoke`,
-  profile: `/user/profile`,
-  requestChangePassword: '/user/password/change-request',
-  changePassword: '/user/password/change',
+  startGithubLink: '/v2/contributor-onboarding/github/link/start',
+  completeGithubLink: '/v2/contributor-onboarding/github/link/callback',
+  contributorOnboardingStatus: '/v2/contributor-onboarding/status',
+  requestGpgChallenge: '/v2/gpg-challenge/request',
+  verifyGpgChallenge: '/v2/gpg-challenge/verify',
+  contributorCredentialOffer: '/v2/contributor-credential/offer',
+  contributorCredentialOfferState: (issuanceSessionId: string) =>
+    `/v2/contributor-credential/offer/${encodeURIComponent(issuanceSessionId)}`,
+  unlinkGithub: '/v2/contributor-onboarding/github',
 };

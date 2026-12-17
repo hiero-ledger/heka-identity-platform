@@ -4,7 +4,7 @@ export default {
       logo: 'Heka Identity Service',
       copyLink: 'click this link to copy.',
       scanQR: 'Scan QR code with your mobile wallet or',
-      schemas: 'Schemes',
+      schemas: 'Schemas',
       templates: 'Templates',
       loadingSchemas: 'Loading schemes ...',
       loadingTemplates: 'Loading templates ...',
@@ -18,8 +18,6 @@ export default {
       logo: 'Logo',
       background: 'Background color',
       esc: 'Esc',
-      elevatedType: 'elevated',
-      textType: 'text',
       saveAsTemplate: 'Save as template',
       plus: 'Plus',
       save: 'Save',
@@ -28,6 +26,10 @@ export default {
       menu: 'Menu',
       yes: 'Yes',
       cancel: 'Cancel',
+      create: 'Create',
+      showText: 'Show text',
+      hideText: 'Hide text',
+      reload: 'Reload page',
     },
     imageAlts: {
       schemaLogo: 'Schema logo',
@@ -35,6 +37,11 @@ export default {
     },
     messages: {
       copyLink: 'Copied',
+      notImplemented: 'Not implemented yet',
+    },
+    values: {
+      yes: 'Yes',
+      no: 'No',
     },
   },
   Home: {
@@ -64,7 +71,17 @@ export default {
       presentationRequest: 'Presentation Request',
       verificationRequest: 'Credential verification request',
       presentationReceived: 'Credential verified',
+      presentationFailed: 'Verification failed',
       verify: 'Verify Credential',
+      txCode: 'Enter this transaction code in your wallet:',
+    },
+    messages: {
+      offerExpires: 'The offer expires {{time}}.',
+      presentationRevoked: 'The credential has been revoked.',
+      presentationExpired:
+        'The verification request expired before the wallet responded.',
+      presentationFailed:
+        'The credential could not be verified, or the holder declined the request.',
     },
     buttons: {
       issue: 'Issue',
@@ -72,6 +89,26 @@ export default {
       request: 'Request',
       verifyMore: 'Verify more credential',
       startAgain: 'Start again',
+      copyTxCode: 'Copy code',
+    },
+  },
+  Connection: {
+    titles: {
+      existing: 'Send to an existing connection',
+      selectConnection: 'Select connection',
+      name: 'Connection name (optional)',
+      nameHint:
+        'Helps you find this connection later. Only you can see it; the holder does not.',
+      unnamed: 'Unnamed connection ({{id}})',
+      waitingOffer:
+        'Credential offer sent. Waiting for the holder to accept it in their wallet.',
+      waitingRequest:
+        'Verification request sent. Waiting for the holder to respond in their wallet.',
+    },
+    buttons: {
+      apply: 'Apply',
+      send: 'Send',
+      useQr: 'Use QR code instead',
     },
   },
   Profile: {
@@ -83,10 +120,14 @@ export default {
       preparation: 'Wait for the user to prepare',
       firstSignIn:
         'You were redirected to this page since you signed in for the first time',
-      passwordChanged: 'Password changed successfully',
     },
     buttons: {
       submit: 'Save',
+      changePassword: 'Change password',
+    },
+    validation: {
+      issuerRequired: 'Issuer is required',
+      issuerMaxLength: 'Maximum length is {{max}}',
     },
   },
   Demo: {
@@ -95,12 +136,21 @@ export default {
     },
   },
   AgeVerificationDemo: {
+    titles: {
+      main: 'Age Verification Demo',
+    },
     ageCheck: {
       label: 'Verify age (18+)',
     },
     result: {
       verified: 'Age Verified',
       notVerified: 'Age Not Verified',
+    },
+    messages: {
+      noMdlSchema:
+        'This demo needs the "{{name}}" schema, which the demo account does not have.',
+      schemasNotLoaded:
+        'The demo schemas could not be loaded. Please try again later.',
     },
   },
   PresentationOptions: {
@@ -140,6 +190,35 @@ export default {
         'This browser cannot present credentials with the Digital Credentials API. Try the QR code option instead.',
     },
   },
+  Present: {
+    titles: {
+      main: 'Present a credential',
+      invalid: 'This presentation link is not valid',
+      verifier: 'Verifier (client_id)',
+      requestHost: 'Request hosted at',
+    },
+    messages: {
+      done: 'Your wallet has answered the verifier.',
+      notVouched:
+        "Heka only passes this request on to your wallet and doesn't vouch for the verifier.",
+      tooLongForQR: 'This request is too long for a QR code:',
+    },
+    errors: {
+      missing:
+        'The link must name the verifier (client_id) and the address of its request (request_uri).',
+      requestUri: 'The request must be fetched from an https address.',
+      method: 'request_uri_method must be get or post.',
+    },
+  },
+  WebWallet: {
+    buttons: {
+      open: 'Open in Heka Web Wallet',
+    },
+    messages: {
+      failed: 'The Heka Web Wallet could not complete the request.',
+      noAnswer: 'No answer from the Heka Web Wallet; reload the page.',
+    },
+  },
   IssueCredential: {
     titles: {
       main: 'Issue credential',
@@ -160,7 +239,7 @@ export default {
     },
     menuItemNames: {
       templates: 'Templates',
-      schemas: 'Schemes',
+      schemas: 'Schemas',
       credentialDefinitions: 'Credential definitions',
       dids: 'DIDs',
       issuedCredentials: 'Issued credentials',
@@ -168,6 +247,56 @@ export default {
     },
     errors: {
       BadContext: 'Credential issuance context is invalid',
+    },
+    issuedCredentials: {
+      title: 'Issued credentials',
+      loading: 'Loading issued credentials',
+      empty: 'No issued credentials yet',
+      emptyDescription:
+        'Credentials appear here once the holder has accepted them.',
+      loadError: 'Could not load the issued credentials.',
+      retry: 'Retry',
+      columns: {
+        schema: 'Schema',
+        protocol: 'Protocol',
+        format: 'Format',
+        issued: 'Issued',
+        status: 'Status',
+      },
+      protocols: {
+        didcomm: 'DIDComm',
+        oid4vc: 'OpenID4VC',
+      },
+      status: {
+        active: 'Active',
+        revoked: 'Revoked',
+        notRevocable: 'Not revocable',
+        unknown: 'Status unknown',
+      },
+      details: {
+        schema: 'Schema',
+        protocol: 'Protocol',
+        format: 'Format',
+        issued: 'Issued',
+        status: 'Status',
+        issuerDid: 'Issuer DID',
+        credentialDefinitionId: 'Credential definition ID',
+        credentialConfigurations: 'Credential configuration(s)',
+        recordId: 'Record ID',
+      },
+      buttons: {
+        revoke: 'Revoke',
+      },
+      confirmation: {
+        text: 'Revoke this credential?',
+        details: 'Revocation cannot be undone.',
+        accept: 'Revoke',
+        cancel: 'Cancel',
+      },
+      messages: {
+        revoked: 'Credential revoked',
+        alreadyRevoked: 'The credential was already revoked',
+      },
     },
     schema: {
       create: 'Create schema',
@@ -180,6 +309,10 @@ export default {
       issuedBy: 'Issued by {{issuerName}}',
       hidden: 'Schema was hidden successfully',
       activated: 'Schema was activated successfully',
+      filters: {
+        active: 'Active',
+        hidden: 'Hidden',
+      },
       actions: {
         edit: 'Edit',
         register: 'Register',
@@ -227,7 +360,7 @@ export default {
     },
     warnings: {
       schemaIsNotRegistered:
-        'The scheme is not yet registered. For verification, please register it first in the "Issue credential.Schemes" section.',
+        'The schema is not yet registered. For verification, please register it first in the "Issue credential.Schemas" section.',
     },
     errors: {
       BadContext: 'Credential verification context is invalid',
@@ -237,37 +370,42 @@ export default {
       advancedVerification: 'Advanced verification',
     },
   },
+  Contributor: {
+    titles: {
+      main: 'Contributor Hub',
+      unlink: 'Unlink your GitHub account?',
+    },
+    descriptions: {
+      receiveCredential:
+        'Request an offer, then scan its QR code with your mobile wallet or open it in the Heka Web Wallet.',
+    },
+    buttons: {
+      requestOffer: 'Request credential offer',
+      requestNewOffer: 'Request a new offer',
+      checkAgain: 'Check again',
+      unlink: 'Unlink GitHub account',
+      retry: 'Try again',
+    },
+    messages: {
+      credentialReceived: 'Your wallet has received the credential.',
+      offerExpired: 'This offer has expired.',
+      offerFailed: 'The wallet could not receive the credential.',
+      offerUnchecked: "The offer's state could not be checked.",
+      unlinkDetails:
+        'Credentials already issued to you stay valid until they expire. You can link a GitHub account again afterwards.',
+      statusFailed: 'Your onboarding status could not be loaded.',
+    },
+  },
   SignIn: {
     titles: {
-      username: 'User name',
-      password: 'Password',
-      // forgotAccount: 'Forgot account?',
+      main: 'Sign in',
+      providerNote:
+        'You will be redirected to the identity provider to sign in or create an account.',
     },
     buttons: {
       signIn: 'Sign in',
       signOut: 'Sign out',
       createAccount: 'Create account',
-    },
-  },
-  SignUp: {
-    titles: {
-      username: 'User name',
-      password: 'Password',
-      repeatPassword: 'Repeat password',
-    },
-    buttons: {
-      createAccount: 'Create account',
-    },
-  },
-  ChangePassword: {
-    titles: {
-      modal: 'Password',
-      currentPassword: 'Current password',
-      password: 'New password',
-      confirmPassword: 'Confirm new password',
-    },
-    buttons: {
-      save: 'Save',
     },
   },
   CreateSchema: {
@@ -284,6 +422,16 @@ export default {
       noCredentialFields: 'No credential fields',
       credentialFieldsRequired: 'Credential fields are required',
       credentialFieldsShouldBeUnique: 'Credential fields names must be unique',
+    },
+    validation: {
+      nameRequired: 'Schema name is required',
+      nameMaxLength:
+        'Schema name length must be less than or equal to {{max}} characters long',
+      fieldRequired: 'Credential field is required',
+      fieldMaxLength:
+        'Credential field length must be less than or equal to {{max}} characters long',
+      fieldPattern:
+        'Credential field must contain only latin chars, digits, parentheses, underscores and dashes',
     },
     buttons: {
       submit: 'Create',
@@ -344,7 +492,7 @@ export default {
     warnings: {
       verification: {
         schemaIsNotRegistered:
-          'The scheme is not yet registered. For create verification template, please register it first in the "Issue credential.Schemes" section.',
+          'The schema is not yet registered. For create verification template, please register it first in the "Issue credential.Schemas" section.',
       },
     },
     confirmation: {

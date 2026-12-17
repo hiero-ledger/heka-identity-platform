@@ -7,8 +7,10 @@ import {
 import { AxiosInstance } from 'axios';
 
 import { ConnectionSchema } from '@/entities/Connection';
+import { ContributorSchema } from '@/entities/Contributor';
 import { CredentialSchema } from '@/entities/Credential';
 import { IssuanceTemplateSchema } from '@/entities/IssuanceTemplate';
+import { IssuedCredentialsSchema } from '@/entities/IssuedCredential';
 import { PresentationSchema } from '@/entities/Presentation/model/types/presentation';
 import { SchemasSchema } from '@/entities/Schema';
 import { UserSchema } from '@/entities/User';
@@ -21,7 +23,9 @@ export interface StateSchema {
   presentations: PresentationSchema;
   issuanceTemplates: IssuanceTemplateSchema;
   verificationTemplates: VerificationTemplateSchema;
+  issuedCredentials: IssuedCredentialsSchema;
   user: UserSchema;
+  contributor: ContributorSchema;
 }
 
 export type StateSchemaKey = keyof StateSchema;
@@ -42,7 +46,6 @@ export interface ReduxStoreWithManager extends EnhancedStore<StateSchema> {
 export interface ThunkExtraArg {
   agencyDemoApi: AxiosInstance;
   agencyApi: AxiosInstance;
-  authApi: AxiosInstance;
 }
 
 export interface ThunkConfig<T> {

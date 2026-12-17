@@ -4,6 +4,7 @@ export {
   TOKEN_STATUS_LIST_TTL_SECONDS,
   TokenStatus,
   ReservedTokenStatusListIndexes,
+  TokenStatusListEntries,
   TokenStatusListService,
   TokenStatusListSignerIdentity,
 } from './token-status-list/token-status-list.service'

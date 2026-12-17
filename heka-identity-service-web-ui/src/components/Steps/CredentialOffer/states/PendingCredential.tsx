@@ -1,80 +1,59 @@
-import React, { useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
+import { useCallback } from 'react';
 import { useSelector } from 'react-redux';
 
-import { CopyLink } from '@/components/Link/CopyLink';
-import { QRCode } from '@/components/QRCode';
-import { pollTimeout } from '@/const/behaviour';
+import { ConnectionChoiceOptions } from '@/components/ExistingConnection';
 import {
   getCredentialOfferId,
   getIsCredentialSent,
 } from '@/entities/Credential/model/selectors/credentialSelector';
 import { updateCredentialState } from '@/entities/Credential/model/services/updateCredentialState';
 import { ProtocolType } from '@/entities/Schema/model/types/schema';
+import { useRecordUpdates } from '@/shared/hooks/recordUpdates';
 import { useAppDispatch } from '@/shared/lib/hooks/useAppDispatch';
-import { Column, Row } from '@/shared/ui/Grid';
-import { Loader } from '@/shared/ui/Loader/Loader';
 
-import * as cls from '../CredentialOffer.module.scss';
+import { CredentialOfferView } from './CredentialOfferView';
 
 interface PendingCredentialParams {
   value?: string;
   protocolType?: ProtocolType;
   useDemo?: boolean;
+  // Aries only: name the new connection or send over an existing one
+  connection?: ConnectionChoiceOptions;
 }
 
 export const PendingCredential = ({
   value,
   protocolType,
   useDemo,
+  connection,
 }: PendingCredentialParams) => {
-  const { t } = useTranslation();
   const dispatch = useAppDispatch();
 
   const credentialOfferId = useSelector(getCredentialOfferId);
   const isCredentialSent = useSelector(getIsCredentialSent);
 
-  useEffect(() => {
-    if (credentialOfferId && protocolType && !isCredentialSent) {
-      const polling = setInterval(() => {
-        dispatch(
-          updateCredentialState({
-            protocolType: protocolType,
-            id: credentialOfferId,
-            useDemo,
-          }),
-        );
-      }, pollTimeout);
-      return () => clearInterval(polling);
-    }
-  }, [credentialOfferId, isCredentialSent, protocolType, dispatch, useDemo]);
+  const refreshCredentialState = useCallback(() => {
+    if (!credentialOfferId || !protocolType) return;
+    dispatch(
+      updateCredentialState({
+        protocolType: protocolType,
+        id: credentialOfferId,
+        useDemo,
+      }),
+    );
+  }, [credentialOfferId, protocolType, dispatch, useDemo]);
+
+  useRecordUpdates({
+    recordId: protocolType ? credentialOfferId : undefined,
+    isDone: isCredentialSent,
+    refresh: refreshCredentialState,
+    useDemo,
+  });
 
   return (
-    <>
-      <Column
-        justifyContent="flex-start"
-        alignItems="flex-start"
-        className={cls.header}
-      >
-        <Row className={cls.title}>{t('Flow.titles.credentialOffer')}</Row>
-        <Row
-          className={cls.description}
-          alignItems="center"
-        >
-          <p>
-            {t('Common.titles.scanQR')}&nbsp;
-            <CopyLink value={value} />
-          </p>
-        </Row>
-      </Column>
-      <Column
-        className={cls.mainContent}
-        justifyContent="center"
-        alignItems="center"
-      >
-        {!value && <Loader />}
-        {value && <QRCode content={value} />}
-      </Column>
-    </>
+    <CredentialOfferView
+      value={value}
+      connection={connection}
+    />
   );
 };

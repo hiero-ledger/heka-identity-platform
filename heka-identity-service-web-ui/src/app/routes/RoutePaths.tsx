@@ -1,8 +1,9 @@
 export enum ROUTES {
   MAIN = '/',
   PROFILE = '/profile',
+  GITHUB_CALLBACK = '/github/callback',
   SIGN_IN = '/sign-in',
-  SIGN_UP = '/sign-up',
+  PRESENT = '/present',
   DEMO = '/demo',
   AGE_DEMO = '/age-demo',
   ISSUE_CREDENTIAL = '/issue-credential/*',
@@ -16,10 +17,13 @@ export enum ROUTES {
   ISSUE_CREDENTIAL_SCHEMAS = '/issue-credential/schemas',
   ISSUE_CREDENTIAL_CREDENTIAL_DEFINITIONS = '/issue-credential/credential-definitions',
   ISSUE_CREDENTIAL_DIDS = '/issue-credential/dids',
+  ISSUE_CREDENTIAL_ISSUED_CREDENTIALS = '/issue-credential/issued-credentials',
   ISSUE_ADVANCED_ISSUE = '/issue-credential/advanced-issue',
   ISSUE_CREDENTIAL_FROM_TEMPLATE = '/issue-credential/from-template',
   ISSUE_TEMPLATE = '/issue-credential/template',
   VERIFY_TEMPLATE = '/verify-credential/template',
+  CONTRIBUTOR = '/contributor',
+  CONTRIBUTOR_ONBOARDING = '/contributor/onboarding',
 }
 
 export default ROUTES;

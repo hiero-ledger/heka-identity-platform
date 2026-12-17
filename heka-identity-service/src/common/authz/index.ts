@@ -1,2 +1,5 @@
+export { AuthorizationService } from './authorization.service'
+export { AuthzModule } from './authz.module'
+export { CREDENTIAL_REVOKING_ROLES } from './role-sets'
 export { RoleGuard } from './role.guard'
-export { Roles } from './roles.decorator'
+export { ANY_ROLE_KEY, AnyRole, Roles, ROLES_KEY } from './roles.decorator'

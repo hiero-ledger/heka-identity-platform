@@ -1,4 +1,4 @@
-import { Entity, ManyToOne, Property } from '@mikro-orm/decorators/legacy'
+import { Entity, Index, ManyToOne, Property } from '@mikro-orm/decorators/legacy'
 
 import { Identified } from './identified.entity'
 import { User } from './user.entity'
@@ -29,13 +29,14 @@ interface TokenStatusListProps {
 
 /**
  * An IETF Token Status List (draft-ietf-oauth-status-list) referenced by SD-JWT VCs through their
- * `status.status_list` claim. One list per (owner, signing key), keyed by `signerKeyId`, so it outlives
- * certificate renewal (the key is kept — see `ManagedCertificateService`).
+ * `status.status_list` claim. One list per (tenant context, signing key), keyed by `signerKeyId`; every
+ * member of a shared wallet uses the same lists. `owner` is the user who created the list.
  *
  * App-DB entity rather than an Askar record: the public download route resolves a list by id with no
  * tenant context.
  */
 @Entity()
+@Index({ properties: ['tenantContextId', 'signerKeyId'] })
 export class TokenStatusList extends Identified {
   /** `iss` of the referenced credentials (a DID or the https issuer URL). */
   @Property({ nullable: false, type: 'string' })

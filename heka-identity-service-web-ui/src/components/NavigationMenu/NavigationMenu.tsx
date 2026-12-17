@@ -1,4 +1,4 @@
-import React, { ReactElement, useCallback } from 'react';
+import { ReactElement, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -11,8 +11,11 @@ import {
   getUserName,
 } from '@/entities/User/model/selectors/userSelector';
 import IssueIcon from '@/shared/assets/icons/dashboard-outline.svg';
+import UserIcon from '@/shared/assets/icons/user.svg';
 import VerifyIcon from '@/shared/assets/icons/verified-outline-rounded.svg';
 import WalletIcon from '@/shared/assets/icons/wallet-outline.svg';
+import { features } from '@/shared/config/features';
+import { clickableProps } from '@/shared/lib/a11y/clickable';
 import { classNames } from '@/shared/lib/classNames';
 import { Button } from '@/shared/ui/Button';
 import { Column, Row } from '@/shared/ui/Grid';
@@ -51,6 +54,7 @@ const desktopMenuItems: Array<DesktopMenuItem> = [
       ROUTES.ISSUE_CREDENTIAL_SCHEMAS,
       ROUTES.ISSUE_CREDENTIAL_CREDENTIAL_DEFINITIONS,
       ROUTES.ISSUE_CREDENTIAL_DIDS,
+      ROUTES.ISSUE_CREDENTIAL_ISSUED_CREDENTIALS,
       ROUTES.ISSUE_CREDENTIAL_FROM_TEMPLATE,
     ],
   },
@@ -66,7 +70,18 @@ const desktopMenuItems: Array<DesktopMenuItem> = [
       ROUTES.VERIFY_CREDENTIAL_FROM_TEMPLATE,
     ],
   },
+  ...(features.contributorVerification
+    ? [
+        {
+          icon: <UserIcon {...desktopIconProps} />,
+          title: i18next.t('Contributor.titles.main'),
+          route: ROUTES.CONTRIBUTOR,
+          active: [ROUTES.CONTRIBUTOR, ROUTES.CONTRIBUTOR_ONBOARDING],
+        },
+      ]
+    : []),
 ];
+
 export const DesktopNavigationMenu = () => {
   const { t } = useTranslation();
 
@@ -106,7 +121,13 @@ export const DesktopNavigationMenu = () => {
               [cls.activeItem]: menuItem.active.includes(pathname),
               [cls.disabled]: isPreparingUser,
             })}
-            onClick={() => onNavigate(menuItem.route)}
+            aria-current={
+              menuItem.active.includes(pathname) ? 'page' : undefined
+            }
+            {...clickableProps(() => onNavigate(menuItem.route), {
+              role: 'link',
+              disabled: isPreparingUser,
+            })}
           >
             {menuItem.icon}
             {menuItem.title}
@@ -163,6 +184,7 @@ const mobileMenuItems: Array<DesktopMenuItem> = [
       ROUTES.ISSUE_CREDENTIAL_SCHEMAS,
       ROUTES.ISSUE_CREDENTIAL_CREDENTIAL_DEFINITIONS,
       ROUTES.ISSUE_CREDENTIAL_DIDS,
+      ROUTES.ISSUE_CREDENTIAL_ISSUED_CREDENTIALS,
       ROUTES.ISSUE_CREDENTIAL_FROM_TEMPLATE,
     ],
   },
@@ -178,6 +200,16 @@ const mobileMenuItems: Array<DesktopMenuItem> = [
       ROUTES.VERIFY_CREDENTIAL_FROM_TEMPLATE,
     ],
   },
+  ...(features.contributorVerification
+    ? [
+        {
+          icon: <UserIcon {...mobileIconProps} />,
+          title: i18next.t('Contributor.titles.main'),
+          route: ROUTES.CONTRIBUTOR,
+          active: [ROUTES.CONTRIBUTOR, ROUTES.CONTRIBUTOR_ONBOARDING],
+        },
+      ]
+    : []),
 ];
 
 export const MobileNavigationMenu = () => {
@@ -213,7 +245,13 @@ export const MobileNavigationMenu = () => {
               [cls.activeItem]: menuItem.active.includes(pathname),
               [cls.disabled]: isPreparingUser,
             })}
-            onClick={() => onNavigate(menuItem.route)}
+            aria-current={
+              menuItem.active.includes(pathname) ? 'page' : undefined
+            }
+            {...clickableProps(() => onNavigate(menuItem.route), {
+              role: 'link',
+              disabled: isPreparingUser,
+            })}
           >
             {menuItem.icon}
             {menuItem.title}

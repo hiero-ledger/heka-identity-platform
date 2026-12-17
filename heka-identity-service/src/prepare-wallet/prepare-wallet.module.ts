@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common'
 
 import { AgentModule } from 'common/agent'
+import { WalletLockModule } from 'common/wallet-lock'
 import { DidModule } from 'did'
 import { MdocIssuerCaModule } from 'mdoc-issuer-ca'
 import { OpenId4VcIssuerModule } from 'openid4vc/issuer/issuer.module'
@@ -19,6 +20,7 @@ import { UserModule } from 'user'
     UserModule,
     AgentModule,
     MdocIssuerCaModule,
+    WalletLockModule,
   ],
   controllers: [PrepareWalletController],
   providers: [PrepareWalletService],

@@ -7,9 +7,9 @@ export interface DidDocument {
   verificationMethod: Array<VerificationMethod>;
 }
 
+/** Access token of the OIDC session, mirrored from the OIDC client; refresh tokens stay in the client. */
 export interface Tokens {
   accessToken: string | null;
-  refreshToken: string | null;
 }
 
 export interface User {
@@ -18,18 +18,23 @@ export interface User {
   did?: string | null;
   didMethods?: Array<string>;
   didDocuments?: Array<DidDocument>;
+  /** The DID method `didDocuments` were fetched for */
+  didDocumentsMethod?: string;
   messageDeliveryType?: string | null;
   webHook?: string | null;
   issuerName?: string | null;
   backgroundColor?: string | null;
   logo?: string | null;
   registeredAt?: string | null;
+  /** From `GET /user`; unknown (`undefined`) until it is loaded or after the session ends */
+  canRevokeCredentials?: boolean;
 }
 
 export interface UserSchema {
   isLoading: boolean;
-  isRegistered: boolean;
   isPreparing: boolean;
   data?: User;
   error?: string;
+  /** requestId of the latest fetchDidDocuments: answers for a previously selected network are ignored */
+  didDocumentsRequestId?: string;
 }

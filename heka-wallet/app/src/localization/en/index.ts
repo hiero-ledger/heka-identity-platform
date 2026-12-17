@@ -58,7 +58,6 @@ const translation = {
     "UsePasskeyToAuth": "Please use passkey to authenticate with backup service"
   },
   "Crypto": {
-    "Title": "Keplr Wallet",
     "Balance": "Balance",
     "Token": "Token",
     "Staked": "Staked",
@@ -129,7 +128,6 @@ const translation = {
       }
     },
     "Account": {
-      "KeplrAccount": "Keplr Account",
       "NoAccount": "No account",
       "SelectAccount": "Select Account",
       "Selected": "{{name}} (Selected)",
@@ -187,6 +185,7 @@ const translation = {
     "Issuer": "Issuer",
     "AddCredential": "Add Credential",
     "EmptyList": "Your wallet is empty.",
+    "LoadFailed": "Some credentials could not be loaded.",
     "AddFirstCredential": "Add your first credential",
     "UnknownIssuer": "Unknown issuer",
     "UnknownVerifier": "Unknown verifier"
@@ -201,6 +200,13 @@ const translation = {
     "RequestedInformation": "Requested information",
     "PresentationOnTheWay": "Your presentation is on the way.",
     "PresentationAccepted": "You're in! \nYour credential proof has been accepted.",
+    "VerificationFailedTitle": "The verifier could not verify your credential",
+    "VerificationFailedMessage": "The credential may have been revoked or may have expired. Contact the issuer if you think this is a mistake.",
+    "CredentialRevokedTitle": "This credential has been revoked by its issuer",
+    "CredentialRevokedMessage": "The verifier did not accept it. Contact the issuer.",
+    "RevokedCredentialCannotBeShared": "It can't be shared with the verifier. Contact the issuer to get a new credential.",
+    "PresentationRejectedTitle": "The verifier did not accept your presentation",
+    "PresentationRejectedMessage": "Try again later or contact the verifier.",
   },
   "Notifications": {
     "CredentialOffer": "Credential offer",
@@ -224,8 +230,6 @@ const translation = {
     "UsingCredentialsBody": "To receive and use credentials you use the “Scan” feature in the app to scan a special QR code. Information is sent and received over a private, encrypted connection.",
     "PrivacyConfidentiality": "Privacy and confidentiality",
     "PrivacyParagraph": "You approve every use of information from your Heka Wallet App. You also only share what is needed for a situation. App administration or other third parties are not informed on when and how you use your digital credentials.",
-    "KeplrWalletTitle": "Keplr wallet integration",
-    "KeplrWalletBody": "Heka Wallet App provides crypto wallet functionality by integrating open-source Keplr wallet. This wallet can be used to receive and transfer various crypto tokens.\n\nYou can access your crypto wallet using ”Open Keplr wallet” button on a home screen.",
     "GetStarted": "Get Started",
     "SkipA11y": "Skip introduction",
     "AlreadyHaveAWallet": "Already have a backed-up wallet?",

@@ -1,3 +1,5 @@
+import type { DidDocument } from '@credo-ts/core'
+
 import { OpenId4VcVerificationSessionState } from '@credo-ts/openid4vc'
 import { createMock } from '@golevelup/ts-vitest'
 import { InternalServerErrorException, UnprocessableEntityException } from '@nestjs/common'
@@ -5,8 +7,31 @@ import { InternalServerErrorException, UnprocessableEntityException } from '@nes
 import { TenantAgent } from 'common/agent'
 import { X509SignerService } from 'x509-signing'
 
-import { didResolutionResultStub, verificationSessionRecordStub } from '../../../../test/helpers/mock-records'
+import {
+  didRecordStub,
+  didResolutionResultStub,
+  verificationSessionRecordStub,
+} from '../../../../test/helpers/mock-records'
+import { selectSigningKey } from '../../../common/did-registrar/did-signing-key'
 import { OpenId4VcVerificationSessionService } from '../verification-session.service'
+
+// The key is chosen among those the wallet holds (`selectSigningKey`, tested on its own). Here the wallet holds every
+// key: the first verification method of the right purposes is taken
+vi.mock('../../../common/did-registrar/did-signing-key', async (importOriginal) => {
+  const { signingKeyCandidates } =
+    await vi.importActual<typeof import('../../../utils/oid4vc')>('../../../utils/oid4vc')
+  return {
+    ...(await importOriginal<typeof import('../../../common/did-registrar/did-signing-key')>()),
+    selectSigningKey: vi.fn(
+      (
+        _tenantAgent: unknown,
+        didDocument: DidDocument,
+        purposes: Array<'assertionMethod' | 'authentication'>,
+        keyId?: string,
+      ) => Promise.resolve({ didUrl: signingKeyCandidates(didDocument, purposes, keyId)[0] }),
+    ),
+  }
+})
 
 describe('OpenId4VcVerificationSessionService', () => {
   let service: OpenId4VcVerificationSessionService
@@ -61,6 +86,7 @@ describe('OpenId4VcVerificationSessionService', () => {
       context: {},
       dids: {
         resolve: vi.fn(),
+        getCreatedDids: vi.fn().mockResolvedValue([]),
       },
     })
   })
@@ -92,6 +118,8 @@ describe('OpenId4VcVerificationSessionService', () => {
       expect(result.id).toBe('vs-1')
       expect(result.publicVerifierId).toBe('verifier-1')
       expect(result.sharedAttributes).toBeUndefined()
+      expect(result.presentedCredentials).toBeUndefined()
+      expect(mockGetVerifiedAuthorizationResponse).not.toHaveBeenCalled()
     })
 
     test('should extract attributes from sd-jwt presentation when state is ResponseVerified', async () => {
@@ -103,6 +131,7 @@ describe('OpenId4VcVerificationSessionService', () => {
             {
               claimFormat: 'dc+sd-jwt',
               header: { typ: 'vc+sd-jwt' },
+              payload: { vct: 'https://example.com/vct', iss: 'did:key:z6Mk1234' },
               prettyClaims: {
                 vct: 'https://example.com/vct',
                 cnf: {},
@@ -132,6 +161,7 @@ describe('OpenId4VcVerificationSessionService', () => {
           presentations: [
             {
               jwt: { header: { typ: 'JWT' } },
+              claimFormat: 'jwt_vp',
               presentation: {
                 verifiableCredential: [
                   {
@@ -189,6 +219,7 @@ describe('OpenId4VcVerificationSessionService', () => {
               {
                 claimFormat: 'dc+sd-jwt',
                 header: { typ: 'vc+sd-jwt' },
+                payload: { vct: 'https://example.com/vct', iss: 'did:key:z6Mk1234' },
                 prettyClaims: {
                   vct: 'https://example.com/vct',
                   cnf: {},
@@ -223,6 +254,182 @@ describe('OpenId4VcVerificationSessionService', () => {
     })
   })
 
+  describe('getVerificationSession: presentedCredentials', () => {
+    const sdJwtPresentation = (iss: string, vct: string, claims: Record<string, unknown>) => ({
+      claimFormat: 'dc+sd-jwt',
+      header: { typ: 'dc+sd-jwt' },
+      payload: { iss, vct, cnf: {}, iat: 123456, _sd: ['digest'] },
+      prettyClaims: { iss, vct, cnf: {}, iat: 123456, ...claims },
+    })
+    const jwtVcPresentation = (
+      credentials: Array<{ issuerId: string; type: string[]; claims: Record<string, unknown> }>,
+    ) => ({
+      jwt: { header: { typ: 'JWT' } },
+      claimFormat: 'jwt_vp',
+      presentation: {
+        verifiableCredential: credentials.map(({ issuerId, type, claims }) => ({
+          claimFormat: 'jwt_vc',
+          issuerId,
+          type,
+          credentialSubject: { claims },
+        })),
+      },
+    })
+    const mdocPresentation = {
+      claimFormat: 'mso_mdoc',
+      issuerClaims: {
+        'org.iso.18013.5.1.mDL': { 'org.iso.18013.5.1': { given_name: 'Alice', family_name: 'Smith' } },
+      },
+    }
+
+    const getVerified = async (verifiedAuthorizationResponse: Record<string, unknown>) => {
+      mockGetById.mockResolvedValue(makeSessionRecord({ state: OpenId4VcVerificationSessionState.ResponseVerified }))
+      mockGetVerifiedAuthorizationResponse.mockResolvedValue(verifiedAuthorizationResponse)
+      const result = await service.getVerificationSession(tenantAgent, 'vs-1')
+      // The attributes and the credentials come from one read of the verified response
+      expect(mockGetVerifiedAuthorizationResponse).toHaveBeenCalledTimes(1)
+      return result
+    }
+
+    test('an SD-JWT VC: issuer and vct from the signed payload, and the claim format', async () => {
+      const result = await getVerified({
+        presentationExchange: {
+          presentations: [
+            sdJwtPresentation('did:key:z6MkIssuer', 'https://example.com/GitHubContributor', {
+              login: 'octocat',
+              // Differ from the payload, so that the test shows which one is read
+              iss: 'did:key:z6MkNotTheSigner',
+              vct: 'https://example.com/Lookalike',
+            }),
+          ],
+        },
+      })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'dc+sd-jwt', issuer: 'did:key:z6MkIssuer', vct: 'https://example.com/GitHubContributor' },
+      ])
+      expect(result.sharedAttributes).toEqual({ login: 'octocat' })
+    })
+
+    test('a W3C JWT VP without a typ header', async () => {
+      const presentation = {
+        ...jwtVcPresentation([
+          { issuerId: 'did:key:z6MkIssuerA', type: ['VerifiableCredential', 'Membership'], claims: { member: 'yes' } },
+        ]),
+        jwt: { header: {} },
+      }
+
+      const result = await getVerified({ presentationExchange: { presentations: [presentation] } })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'jwt_vc', issuer: 'did:key:z6MkIssuerA', types: ['VerifiableCredential', 'Membership'] },
+      ])
+      expect(result.sharedAttributes).toEqual({ member: 'yes' })
+    })
+
+    test('a W3C JWT VP with two credentials: one entry per credential, with issuer and types', async () => {
+      const result = await getVerified({
+        presentationExchange: {
+          presentations: [
+            jwtVcPresentation([
+              {
+                issuerId: 'did:key:z6MkIssuerA',
+                type: ['VerifiableCredential', 'Membership'],
+                claims: { member: 'yes' },
+              },
+              {
+                issuerId: 'did:web:issuer-b.example',
+                type: ['VerifiableCredential', 'Employment'],
+                claims: { employer: 'ACME' },
+              },
+            ]),
+          ],
+        },
+      })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'jwt_vc', issuer: 'did:key:z6MkIssuerA', types: ['VerifiableCredential', 'Membership'] },
+        { format: 'jwt_vc', issuer: 'did:web:issuer-b.example', types: ['VerifiableCredential', 'Employment'] },
+      ])
+      // Unchanged: the first credential's claims
+      expect(result.sharedAttributes).toEqual({ member: 'yes' })
+    })
+
+    test('an mdoc: docType and claim format, no issuer', async () => {
+      const result = await getVerified({ presentationExchange: { presentations: [mdocPresentation] } })
+
+      expect(result.presentedCredentials).toEqual([{ format: 'mso_mdoc', docType: 'org.iso.18013.5.1.mDL' }])
+      expect(result.sharedAttributes).toEqual({ given_name: 'Alice', family_name: 'Smith' })
+    })
+
+    test('DCQL with two query ids: every presentation of every query, in order, with its query id', async () => {
+      const result = await getVerified({
+        presentationExchange: undefined,
+        dcql: {
+          presentations: {
+            contributor: [
+              sdJwtPresentation('did:key:z6MkIssuer', 'https://example.com/GitHubContributor', { login: 'octocat' }),
+              sdJwtPresentation('did:key:z6MkOther', 'https://example.com/GitHubContributor', { login: 'hubot' }),
+            ],
+            licence: [mdocPresentation],
+          },
+        },
+      })
+
+      expect(result.presentedCredentials).toEqual([
+        {
+          credentialQueryId: 'contributor',
+          format: 'dc+sd-jwt',
+          issuer: 'did:key:z6MkIssuer',
+          vct: 'https://example.com/GitHubContributor',
+        },
+        {
+          credentialQueryId: 'contributor',
+          format: 'dc+sd-jwt',
+          issuer: 'did:key:z6MkOther',
+          vct: 'https://example.com/GitHubContributor',
+        },
+        { credentialQueryId: 'licence', format: 'mso_mdoc', docType: 'org.iso.18013.5.1.mDL' },
+      ])
+      // Unchanged: the attributes of the first query's first presentation only
+      expect(result.sharedAttributes).toEqual({ login: 'octocat' })
+    })
+
+    test('Presentation Exchange: every presentation, in order, without a query id', async () => {
+      const result = await getVerified({
+        presentationExchange: {
+          presentations: [
+            sdJwtPresentation('did:key:z6MkIssuer', 'https://example.com/GitHubContributor', { login: 'octocat' }),
+            mdocPresentation,
+          ],
+        },
+      })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'dc+sd-jwt', issuer: 'did:key:z6MkIssuer', vct: 'https://example.com/GitHubContributor' },
+        { format: 'mso_mdoc', docType: 'org.iso.18013.5.1.mDL' },
+      ])
+      expect(result.sharedAttributes).toEqual({ login: 'octocat' })
+    })
+
+    test('a presentation of another format is skipped, not thrown', async () => {
+      const result = await getVerified({
+        presentationExchange: {
+          presentations: [
+            { claimFormat: 'ldp_vp', presentation: {} },
+            sdJwtPresentation('did:key:z6MkIssuer', 'https://example.com/GitHubContributor', { login: 'octocat' }),
+          ],
+        },
+      })
+
+      expect(result.presentedCredentials).toEqual([
+        { format: 'dc+sd-jwt', issuer: 'did:key:z6MkIssuer', vct: 'https://example.com/GitHubContributor' },
+      ])
+      // As before: no attributes from a first presentation of another format
+      expect(result.sharedAttributes).toBeUndefined()
+    })
+  })
+
   describe('deleteVerificationSession', () => {
     test('should delete a verification session by id', async () => {
       mockDeleteById.mockResolvedValue(undefined)
@@ -250,6 +457,8 @@ describe('OpenId4VcVerificationSessionService', () => {
         didResolutionResultStub({
           didDocument: {
             verificationMethod: [{ id: 'did:key:z6Mk1234#z6Mk1234' }],
+            assertionMethod: ['did:key:z6Mk1234#z6Mk1234'],
+            authentication: ['did:key:z6Mk1234#z6Mk1234'],
           },
         }),
       )
@@ -261,11 +470,75 @@ describe('OpenId4VcVerificationSessionService', () => {
 
       const result = await service.createRequest(tenantAgent, req)
 
-      expect(tenantAgent.dids.resolve).toHaveBeenCalledWith('did:key:z6Mk1234')
+      // The document comes from the ledger, uncached
+      expect(tenantAgent.dids.resolve).toHaveBeenCalledWith('did:key:z6Mk1234', {
+        useCache: false,
+        useLocalCreatedDidRecord: false,
+      })
       expect(mockCreateAuthorizationRequest).toHaveBeenCalledWith(expect.objectContaining({ verifierId: 'verifier-1' }))
       expect(result.authorizationRequest).toBe('openid://?request_uri=https://example.com/auth')
       expect(result.verificationSession.publicVerifierId).toBe('verifier-1')
     })
+
+    test('signs the request with the key named by requestSigner.keyId, if it is an authentication key', async () => {
+      const did = 'did:key:z6Mk1234'
+      vi.mocked(tenantAgent.dids.resolve).mockResolvedValue(
+        didResolutionResultStub({
+          didDocument: {
+            id: did,
+            verificationMethod: [{ id: `${did}#a` }, { id: `${did}#b` }, { id: `${did}#c` }],
+            authentication: ['#a', '#b'],
+            assertionMethod: ['#c'],
+          },
+        }),
+      )
+      mockCreateAuthorizationRequest.mockResolvedValue({
+        authorizationRequest: 'openid://?request_uri=https://example.com/auth',
+        verificationSession: makeSessionRecord(),
+      })
+      const createRequest = (keyId: string) =>
+        service.createRequest(tenantAgent, {
+          publicVerifierId: 'verifier-1',
+          requestSigner: { did, keyId },
+          presentationExchange: { definition: { id: 'def-1', input_descriptors: [] } },
+        } as any)
+
+      await createRequest('#b')
+      expect(mockCreateAuthorizationRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ requestSigner: { method: 'did', didUrl: `${did}#b` } }),
+      )
+
+      // #c is not an authentication key
+      await expect(createRequest('#c')).rejects.toThrow(`DID ${did} has no key #c for signing requests`)
+    })
+
+    test.each([
+      ['', undefined],
+      [' #a', '#a'],
+    ])(
+      'rejects a request signer DID whose authentication keys the wallet cannot sign with (422 naming key%s and the reason)',
+      async (key, keyId) => {
+        const did = 'did:key:z6Mk1234'
+        vi.mocked(tenantAgent.dids.resolve).mockResolvedValue(
+          didResolutionResultStub({
+            didDocument: { id: did, verificationMethod: [{ id: `${did}#a` }], authentication: ['#a'] },
+          }),
+        )
+        vi.mocked(selectSigningKey).mockResolvedValueOnce({ unusable: 'this wallet holds no key for it' })
+
+        const request = service.createRequest(tenantAgent, {
+          publicVerifierId: 'verifier-1',
+          requestSigner: { did, keyId },
+          presentationExchange: { definition: { id: 'def-1', input_descriptors: [] } },
+        } as any)
+
+        await expect(request).rejects.toThrow(UnprocessableEntityException)
+        await expect(request).rejects.toThrow(
+          `DID ${did} has no key${key} this wallet can sign requests with: this wallet holds no key for it`,
+        )
+        expect(mockCreateAuthorizationRequest).not.toHaveBeenCalled()
+      },
+    )
 
     test('should throw UnprocessableEntityException when DID cannot be resolved', async () => {
       const req = {
@@ -285,6 +558,54 @@ describe('OpenId4VcVerificationSessionService', () => {
       expect(tenantAgent.dids.resolve).toHaveBeenCalledWith('did:key:z6MkBad')
     })
 
+    test.each([
+      ['deactivated on its ledger (did:indybesu keeps its keys)', { deactivated: true }, undefined],
+      ['deactivated by the wallet', {}, () => true],
+    ])('rejects a request signer DID %s with 422', async (_, didDocumentMetadata, getTag) => {
+      const did = 'did:indybesu:testnet:0x2c7536E3605D9C16a7a3D7b1898e529396a65c23'
+      vi.mocked(tenantAgent.dids.resolve).mockResolvedValue(
+        didResolutionResultStub({
+          didDocument: { id: did, verificationMethod: [{ id: `${did}#KEY-1` }] },
+          didDocumentMetadata,
+        }),
+      )
+      if (getTag) {
+        vi.mocked(tenantAgent.dids.getCreatedDids).mockResolvedValue([didRecordStub({ did, getTag })])
+      }
+
+      const request = service.createRequest(tenantAgent, {
+        publicVerifierId: 'verifier-1',
+        requestSigner: { did },
+        presentationExchange: { definition: { id: 'def-1', input_descriptors: [] } },
+      } as any)
+
+      await expect(request).rejects.toThrow(UnprocessableEntityException)
+      await expect(request).rejects.toThrow(`DID is deactivated: ${did}`)
+      expect(mockCreateAuthorizationRequest).not.toHaveBeenCalled()
+    })
+
+    test('rejects a request signer DID deactivated outside the service, served locally with empty metadata', async () => {
+      const did = 'did:indy:bcovrin:test:Th7MpTaRZVRYnPiabds81Y'
+      // Credo serves a created did:indy from the wallet record with empty metadata; only the ledger shows deactivation
+      vi.mocked(tenantAgent.dids.resolve).mockImplementation((_did, options) =>
+        Promise.resolve(
+          didResolutionResultStub({
+            didDocument: { id: did, verificationMethod: [{ id: `${did}#verkey` }] },
+            didDocumentMetadata: options?.useLocalCreatedDidRecord === false ? { deactivated: true } : {},
+          }),
+        ),
+      )
+
+      const request = service.createRequest(tenantAgent, {
+        publicVerifierId: 'verifier-1',
+        requestSigner: { did },
+        presentationExchange: { definition: { id: 'def-1', input_descriptors: [] } },
+      } as any)
+
+      await expect(request).rejects.toThrow(`DID is deactivated: ${did}`)
+      expect(mockCreateAuthorizationRequest).not.toHaveBeenCalled()
+    })
+
     test('should throw UnprocessableEntityException when DID document has no verification methods', async () => {
       const req = {
         publicVerifierId: 'verifier-1',
@@ -302,7 +623,11 @@ describe('OpenId4VcVerificationSessionService', () => {
       )
 
       await expect(service.createRequest(tenantAgent, req)).rejects.toThrow(UnprocessableEntityException)
-      expect(tenantAgent.dids.resolve).toHaveBeenCalledWith('did:key:z6MkEmpty')
+      // The document comes from the ledger, uncached
+      expect(tenantAgent.dids.resolve).toHaveBeenCalledWith('did:key:z6MkEmpty', {
+        useCache: false,
+        useLocalCreatedDidRecord: false,
+      })
     })
 
     test('should throw UnprocessableEntityException when both presentationExchange and dcql are missing', async () => {
@@ -327,6 +652,8 @@ describe('OpenId4VcVerificationSessionService', () => {
         didResolutionResultStub({
           didDocument: {
             verificationMethod: [{ id: 'did:key:z6Mk1234#z6Mk1234' }],
+            assertionMethod: ['did:key:z6Mk1234#z6Mk1234'],
+            authentication: ['did:key:z6Mk1234#z6Mk1234'],
           },
         }),
       )
@@ -338,7 +665,11 @@ describe('OpenId4VcVerificationSessionService', () => {
 
       await service.createRequest(tenantAgent, req)
 
-      expect(tenantAgent.dids.resolve).toHaveBeenCalledWith('did:key:z6Mk1234')
+      // The document comes from the ledger, uncached
+      expect(tenantAgent.dids.resolve).toHaveBeenCalledWith('did:key:z6Mk1234', {
+        useCache: false,
+        useLocalCreatedDidRecord: false,
+      })
       expect(mockCreateAuthorizationRequest).toHaveBeenCalledWith(
         expect.objectContaining({
           version: 'v1',
@@ -362,6 +693,8 @@ describe('OpenId4VcVerificationSessionService', () => {
         didResolutionResultStub({
           didDocument: {
             verificationMethod: [{ id: 'did:key:z6Mk1234#z6Mk1234' }],
+            assertionMethod: ['did:key:z6Mk1234#z6Mk1234'],
+            authentication: ['did:key:z6Mk1234#z6Mk1234'],
           },
         }),
       )
@@ -397,6 +730,8 @@ describe('OpenId4VcVerificationSessionService', () => {
         didResolutionResultStub({
           didDocument: {
             verificationMethod: [{ id: 'did:key:z6Mk1234#z6Mk1234' }],
+            assertionMethod: ['did:key:z6Mk1234#z6Mk1234'],
+            authentication: ['did:key:z6Mk1234#z6Mk1234'],
           },
         }),
       )
@@ -462,6 +797,8 @@ describe('OpenId4VcVerificationSessionService', () => {
         didResolutionResultStub({
           didDocument: {
             verificationMethod: [{ id: 'did:key:z6Mk1234#z6Mk1234' }],
+            assertionMethod: ['did:key:z6Mk1234#z6Mk1234'],
+            authentication: ['did:key:z6Mk1234#z6Mk1234'],
           },
         }),
       )
@@ -474,7 +811,11 @@ describe('OpenId4VcVerificationSessionService', () => {
 
       await service.createRequest(tenantAgent, req)
 
-      expect(tenantAgent.dids.resolve).toHaveBeenCalledWith('did:key:z6Mk1234')
+      // The document comes from the ledger, uncached
+      expect(tenantAgent.dids.resolve).toHaveBeenCalledWith('did:key:z6Mk1234', {
+        useCache: false,
+        useLocalCreatedDidRecord: false,
+      })
       expect(mockCreateAuthorizationRequest).toHaveBeenCalledWith(
         expect.objectContaining({
           requestSigner: { method: 'did', didUrl: 'did:key:z6Mk1234#z6Mk1234' },
@@ -563,7 +904,11 @@ describe('OpenId4VcVerificationSessionService', () => {
 
       vi.mocked(tenantAgent.dids.resolve).mockResolvedValue(
         didResolutionResultStub({
-          didDocument: { verificationMethod: [{ id: 'did:key:z6Mk1234#z6Mk1234' }] },
+          didDocument: {
+            verificationMethod: [{ id: 'did:key:z6Mk1234#z6Mk1234' }],
+            assertionMethod: ['did:key:z6Mk1234#z6Mk1234'],
+            authentication: ['did:key:z6Mk1234#z6Mk1234'],
+          },
         }),
       )
 
@@ -591,6 +936,7 @@ describe('OpenId4VcVerificationSessionService', () => {
             {
               claimFormat: 'dc+sd-jwt',
               header: { typ: 'vc+sd-jwt' },
+              payload: { vct: 'https://example.com/vct', iss: 'did:key:z6Mk1234' },
               prettyClaims: {
                 vct: 'https://example.com/vct',
                 cnf: {},
@@ -615,9 +961,13 @@ describe('OpenId4VcVerificationSessionService', () => {
         authorizationResponse: { vp_token: 'tok' },
         origin: 'https://verifier.example.com',
       })
+      expect(mockGetVerifiedAuthorizationResponse).toHaveBeenCalledTimes(1)
       expect(mockGetVerifiedAuthorizationResponse).toHaveBeenCalledWith('vs-1')
       expect(result.state).toBe(OpenId4VcVerificationSessionState.ResponseVerified)
       expect(result.sharedAttributes).toEqual({ age_over_18: true })
+      expect(result.presentedCredentials).toEqual([
+        { format: 'dc+sd-jwt', issuer: 'did:key:z6Mk1234', vct: 'https://example.com/vct' },
+      ])
     })
 
     test('should not resolve attributes when the response is not yet verified', async () => {
@@ -634,6 +984,7 @@ describe('OpenId4VcVerificationSessionService', () => {
 
       expect(mockGetVerifiedAuthorizationResponse).not.toHaveBeenCalled()
       expect(result.sharedAttributes).toBeUndefined()
+      expect(result.presentedCredentials).toBeUndefined()
     })
   })
 })

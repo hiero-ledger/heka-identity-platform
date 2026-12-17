@@ -8,9 +8,8 @@ import request from 'supertest'
 import { Role } from 'common/auth'
 import { PatchUserDto, UserDto } from 'user/dto'
 import { uuid } from 'utils/misc'
-import { sleep } from 'utils/timers'
 
-import { initializeMikroOrm, signJwt, startTestApp } from './helpers'
+import { initializeMikroOrm, signJwt, startTestApp, testOidcAudience, testOidcIssuer } from './helpers'
 
 describe('E2E authorization', () => {
   let ormSchemaGenerator: SchemaGenerator
@@ -30,10 +29,6 @@ describe('E2E authorization', () => {
   })
 
   afterAll(async () => {
-    // TODO: Find a way to explicitly await the required condition
-    // Give AFJ event listeners some time to process pending events
-    await sleep(2000)
-
     await nestApp.close()
 
     await ormSchemaGenerator.clear()
@@ -48,18 +43,18 @@ describe('E2E authorization', () => {
         roles: [Role.OrgAdmin],
         org_id: uuid(),
       },
-      'test',
       {
         subject: uuid(),
-        issuer: 'Heka',
-        audience: 'Heka Identity Service',
+        issuer: testOidcIssuer,
+        audience: testOidcAudience,
         expiresIn: '1w',
       },
     )
     const userProfileResponse = await request(app).get('/user').auth(userAuthToken, { type: 'bearer' })
 
     expect(userProfileResponse.status).toBe(200)
-    expect(userProfileResponse.body).toEqual({} satisfies UserDto)
+    // OrgAdmin may revoke whether or not the role model is enforced
+    expect(userProfileResponse.body).toEqual({ canRevokeCredentials: true } satisfies UserDto)
   })
 
   test('Patch issuer name', async () => {
@@ -70,11 +65,10 @@ describe('E2E authorization', () => {
         roles: [Role.OrgAdmin],
         org_id: uuid(),
       },
-      'test',
       {
         subject: uuid(),
-        issuer: 'Heka',
-        audience: 'Heka Identity Service',
+        issuer: testOidcIssuer,
+        audience: testOidcAudience,
         expiresIn: '1w',
       },
     )
@@ -86,6 +80,7 @@ describe('E2E authorization', () => {
     expect(userProfileResponse.status).toBe(200)
     expect(userProfileResponse.body).toEqual({
       name: 'ABCD',
+      canRevokeCredentials: true,
       registeredAt: expect.stringMatching(/\d{4}(.\d{2}){2}(\s|T)(\d{2}.){2}\d{2}/g),
     })
   })
@@ -98,11 +93,10 @@ describe('E2E authorization', () => {
         roles: [Role.OrgAdmin],
         org_id: uuid(),
       },
-      'test',
       {
         subject: uuid(),
-        issuer: 'Heka',
-        audience: 'Heka Identity Service',
+        issuer: testOidcIssuer,
+        audience: testOidcAudience,
         expiresIn: '1w',
       },
     )
@@ -114,6 +108,7 @@ describe('E2E authorization', () => {
     expect(userProfileResponse.status).toBe(200)
     expect(userProfileResponse.body).toEqual({
       backgroundColor: '#fff',
+      canRevokeCredentials: true,
       registeredAt: expect.stringMatching(/\d{4}(.\d{2}){2}(\s|T)(\d{2}.){2}\d{2}/g),
     })
   })
@@ -126,11 +121,10 @@ describe('E2E authorization', () => {
         roles: [Role.OrgAdmin],
         org_id: uuid(),
       },
-      'test',
       {
         subject: uuid(),
-        issuer: 'Heka',
-        audience: 'Heka Identity Service',
+        issuer: testOidcIssuer,
+        audience: testOidcAudience,
         expiresIn: '1w',
       },
     )
@@ -143,6 +137,7 @@ describe('E2E authorization', () => {
     expect(userProfileResponse.body).toEqual({
       name: 'XXX',
       backgroundColor: '#fff',
+      canRevokeCredentials: true,
       registeredAt: expect.stringMatching(/\d{4}(.\d{2}){2}(\s|T)(\d{2}.){2}\d{2}/g),
     })
   })

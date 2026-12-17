@@ -2,21 +2,27 @@ import { configureStore, ReducersMapObject } from '@reduxjs/toolkit';
 import { Reducer } from 'redux';
 
 import { connectionReducer } from '@/entities/Connection';
+import { contributorReducer } from '@/entities/Contributor';
 import { credentialReducer } from '@/entities/Credential';
 import { issuanceTemplatesReducer } from '@/entities/IssuanceTemplate';
+import { issuedCredentialsReducer } from '@/entities/IssuedCredential';
 import { presentationReducer } from '@/entities/Presentation';
 import { schemasReducer } from '@/entities/Schema';
 import { userReducer } from '@/entities/User';
 import { verificationTemplatesReducer } from '@/entities/VerificationTemplate/model/slices/verificationTemplatesSlice';
 import { $agencyDemoApi } from '@/shared/api';
-import { $agencyApi, $authApi } from '@/shared/api/config/api';
+import { $agencyApi } from '@/shared/api/config/api';
 
 import { createReducerManager } from './reducerManager';
 import { StateSchema, ThunkExtraArg } from './StateSchema';
 
+/**
+ * @param extraArgOverrides replaces the API clients injected into thunks (tests pass mocks)
+ */
 export function createReduxStore(
   initialState?: StateSchema,
   asyncReducers?: ReducersMapObject<StateSchema>,
+  extraArgOverrides?: Partial<ThunkExtraArg>,
 ) {
   const rootReducers: ReducersMapObject<StateSchema> = {
     ...asyncReducers,
@@ -27,6 +33,8 @@ export function createReduxStore(
     user: userReducer,
     issuanceTemplates: issuanceTemplatesReducer,
     verificationTemplates: verificationTemplatesReducer,
+    issuedCredentials: issuedCredentialsReducer,
+    contributor: contributorReducer,
   };
 
   const reducerManager = createReducerManager(rootReducers);
@@ -34,7 +42,7 @@ export function createReduxStore(
   const extraArg: ThunkExtraArg = {
     agencyDemoApi: $agencyDemoApi,
     agencyApi: $agencyApi,
-    authApi: $authApi,
+    ...extraArgOverrides,
   };
 
   const store = configureStore({

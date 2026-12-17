@@ -1,14 +1,21 @@
 import { createMock } from '@golevelup/ts-vitest'
 import { EntityManager } from '@mikro-orm/core'
+import { ConfigType } from '@nestjs/config'
 
 import { TenantAgent } from 'common/agent'
 import { Role } from 'common/auth'
+import { AuthorizationService } from 'common/authz'
 import { MessageDeliveryType, User } from 'common/entities'
 import { Logger } from 'common/logger'
+import { WebhookEgressService, WebhookTargetPolicyError } from 'common/webhook'
+import RoleModelConfig from 'config/role-model'
 import { OpenId4VcIssuerService } from 'openid4vc/issuer/issuer.service'
 
 import { FileStorageService } from '../../common/file-storage/file-storage.service'
 import { UserService } from '../user.service'
+
+const authorization = (enforced: boolean) =>
+  new AuthorizationService({ enabled: enforced } as ConfigType<typeof RoleModelConfig>)
 
 describe('UserService', () => {
   let em: EntityManager
@@ -16,6 +23,7 @@ describe('UserService', () => {
   let userService: UserService
   let issuerService: OpenId4VcIssuerService
   let fileStorageService: FileStorageService
+  let webhookEgress: WebhookEgressService
   let tenantAgent: TenantAgent
 
   const authInfo = {
@@ -33,7 +41,9 @@ describe('UserService', () => {
     logger = createMock<Logger>()
     issuerService = createMock<OpenId4VcIssuerService>()
     fileStorageService = createMock<FileStorageService>()
-    userService = new UserService(em, logger, issuerService, fileStorageService)
+    webhookEgress = createMock<WebhookEgressService>()
+    vi.mocked(webhookEgress.assertCallbackUrlAllowed).mockResolvedValue(undefined)
+    userService = new UserService(em, logger, issuerService, fileStorageService, webhookEgress, authorization(true))
     tenantAgent = createMock<TenantAgent>()
   })
 
@@ -59,6 +69,42 @@ describe('UserService', () => {
     expect(userDto.backgroundColor).toBe('#F58529')
     expect(userDto.name).toBe('Cameron')
     expect(userDto.logo).toBe('https://test.logo')
+  })
+
+  describe('canRevokeCredentials', () => {
+    test.each([
+      [true, Role.Admin, true],
+      [true, Role.OrgAdmin, true],
+      [true, Role.OrgManager, true],
+      [true, Role.Issuer, true],
+      [true, Role.Verifier, false],
+      [true, Role.OrgMember, false],
+      [true, Role.User, false],
+      [false, Role.User, true],
+      [false, Role.Verifier, true],
+    ])('role model enforced: %s, role %s → %s', async (enforced, role, expected) => {
+      vi.mocked(em.findOneOrFail).mockResolvedValue(new User({ id: '11' }))
+      userService = new UserService(
+        em,
+        logger,
+        issuerService,
+        fileStorageService,
+        webhookEgress,
+        authorization(enforced),
+      )
+
+      const userDto = await userService.getMe({ ...authInfo, role })
+
+      expect(userDto.canRevokeCredentials).toBe(expected)
+    })
+
+    test('patchMe returns it too', async () => {
+      vi.mocked(em.findOneOrFail).mockResolvedValue(new User({ id: '11' }))
+
+      const userDto = await userService.patchMe({ ...authInfo, role: Role.Verifier }, tenantAgent, { name: 'New' })
+
+      expect(userDto.canRevokeCredentials).toBe(false)
+    })
   })
 
   describe('patchMe', () => {
@@ -102,6 +148,51 @@ describe('UserService', () => {
       expect(em.findOneOrFail).toHaveBeenCalledWith(User, { id: '11' })
       expect(user.messageDeliveryType).toBe(MessageDeliveryType.WebHook)
       expect(user.webHook).toBe('https://hooks.example.com')
+      expect(webhookEgress.assertCallbackUrlAllowed).toHaveBeenCalledWith('https://hooks.example.com')
+    })
+
+    test('rejects a webHook that violates the egress policy and persists nothing', async () => {
+      const user = new User({ id: '11' })
+      vi.mocked(em.findOneOrFail).mockResolvedValue(user)
+      vi.mocked(webhookEgress.assertCallbackUrlAllowed).mockRejectedValue(
+        new WebhookTargetPolicyError('HOST', 'Webhook hostname is not permitted'),
+      )
+
+      await expect(
+        userService.patchMe(authInfo, tenantAgent, {
+          messageDeliveryType: MessageDeliveryType.WebHook,
+          webHook: 'http://metadata.google.internal/hook',
+        }),
+      ).rejects.toMatchObject({ status: 400, message: 'Webhook hostname is not permitted' })
+
+      expect(user.webHook).toBeUndefined()
+      expect(em.flush).not.toHaveBeenCalled()
+    })
+
+    test('rejects a disallowed webHook before touching the logo', async () => {
+      const user = new User({ id: '11', logo: 'old/path.png', messageDeliveryType: MessageDeliveryType.WebSocket })
+      vi.mocked(em.findOneOrFail).mockResolvedValue(user)
+      vi.mocked(webhookEgress.assertCallbackUrlAllowed).mockRejectedValue(
+        new WebhookTargetPolicyError('ADDR', 'Webhook target address is not permitted'),
+      )
+      const logoFile = { originalname: 'logo.png' } as Express.Multer.File
+
+      await expect(
+        userService.patchMe(
+          authInfo,
+          tenantAgent,
+          { messageDeliveryType: MessageDeliveryType.WebHook, webHook: 'https://blocked.example.com' },
+          logoFile,
+        ),
+      ).rejects.toMatchObject({ status: 400, message: 'Webhook target address is not permitted' })
+
+      expect(fileStorageService.remove).not.toHaveBeenCalled()
+      expect(fileStorageService.put).not.toHaveBeenCalled()
+      expect(user.logo).toBe('old/path.png')
+      expect(user.messageDeliveryType).toBe(MessageDeliveryType.WebSocket)
+      expect(user.webHook).toBeUndefined()
+      expect(issuerService.applyUserDisplay).not.toHaveBeenCalled()
+      expect(em.flush).not.toHaveBeenCalled()
     })
 
     test('uploads new logo and removes old one', async () => {

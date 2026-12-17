@@ -1,0 +1,14 @@
+-- Creates the second database of the root Compose project. The postgres image creates
+-- POSTGRES_DB (heka-identity-service) itself; heka-sso-service needs its own database on the
+-- same instance. Runs once, on an empty data directory (docker-entrypoint-initdb.d), so it does
+-- not run again on an existing volume. To add the missing database to an existing volume
+-- without losing data:
+--   docker compose exec postgres psql -U heka -d heka-identity-service -c 'CREATE DATABASE "heka-sso-service";'
+-- `docker compose down -v` re-runs it too, but deletes the postgres-data volume with the
+-- identity service and Askar wallet databases. The identity service creates its Askar wallet
+-- database (Heka-wallet-id, one profile per tenant wallet) on its first start, under the same
+-- superuser, and needs nothing here.
+-- Plain SQL on purpose: the entrypoint runs *.sql with psql -f and does not look at the
+-- execute bit (a *.sh file is executed or sourced depending on it, which a bind mount on
+-- Docker Desktop for macOS reports inconsistently). The file only has to be readable.
+CREATE DATABASE "heka-sso-service";

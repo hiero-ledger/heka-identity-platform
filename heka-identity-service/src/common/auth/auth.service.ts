@@ -2,17 +2,18 @@ import { IncomingMessage } from 'http'
 
 import { EntityManager } from '@mikro-orm/core'
 import { Inject, Injectable, UnauthorizedException } from '@nestjs/common'
-import { JwtService } from '@nestjs/jwt'
 import { Mutex } from 'async-mutex'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
 import { User, Wallet } from 'common/entities'
-import { InjectLogger, Logger } from 'common/logger'
+import { InjectLogger, Logger, maskSecretsInUrl } from 'common/logger'
 import { getWalletId } from 'utils/auth'
 import { withTenantAgent } from 'utils/multi-tenancy'
 
 import { AuthInfo, isRole } from './auth-info.interface'
+import { TokenIntrospectionService } from './token-introspection.service'
 import { TokenPayload } from './token-payload.interface'
+import { TokenVerifier } from './token-verifier.service'
 
 @Injectable()
 export class AuthService {
@@ -20,7 +21,8 @@ export class AuthService {
   public constructor(
     @Inject(AGENT_TOKEN)
     private readonly agent: Agent,
-    private readonly jwtService: JwtService,
+    private readonly tokenVerifier: TokenVerifier,
+    private readonly tokenIntrospection: TokenIntrospectionService,
     private readonly em: EntityManager,
     @InjectLogger(AuthService)
     private readonly logger: Logger,
@@ -29,20 +31,56 @@ export class AuthService {
     this.ensureUserAndWalletMutex = new Mutex()
   }
 
+  /**
+   * Authenticates an incoming HTTP or WebSocket upgrade request by its bearer token.
+   * Throws `UnauthorizedException` when the token is missing, invalid, revoked (with token introspection enabled),
+   * or does not meet the claim contract.
+   */
   public async validateRequestToken(request: IncomingMessage): Promise<AuthInfo> {
-    const logger = this.logger.child('validateRequestToken', { request })
+    // Bind only the method and the URL with OID4VC session secrets masked: the request carries the access token in its headers
+    const logger = this.logger.child('validateRequestToken', {
+      method: request.method,
+      url: maskSecretsInUrl(request.url),
+    })
     logger.trace('>')
 
     const token = extractTokenFromHeader(request)
+    const { authInfo } = await this.authenticateToken(token)
+
+    logger.trace({ userId: authInfo.userId }, '<')
+    return authInfo
+  }
+
+  /**
+   * Authenticates a WebSocket upgrade request. Browsers cannot set headers on a WebSocket, so the token
+   * may arrive as the second entry of `Sec-WebSocket-Protocol` after {@link WEBSOCKET_BEARER_PROTOCOL};
+   * the `Authorization` header still works for other clients.
+   * Returns the token's `exp` (seconds since epoch) so the caller can close the socket when it expires.
+   */
+  public async validateWebSocketToken(request: IncomingMessage): Promise<{ authInfo: AuthInfo; expiresAt?: number }> {
+    const logger = this.logger.child('validateWebSocketToken', { url: maskSecretsInUrl(request.url) })
+    logger.trace('>')
+
+    const token = extractTokenFromProtocolHeader(request) ?? extractTokenFromHeader(request)
+    const result = await this.authenticateToken(token)
+
+    logger.trace({ userId: result.authInfo.userId, expiresAt: result.expiresAt }, '<')
+    return result
+  }
+
+  /** Verifies a bearer token and resolves its user and wallet; `expiresAt` is the token's `exp`. */
+  private async authenticateToken(token: string | undefined): Promise<{ authInfo: AuthInfo; expiresAt?: number }> {
     if (!token) {
-      throw new Error('Authorization token is missing')
+      throw new UnauthorizedException('Authorization token is missing')
     }
-    logger.traceObject({ token })
 
-    const payload = await this.jwtService.verifyAsync<TokenPayload>(token)
-    logger.traceObject({ payload })
+    const payload = await this.tokenVerifier.verify(token)
 
-    return this.validateTokenPayload(payload)
+    // Checked before the payload is used, so a revoked token never provisions a user or a wallet
+    await this.tokenIntrospection.assertTokenActive(token)
+
+    const authInfo = await this.validateTokenPayload(payload)
+    return { authInfo, expiresAt: payload.exp }
   }
 
   public async validateTokenPayload(tokenPayload: TokenPayload): Promise<AuthInfo> {
@@ -141,4 +179,14 @@ export class AuthService {
 function extractTokenFromHeader(request: IncomingMessage): string | undefined {
   const [type, token] = request.headers.authorization?.split(' ') ?? []
   return type === 'Bearer' ? token : undefined
+}
+
+/** Subprotocol a browser offers first, followed by its access token, when opening the notifications socket. */
+export const WEBSOCKET_BEARER_PROTOCOL = 'heka.bearer'
+
+function extractTokenFromProtocolHeader(request: IncomingMessage): string | undefined {
+  const protocols = (request.headers['sec-websocket-protocol'] ?? '').split(',').map((value) => value.trim())
+  const markerIndex = protocols.indexOf(WEBSOCKET_BEARER_PROTOCOL)
+  if (markerIndex === -1) return undefined
+  return protocols[markerIndex + 1] || undefined
 }

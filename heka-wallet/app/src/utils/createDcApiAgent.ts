@@ -22,6 +22,7 @@ import {
   TRUSTED_MDOC_ISSUER_CERTIFICATES,
   trustedCertificatesForVerification,
 } from './agent'
+import { formatError } from './error'
 import { summarizeTrustBootstrap } from './trust/trustBootstrap'
 
 /**
@@ -66,7 +67,11 @@ export async function createDcApiAgent(walletSecret: WalletSecret): Promise<Heka
   } catch (error) {
     // A failed initialize (e.g. a wrong store key when the key is derived from an incorrect PIN)
     // must not leave a partially-opened Askar store behind.
-    await agent.shutdown().catch(() => undefined)
+    await agent.shutdown().catch((shutdownError: unknown) =>
+      agent.config.logger.warn('DC API agent shutdown after a failed initialize failed', {
+        error: formatError(shutdownError),
+      })
+    )
     throw error
   }
 

@@ -1,0 +1,10 @@
+.ErrorFallback {
+  min-height: 100vh;
+  padding: var(--space-xl);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-xl);
+  text-align: center;
+}

@@ -8,6 +8,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Matches,
   ValidateIf,
   ValidateNested,
 } from 'class-validator'
@@ -40,6 +41,16 @@ export class RequestSignerDto {
   @IsString()
   @IsNotEmpty()
   public did?: string
+
+  /**
+   * Relative id of the DID's verification method to sign the request with (method "did").
+   * Defaults to the first one referenced from `authentication`.
+   * @example #key-1
+   */
+  @ApiPropertyOptional({ example: '#key-1' })
+  @IsOptional()
+  @Matches(/^#.+/, { message: 'keyId must be a relative DID URL, e.g. #key-1' })
+  public keyId?: string
 
   @ApiPropertyOptional({
     enum: [...X509_CLIENT_ID_PREFIXES],

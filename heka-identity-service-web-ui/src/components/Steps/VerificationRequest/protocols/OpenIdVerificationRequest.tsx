@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
@@ -6,10 +6,12 @@ import { useSelector } from 'react-redux';
 import { VerificationRequestProps } from '@/components/Steps';
 import { DcApiPresentation } from '@/components/Steps/VerificationRequest/states/DcApiPresentation';
 import { PendingPresentation } from '@/components/Steps/VerificationRequest/states/PendingPresentation';
+import { PresentationFailed } from '@/components/Steps/VerificationRequest/states/PresentationFailed';
 import { PresentationReceived } from '@/components/Steps/VerificationRequest/states/PresentationReceived';
 import {
   getPresentationRequest,
   getIsPresentationCompleted,
+  getIsPresentationFailed,
 } from '@/entities/Presentation/model/selectors/presentationSelector';
 import { requestPresentation } from '@/entities/Presentation/model/services/requestPresentation';
 import { isDcApiSupported } from '@/shared/lib/dcApi';
@@ -77,7 +79,9 @@ const VerificationMethodSelect = ({
         alignItems="flex-start"
         className={cls.header}
       >
-        <Row className={cls.title}>{t('PresentationOptions.titles.chooseMethod')}</Row>
+        <Row className={cls.title}>
+          {t('PresentationOptions.titles.chooseMethod')}
+        </Row>
         <Row className={cls.description}>
           <p>{t('PresentationOptions.descriptions.chooseMethod')}</p>
         </Row>
@@ -134,11 +138,14 @@ export const OpenIdVerificationRequest = <T extends object>(
   props: VerificationRequestProps<T>,
 ) => {
   const isPresentationCompleted = useSelector(getIsPresentationCompleted);
+  const isPresentationFailed = useSelector(getIsPresentationFailed);
 
   return (
     <Row className={cls.VerificationRequest}>
       {isPresentationCompleted ? (
         <PresentationReceived {...props} />
+      ) : isPresentationFailed ? (
+        <PresentationFailed {...props} />
       ) : (
         <PresentationRequested {...props} />
       )}

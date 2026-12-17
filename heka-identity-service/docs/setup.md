@@ -137,17 +137,25 @@ yarn build
 
 ## Docker
 
-To build the image locally:
+`docker-compose.yml` in this directory runs the identity service and its Postgres on their own; the OIDC provider (and anything else) is expected on the host and reached through `host.docker.internal`. Values come from this directory's `.env`, under the same names `yarn start` uses, and default to the dev Keycloak of the root project. One difference from `yarn start`: a URL the service itself calls must not say `localhost`, which inside the container is the container. Leave `OIDC_JWKS_URI` and `DEMO_TOKEN_URL` unset to get the compose file's `host.docker.internal` defaults, or set them to `http://host.docker.internal:8080/...` yourself; the browser-facing `OIDC_ISSUER_URL` stays on `localhost`.
+
+The image does not contain your `.env` (`.dockerignore` keeps it out of the build context, so no secret is baked into `heka-identity-service:latest`); inside the container only the variables of the compose file's `environment` block are set. A variable the compose file does not pass, for example `HEDERA_OPERATOR_ID` / `HEDERA_OPERATOR_KEY` or the `INDY_*` endorser values, falls back to the service default. To use your own value in the container, add the variable to the `environment` block (`HEDERA_OPERATOR_KEY: ${HEDERA_OPERATOR_KEY:-}` reads it from `.env` for substitution).
+
+The compose file holds no database password: set `MIKRO_ORM_PASSWORD` in `.env`, or Compose refuses to start. Postgres takes it when it first creates the database, and the service uses it for the app data and the wallets alike; after changing it, recreate the `postgres` container. Postgres is published on `127.0.0.1:5432` only, so a host-run `yarn start` can use it but other devices on the network cannot.
+
+To build the image and run it:
 
 ```shell
-docker compose -f docker-compose.dev.yml build
+docker compose up -d --build
 ```
 
-To run the service in Docker:
+To run the image named by `IMAGE` in `.env` without building:
 
 ```shell
-docker compose -f docker-compose.dev.yml up -d
+docker compose up -d
 ```
+
+To run the whole platform, Keycloak included, use the Compose project at the repository root instead (`docker-compose.yml` and `.env.example` there). The two scopes share host ports, so run one or the other. For just the dev Keycloak next to a host-run identity service: at the repository root copy `.env.example` to `.env` once (Compose validates every variable of the file, even for one service; the defaults are enough for Keycloak alone), then `docker compose --profile keycloak up -d keycloak`.
 
 ## Run the app
 
@@ -170,14 +178,31 @@ The service binds to the ports listed under [HTTP server (Express)](#http-server
 yarn test
 ```
 
+## Local Indy-Besu network
+
+`did:indybesu` needs an Indy-Besu network. There is no public one; for development and for the Indy-Besu e2e tests, the root Compose project runs a single node under the `indybesu` profile. Its genesis makes the account of the dev endorser key a Trustee. See [docker/indy-besu](../../docker/indy-besu/README.md) for the network contents, wallet access and reset.
+
+1. Add `indybesu` to the enabled DID methods:
+   - When running in docker, set `IDENTITY_SERVICE_DID_METHODS=indy,key,hedera,indybesu` in the repository root `.env`.
+   - When running service standalone, set `DID_METHODS=indy,key,hedera,indybesu` in `heka-identity-service/.env`.
+2. Start the network with the stack from the repository root:
+   ```sh
+   docker compose --profile keycloak --profile indybesu up -d --build
+   ```
+   Or the node alone: `docker compose --profile indybesu up -d indy-besu`.
+
+- `INDY_BESU_NODE_ADDRESS=http://localhost:8545`, `INDY_BESU_CHAIN_ID=1337` and `INDY_BESU_NETWORK=testnet` are the defaults for a host-run service; the Compose service uses `http://indy-besu:8545`.
+- Gas is free on this network and every account may send transactions, so the DIDs' own accounts send their updates and deactivations without funds.
+- Run the Indy-Besu e2e tests, which are skipped unless `DID_METHODS` contains `indybesu`: `DID_METHODS=indy,key,hedera,indybesu yarn vitest run test/dids.e2e.test.ts test/openid4vc-issuance-session.test.ts`.
+
 ## CORS Configuration
 
 Cross-Origin Resource Sharing (CORS) controls which browser origins are permitted to call the Heka Identity Service API.
-CORS is **disabled by default** — it must be explicitly opted in via environment variables.
+CORS is **enabled by default** (with `Access-Control-Allow-Origin: *`) so that the Web UI works out of the box in local setups. Disable it, or restrict the allowed origins, via environment variables.
 
 | Variable               | Description                                                                                                                                                                                    | Default |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| `EXPRESS_ENABLE_CORS`  | Set to `true` to enable CORS. Any other value (including unset) disables it.                                                                                                                   | `false` |
+| `EXPRESS_ENABLE_CORS`  | Set to `false` (or any non-empty value other than `true`) to disable CORS. Unset or empty enables it.                                                                                          | `true`  |
 | `EXPRESS_CORS_OPTIONS` | JSON string of [CORS options](https://github.com/expressjs/cors#configuration-options) passed directly to `app.enableCors()`. Must be valid JSON; invalid JSON crashes on startup (fail-fast). | `{}`    |
 
 > **Security warning:** Enabling CORS without setting an `origin` inside `EXPRESS_CORS_OPTIONS` defaults to `Access-Control-Allow-Origin: *`.
@@ -219,16 +244,16 @@ The defaults of the following variables are development/test credentials that ar
 
 | Variable                         | Checked when                                       |
 | -------------------------------- | -------------------------------------------------- |
-| `JWT_SECRET`                     | Always                                             |
 | `MIKRO_ORM_PASSWORD`             | Always                                             |
 | `WALLET_POSTGRES_PASSWORD`       | Always                                             |
+| `AGENT_WALLET_KEY`               | Always                                             |
 | `MDL_ISSUER_PRIVATE_KEY`         | Always (`mso_mdoc` issuance is enabled by default) |
 | `INDY_ENDORSER_SEED`             | `DID_METHODS` contains `indy`                      |
 | `INDY_BESU_ENDORSER_PRIVATE_KEY` | `DID_METHODS` contains `indybesu`                  |
 | `HEDERA_OPERATOR_KEY`            | `DID_METHODS` contains `hedera`                    |
 | `FILE_STORAGE_MINIO_SECRET_KEY`  | `FILE_STORAGE_TARGET` is `minio`                   |
 
-At startup the service checks whether any of these is unset, empty, or still equal to its default. For `MDL_ISSUER_PRIVATE_KEY`, any JWK containing the default private key (`d`) counts as the default, regardless of formatting, member order or `kid`:
+At startup the service checks whether any of these is unset, empty, or still equal to its default (for `AGENT_WALLET_KEY`, also `<AGENT_LABEL>-wallet-key`). For `MDL_ISSUER_PRIVATE_KEY`, any JWK containing the default private key (`d`) counts as the default, regardless of formatting, member order or `kid`:
 
 - when `NODE_ENV` is unset, empty, `development` or `test` (case-insensitive, surrounding whitespace ignored), a warning naming the affected variables is logged and the service starts (local development and tests);
 - with any other `NODE_ENV` value, including `production` in any casing, typos such as `prod`, or custom names such as `staging`, the service **refuses to start** and lists the variables that must be set.
@@ -237,13 +262,18 @@ Real deployments should set `NODE_ENV=production` explicitly: an unset `NODE_ENV
 
 ### HTTP server (Express)
 
-| Variable               | Default     | Description                                                 |
-| ---------------------- | ----------- | ----------------------------------------------------------- |
-| `EXPRESS_HOST`         | `localhost` | Host the server binds to.                                   |
-| `EXPRESS_PORT`         | `3000`      | Port for the REST API and Swagger UI.                       |
-| `EXPRESS_PREFIX`       | _(unset)_   | Optional global URL prefix (e.g. `/api`).                   |
-| `EXPRESS_ENABLE_CORS`  | `true`      | Enable CORS handling.                                       |
-| `EXPRESS_CORS_OPTIONS` | `{}`        | JSON-encoded options passed to the Express CORS middleware. |
+| Variable               | Default                                                           | Description                                                                                          |
+| ---------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `EXPRESS_HOST`         | `localhost`                                                       | Host in the default URLs (`APP_ENDPOINT`, `AGENT_*_ENDPOINT`); servers listen on all interfaces.     |
+| `EXPRESS_PORT`         | `3000`                                                            | Port for the REST API and Swagger UI.                                                                |
+| `EXPRESS_PREFIX`       | _(unset)_                                                         | Optional global URL prefix, without a leading slash (e.g. `api`).                                    |
+| `APP_ENDPOINT`         | `http://${EXPRESS_HOST}:${EXPRESS_PORT}` (+ `/${EXPRESS_PREFIX}`) | Public REST API URL used in AnonCreds tails file and status list URLs. Must be reachable by wallets. |
+| `EXPRESS_ENABLE_CORS`  | `true`                                                            | Enable CORS handling.                                                                                |
+| `EXPRESS_CORS_OPTIONS` | `{}`                                                              | JSON-encoded options passed to the Express CORS middleware.                                          |
+
+`APP_ENDPOINT` falls back to the default only when it is unset: an empty `APP_ENDPOINT=` is used as is and produces relative URLs, so leave the variable out instead.
+
+Every SD-JWT VC references a token status list under `APP_ENDPOINT` (`/token-status-lists/:id`), and wallets fetch it when they receive the credential: with a `localhost` `APP_ENDPOINT`, a phone cannot accept SD-JWT VCs. See [API — SD-JWT VC status](api.md#sd-jwt-vc-status).
 
 ### Agent transports
 
@@ -252,6 +282,7 @@ The agent exposes three separate ports — REST/Swagger uses `EXPRESS_PORT`, DID
 | Variable                               | Default                                       | Description                                                              |
 | -------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------ |
 | `AGENT_LABEL`                          | `Heka`                                        | Label advertised by the agent (also used as the wallet store ID prefix). |
+| `AGENT_WALLET_KEY`                     | `<AGENT_LABEL>-wallet-key`                    | Key of the agent's wallet store (below).                                 |
 | `AGENT_HTTP_PORT`                      | `3001`                                        | DIDComm HTTP transport port.                                             |
 | `AGENT_WS_PORT`                        | `3002`                                        | DIDComm WebSocket transport port.                                        |
 | `AGENT_OID4VC_PORT`                    | `3003`                                        | OpenID4VCI / OpenID4VP endpoint port.                                    |
@@ -259,6 +290,8 @@ The agent exposes three separate ports — REST/Swagger uses `EXPRESS_PORT`, DID
 | `AGENT_WS_ENDPOINT`                    | `ws://${EXPRESS_HOST}:${AGENT_WS_PORT}`       | Public DIDComm WebSocket URL advertised externally.                      |
 | `AGENT_OID4VCI_ENDPOINT`               | `http://${EXPRESS_HOST}:${AGENT_OID4VC_PORT}` | Public OID4VCI base URL advertised externally.                           |
 | `AGENT_AUTO_ACCEPT_MEDIATION_REQUESTS` | `true`                                        | Auto-accept incoming mediation requests.                                 |
+
+Set `AGENT_WALLET_KEY` before the first start: the wallet store opens only with the key it was created with. A store created without it has the key `<AGENT_LABEL>-wallet-key` (`Heka-wallet-key` by default): development keeps opening it, but production refuses that key, so create a production store with `AGENT_WALLET_KEY` set.
 
 ### Persistence (PostgreSQL)
 
@@ -285,31 +318,178 @@ The service uses two separate Postgres instances (or two databases on the same i
 | `WALLET_POSTGRES_USER`     | `heka`      | Wallet database user.     |
 | `WALLET_POSTGRES_PASSWORD` | `heka1`     | Wallet database password. |
 
-### Authentication (JWT)
+All wallets live in one Askar store, in the database `<AGENT_LABEL>-wallet-id` (`Heka-wallet-id` by default): the agent's own wallet, and one profile per tenant wallet (user, organization and role wallets). A new wallet adds a profile to that database, not a database of its own.
 
-API requests must carry a Bearer token signed with `JWT_SECRET`. The default values target [Heka Auth Service](https://github.com/hiero-ledger/heka-identity-platform/tree/main/heka-auth-service); when integrating an external OAuth 2.0 provider, configure that provider to issue tokens matching these values and the [required claims](#required-jwt-claims) below.
+Privileges of `WALLET_POSTGRES_USER`:
 
-> When pairing this service with [Heka Auth Service](https://github.com/hiero-ledger/heka-identity-platform/tree/main/heka-auth-service), the three variables in this section must match the corresponding settings on the auth-service side. See [JWT alignment with Identity Service](../../heka-auth-service/README.md#jwt-alignment-with-identity-service) for the side-by-side mapping.
+- **First start:** Askar creates the store database itself, so the user needs `CREATEDB` (or superuser). Don't create the database beforehand: an empty database is not provisioned, and the service fails to open it.
+- **Afterwards:** the user works only in that database, which it owns. `CREATEDB` is no longer needed and can be revoked.
 
-| Variable                      | Default                 | Description                                                                       |
-| ----------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
-| `JWT_SECRET`                  | `test`                  | Secret used to sign and verify tokens. **Replace in any non-trivial deployment.** |
-| `JWT_VERIFY_OPTIONS_ISSUER`   | `Heka`                  | Required value of the `iss` claim.                                                |
-| `JWT_VERIFY_OPTIONS_AUDIENCE` | `Heka Identity Service` | Required value of the `aud` claim.                                                |
+### Authentication (OIDC)
+
+API requests must carry a Bearer token issued by an OpenID Connect provider — Keycloak, Auth0, or any provider that publishes a discovery document and a JWKS. The service verifies the signature against the provider's JWKS, checks `iss`, `aud` and expiry, and then reads its four contract claims through configurable claim paths. Tokens signed with a shared secret (HMAC) are not accepted.
+
+| Variable                  | Default                            | Description                                                                                                                                                                                                                                                  |
+| ------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OIDC_ISSUER_URL`         | _(required)_                       | Exact `iss` value, e.g. `http://localhost:8080/realms/heka-platform` (Keycloak) or `https://<tenant>.<region>.auth0.com/` (Auth0, with the trailing slash). The discovery document is fetched from `<issuer>/.well-known/openid-configuration` on first use. |
+| `OIDC_AUDIENCE`           | _(required)_                       | Accepted `aud` value. An array `aud` is accepted when it contains this value.                                                                                                                                                                                |
+| `OIDC_JWKS_URI`           | _(from discovery)_                 | JWKS endpoint override; skips discovery.                                                                                                                                                                                                                     |
+| `OIDC_JWKS`               | _(unset)_                          | Inline JWKS (JSON) for dev/test; bypasses discovery and `OIDC_JWKS_URI`.                                                                                                                                                                                     |
+| `OIDC_ALGORITHMS`         | `RS256`                            | Comma-separated allowed signature algorithms. HMAC algorithms are refused at startup.                                                                                                                                                                        |
+| `OIDC_CLOCK_TOLERANCE`    | `15`                               | Accepted clock skew in seconds.                                                                                                                                                                                                                              |
+| `OIDC_CLAIM_USER_ID`      | `sub`                              | Claim path of the stable user id.                                                                                                                                                                                                                            |
+| `OIDC_CLAIM_ROLES`        | `roles`                            | Claim path of the Heka role (a string or an array).                                                                                                                                                                                                          |
+| `OIDC_CLAIM_NAME`         | `name,preferred_username,nickname` | Comma-separated fallback list of display-name claim paths; the user id is the last resort.                                                                                                                                                                   |
+| `OIDC_CLAIM_ORG_ID`       | `org_id`                           | Comma-separated fallback list of claim paths for the organization id; the first one present wins. The Keycloak recipe uses `heka_organization,org_id`: the organization chosen at login, else the `org_id` user attribute.                                   |
+| `OIDC_CLAIM_ORG_ID_FIELD` | _(unset)_                          | Field that holds the Heka organization id inside an organization object, e.g. `heka_org_id` for Keycloak Organizations (`{ "<alias>": { "heka_org_id": ["<id>"] } }`).                                                                                       |
+
+The service refuses to start when `OIDC_ISSUER_URL` or `OIDC_AUDIENCE` is missing, and logs the effective issuer, audience, key source and claim paths at startup. A failed discovery is reported as a server error, not as `401`, so a wrong `OIDC_ISSUER_URL` is distinguishable from a bad token. A failed JWKS fetch (non-200 response, invalid JSON, timeout) is reported as `401`, like a bad token; the warning in the log carries the cause, e.g. `Expected 200 OK from the JSON Web Key Set HTTP response`. Only an unreachable JWKS host is a server error.
+
+#### Token introspection (revocation check)
+
+By default tokens are verified statelessly, so a token revoked at the provider (logout, ended session, admin revocation) keeps working until it expires. With token introspection enabled, the service also asks the provider about every bearer token that passed signature verification, using OAuth 2.0 Token Introspection ([RFC 7662](https://www.rfc-editor.org/rfc/rfc7662)), and rejects it unless the answer is `{"active": true}`. The check runs before the user and the wallet are looked up or provisioned, for both REST requests and WebSocket connections.
+
+| Variable                                | Default               | Description                                                                                                                          |
+| --------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `OIDC_INTROSPECTION_ENABLED`            | `false`               | `true` or `false` (any case) to turn the check on or off; any other value is refused at startup.                                     |
+| `OIDC_INTROSPECTION_URL`                | _(from discovery)_    | Introspection endpoint; when unset it is taken from `introspection_endpoint` in the discovery document. Must be https in production. |
+| `OIDC_INTROSPECTION_CLIENT_ID`          | _(required if on)_    | Confidential client the service authenticates with.                                                                                  |
+| `OIDC_INTROSPECTION_CLIENT_SECRET`      | _(required if on)_    | Its secret. The shipped dev secret and secrets shorter than 16 characters are refused in production.                                 |
+| `OIDC_INTROSPECTION_CLIENT_AUTH_METHOD` | `client_secret_basic` | `client_secret_basic` or `client_secret_post`.                                                                                       |
+| `OIDC_INTROSPECTION_TIMEOUT_MS`         | `3000`                | Deadline for one introspection or discovery request.                                                                                 |
+
+The check fails closed: for the introspection request, an inactive token, `429`, `5xx`, a redirect, a timeout, a network error or a malformed answer all result in `401`. Rejected client credentials (`400`/`401`/`403` from the provider, logged as an error) and discovery failures (HTTP error, redirect, timeout, an `issuer` that differs from `OIDC_ISSUER_URL`, no valid `introspection_endpoint`, an http endpoint in production) are server errors (`500`), like a failed JWKS discovery. In production (any `NODE_ENV` other than unset, `development` or `test`) the introspection endpoint (configured or discovered) and the issuer used for discovery must be https; a configured http endpoint or an http issuer without `OIDC_INTROSPECTION_URL` is refused at startup. The check itself logs neither the token nor the client secret.
+
+Provider notes:
+
+- **Keycloak** answers only for tokens whose audience contains the calling client, so authenticate as the `OIDC_AUDIENCE` client. The shipped `heka-platform` realm gives the `heka-identity-service` client a dev secret for this (`dev-only-heka-identity-service-secret-do-not-use-in-production`); it still has no login flows.
+- **Auth0** has no RFC 7662 endpoint for access tokens, so leave the check disabled and rely on short access token lifetimes.
+
+Trade-offs: every authenticated request makes one extra call to the provider, adding its latency, and the API is unavailable (`401`) whenever the provider is unreachable. On the notifications WebSocket every refusal, a server error included, closes the socket with code `3000` (`Unauthorized`), so a client cannot tell a revoked token from a misconfiguration; check the server log. A WebSocket connection is checked once, at the handshake: a token revoked later keeps an open socket until the token's `exp`, when the service closes it.
+
+#### Claim paths
+
+A claim path is resolved in this order: as a literal top-level key (so namespaced names such as `https://heka/roles` work as-is), as a JSON pointer when it starts with `/` (RFC 6901, e.g. `/realm_access/roles` or `/https:~1~1heka~1roles`), otherwise as a dotted path (`realm_access.roles`).
 
 #### Required JWT claims
 
-The token strategy (`src/common/auth/jwt.strategy.ts`) and validator (`src/common/auth/auth.service.ts`) expect:
+`TokenVerifier` (`src/common/auth/token-verifier.service.ts`) verifies the token and `mapClaims` (`src/common/auth/claims.ts`) applies the contract. The claim names below are the defaults; each one is read through its `OIDC_CLAIM_*` path.
 
-| Claim         | Required | Description                                                                                                                                                      |
-| ------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sub`         | Yes      | Stable user identifier. Used to provision and look up the user record.                                                                                           |
-| `roles`       | Yes      | Array of role strings. The first entry is taken as the primary role. Valid values: `Admin`, `OrgAdmin`, `OrgManager`, `OrgMember`, `Issuer`, `Verifier`, `User`. |
-| `name`        | Yes      | User-facing display name; also used as the wallet label on first sight.                                                                                          |
-| `org_id`      | No       | Optional organization identifier. Required when issuing org-scoped credentials.                                                                                  |
-| `iss` / `aud` | Yes      | Standard JWT claims; must match `JWT_VERIFY_OPTIONS_ISSUER` / `_AUDIENCE`.                                                                                       |
+| Claim (default path)           | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------------------ | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sub` (`OIDC_CLAIM_USER_ID`)   | Yes      | Stable user identifier, at most 255 characters. Used to provision and look up the user record. The Keycloak recipe keeps `sub`, the Keycloak user id; the Auth0 recipe points it at `https://heka/heka_uid`, which the Actions fill from `app_metadata.heka_uid` (falling back to `sub`). The shipped accounts (`demo`, `admin`, `heka-demo`) have the same fixed id on both providers, so they act in the same wallets.                                                                                                                                                                 |
+| `roles` (`OIDC_CLAIM_ROLES`)   | Yes      | A string or an array. Values that aren't Heka roles are ignored, and exactly one Heka role must remain: `Admin`, `OrgAdmin`, `OrgManager`, `OrgMember`, `Issuer`, `Verifier` or `User`. It decides the wallet in both modes, and permissions when the [role model](#role-model) is enabled. Roles are assigned in the OIDC provider; see [Managing roles](#managing-roles).                                                                                                                                                                                                              |
+| `name` (`OIDC_CLAIM_NAME`)     | No       | User-facing display name; also used as the wallet label on first sight. Falls back to the user id.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `org_id` (`OIDC_CLAIM_ORG_ID`) | Depends  | Organization identifier. Required for `OrgAdmin`, `OrgManager`, `OrgMember`, `Issuer` and `Verifier`; ignored for `Admin` and `User`, who act outside any organization (a provider includes one, for example, for a new sign-up added to an organization before they get an organization role). Accepted shapes: a string; a single-element array; or an object with exactly one key, the organization, whose `OIDC_CLAIM_ORG_ID_FIELD` is read (without a field, the key itself is the id). A claim listing two or more organizations is rejected (`401`): the login has to select one. |
+| `iss` / `aud`                  | Yes      | Standard JWT claims. They must match `OIDC_ISSUER_URL` and `OIDC_AUDIENCE`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 The `tenantId` is **not** a JWT claim — it is derived internally from `(role, sub, org_id)` on first request and persisted with the auto-provisioned wallet. See [Concepts and Glossary — Multi-Tenancy](concepts.md#multi-tenancy).
+
+### Wallet preparation
+
+| Variable                      | Default | Description                                                                                                                        |
+| ----------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `PREPARE_WALLET_LOCK_TIMEOUT` | `300`   | Seconds a `POST /prepare-wallet` call waits while another call prepares the same wallet, on any instance, before it returns `503`. |
+
+`POST /prepare-wallet` calls for one wallet run one at a time, also across Identity Service instances. A PostgreSQL advisory lock on the wallet id is held on a dedicated database connection for the whole preparation. A concurrent caller (for example, a second member of a shared organization wallet) waits, then gets the fully prepared wallet. A repeated call creates whatever is still missing: a DID that failed before, OID4VC records, schema registrations on a DID created later. The `dids` list in the response reports each DID method as `created`, `existing`, `failed` (retried by the next call) or `skipped` (not allowed for the role).
+
+### Role model
+
+| Variable             | Default | Description                                                                                                                            |
+| -------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `ROLE_MODEL_ENABLED` | `false` | Set to `true` to enforce the roles allowed on each endpoint and the DID controller. When disabled, every user can call every endpoint. |
+
+The flag doesn't change roles or wallets, so it can be changed with a restart without affecting data. See [Concepts — Role model](concepts.md#role-model).
+
+#### Managing roles
+
+Roles are assigned in the OIDC provider, not in the Identity Service. The shipped recipes set safe defaults:
+
+- every new user gets `User` (a personal `User_<id>` wallet);
+- the SSO service account is `OrgAdmin` of its own organization `heka-sso`;
+- the demo service account, whose token is public, is `User`;
+- `Admin` is never a default. Every `Admin` acts in the one shared `Administration` wallet, the platform identity, so give it only to platform operators.
+
+How to create the first `Admin`, keep operators, assign organization roles and recover access is described for each provider in the Keycloak README, [Managing roles](../../heka-sso-service/keycloak/README.md#managing-roles), and the Auth0 README, [Managing roles](../../heka-sso-service/auth0/README.md#managing-roles).
+
+A role change reaches the Identity Service with the user's next access token. It also moves the user to another wallet; the previous wallet keeps its data.
+
+#### Upgrading an existing deployment
+
+A fresh deployment needs no action. A deployment that still runs heka-auth-service changes two things at once: the role model of #215 (shared `Administration` wallet, wallet-owned schemas, the `ROLE_MODEL_ENABLED` flag), and the switch to an OIDC provider. Plan the switch as one maintenance window. The points below describe what changes.
+
+1. **`Admin` tokens use a shared wallet.** Every `Admin` now acts in the shared `Administration` wallet instead of a personal `Administration_<sub>` wallet. DIDs, connections, credentials and OID4VC records in the previous wallets aren't deleted, but they can't be reached through the API anymore. All other wallets are unchanged.
+2. **Schemas move to wallets.** Migration `Migration20260924120000` makes each schema belong to a wallet of the user who created it. That is the wallet whose primary DID registered it; otherwise it is the creator's wallet whose ID sorts first alphabetically. Wallets have no creation date, so this isn't necessarily the oldest one. No data is deleted, and the creator stays the schema's issuer. For accounts that were `Admin` before this release, that wallet is their previous `Administration_<sub>` wallet, so their schemas aren't visible from the shared `Administration` wallet, or from the `User_<sub>` wallet of a reassigned account. Templates and credential status lists still belong to their users.
+3. **Role restrictions are off by default.** Before #215, the Identity Service always enforced the per-endpoint role lists. For example, only `Admin`, `OrgAdmin` and `Issuer` could call `POST /dids`, and invitations, offers, proofs, OID4VC sessions, status lists and credential definitions were limited to specific roles. With the default `ROLE_MODEL_ENABLED=false`, no role is checked: every token can do everything in the wallet it acts in. If you rely on these role lists, set `ROLE_MODEL_ENABLED=true`; the enabled mode enforces the same lists as before.
+4. **Only real operators stay `Admin`.** Before #215, sign-up let the client choose its role, and the Web UI and `prepare-demo-user.ts` registered every account as `Admin`. Moved to the OIDC provider unchanged, all these accounts would act in the shared `Administration` wallet and see each other's resources. Keep `Admin` for real operators only, and give every other account `User`.
+5. **Accounts keep their wallets only with the same id.** An account lands in its previous wallet when its token carries its heka-auth-service id as `heka_uid`, the same role, and, for organization roles, `org_id` = the deployment's `ORG_ID`.
+6. **Switch the services.** Configure the Identity Service with `OIDC_*` (see [Authentication (OIDC)](#authentication-oidc)), then switch the SSO service and the Web UI. Tokens issued by heka-auth-service stop working at once, so users sign in again. From then on, role changes are made in the provider and apply with the next access token (see [Managing roles](#managing-roles)).
+7. **Re-create the service accounts' wallets.** The SSO service now authenticates as its own service account (`OrgAdmin` of `heka-sso` in both recipes), and the demo pages as `heka-demo` (`User`). Both get new wallets.
+   - With the SSO account's token, call `POST /prepare-wallet`. Set `IDENTITY_SERVICE_PUBLIC_VERIFIER_ID` and `IDENTITY_SERVICE_REQUEST_SIGNER_DID` to the DID it returns, and restart the SSO service.
+   - Run `yarn prepare-demo-user` in the Web UI and rebuild it.
+8. **Tell former `Admin`s who are now `User`s** that they start in an empty `User_<id>` wallet. Their earlier data stays in the old wallet.
+9. **Retire heka-auth-service** once users can sign in through the OIDC provider. Keep its database dump until then.
+10. **The organization administration API is removed** (also for deployments already on an OIDC provider). The `OrgAdmin` role stays.
+    - `GET /organization/members`, `PUT /organization/members/{memberId}/role` and the `ORG_ADMIN_*` settings are gone. Organization roles, `OrgAdmin` included, are assigned in the provider only (see [Managing roles](#managing-roles)).
+    - Remove `ORG_ADMIN_*` from the environment; the service ignores them. Delete the `heka-identity-admin` client (Keycloak) or the `heka-identity-admin` application with its Management API grant (Auth0).
+
+#### Provider recipes
+
+**Keycloak** — the `heka-platform` realm shipped in [`heka-sso-service/keycloak/realm-heka-platform.json`](../../heka-sso-service/keycloak/README.md) already contains the recipe: a client `heka-identity-service` (no login flows; its secret is used only for [token introspection](#token-introspection-revocation-check)) owning the client roles `Admin`, `OrgAdmin`, `OrgManager`, `OrgMember`, `Issuer`, `Verifier`, `User`, and on each client that requests tokens the protocol mappers User Client Role → claim `roles` (multivalued, in the access token), User Attribute `org_id` → `org_id`, User Property `id` → `heka_uid`, and Audience `heka-identity-service`. The display name comes from the built-in `profile` scope (`name` / `preferred_username`), which the default `OIDC_CLAIM_NAME` fallback list already reads. Roles: the default group `heka-users` grants `User` to every new user, and the group `heka-admins` grants `Admin` to operators. Organizations: the realm has Keycloak Organizations enabled; the Web UI requests the `organization` scope, so a member of several organizations picks one at login, and the client mapper `heka organization` emits it as `heka_organization` with the organization attribute `heka_org_id`. Then set `OIDC_ISSUER_URL=http://<keycloak>/realms/heka-platform`, `OIDC_AUDIENCE=heka-identity-service`, `OIDC_CLAIM_ORG_ID=heka_organization,org_id` and `OIDC_CLAIM_ORG_ID_FIELD=heka_org_id`; the other claim paths keep their defaults. For another realm, recreate the same client (with a client secret when token introspection is enabled), roles and mappers.
+
+**Auth0** — the recipe lives in [`heka-sso-service/auth0`](../../heka-sso-service/auth0/README.md): `setup-tenant.sh` creates the API `https://heka-identity` (RS256), the SPA and machine-to-machine applications, the Heka roles, and deploys two Actions (`post-login`, `credentials-exchange`) that set the namespaced custom claims `https://heka/roles` (array with one role), `https://heka/name`, `https://heka/org_id` and `https://heka/heka_uid` on access tokens requested with that audience — namespaced names are mandatory in Auth0 access tokens with an API audience. Then set `OIDC_ISSUER_URL=https://<tenant>.<region>.auth0.com/` (trailing slash), `OIDC_AUDIENCE=https://heka-identity`, `OIDC_CLAIM_ROLES=https://heka/roles`, `OIDC_CLAIM_NAME=https://heka/name,name,nickname`, `OIDC_CLAIM_ORG_ID=https://heka/org_id` and `OIDC_CLAIM_USER_ID=https://heka/heka_uid`. Clients must request the API `audience`, otherwise Auth0 issues opaque access tokens. A login through an Auth0 Organization (the Web UI sends `organization` when `REACT_APP_OIDC_ORGANIZATION` is set) carries that organization's `metadata.heka_org_id` as `https://heka/org_id` and the role of the membership.
+
+### Demo token broker
+
+The web UI's public demo pages (Demo, Age verification) run without a signed-in user. Instead of a long-lived token baked into the web bundle, they call `GET /demo/token` on this service, which returns a short-lived access token of a dedicated **demo service account** obtained with an OAuth 2.0 Client Credentials grant from the OIDC provider above (`{ "access_token", "token_type": "Bearer", "expires_in" }`). The token is cached and re-acquired a minute before it expires, so the provider sees one grant per token lifetime however many browsers open the demo. The endpoint is optional: it answers `404` until all three required settings are present, and `502` when the provider does not issue a token.
+
+| Variable                  | Default              | Description                                                                                                                                                                    |
+| ------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DEMO_TOKEN_URL`          | _(unset: disabled)_  | Provider token endpoint, e.g. `http://localhost:8080/realms/heka-platform/protocol/openid-connect/token` or `https://<tenant>.<region>.auth0.com/oauth/token`.                 |
+| `DEMO_CLIENT_ID`          | _(unset: disabled)_  | Confidential client with a service account that carries the demo tenant's claims: `heka-demo` in the shipped Keycloak realm, the `heka-demo` application's client id in Auth0. |
+| `DEMO_CLIENT_SECRET`      | _(unset: disabled)_  | Its secret. Production refuses the dev secret of the shipped realm and secrets shorter than 16 characters.                                                                     |
+| `DEMO_CLIENT_AUTH_METHOD` | `client_secret_post` | `client_secret_post` or `client_secret_basic`.                                                                                                                                 |
+| `DEMO_TOKEN_PARAMS`       | _(none)_             | Extra form fields for the token request as a JSON object, e.g. `{"audience":"https://heka-identity"}` for Auth0.                                                               |
+| `DEMO_TOKEN_RATE_LIMIT`   | `30`                 | Requests per minute per client IP accepted by `GET /demo/token` (`429` above it). Only this endpoint is rate-limited.                                                          |
+
+Anyone can call the endpoint, as anyone could read the bundled token before, so keep the demo account on the minimum role it needs (`User` in both recipes; never `Admin`, which would hand every visitor the shared `Administration` wallet) and keep the provider's access-token lifetime for that client short (minutes). The three settings must be set together; a partial set is a startup error. The rate limit keys on the connecting address, and Express `trust proxy` is not configurable yet: behind a reverse proxy every visitor shares the proxy's address, so `DEMO_TOKEN_RATE_LIMIT` applies to all visitors together.
+
+**What a visitor can do with the demo token.** With `ROLE_MODEL_ENABLED=false` (the default), `User` may call every endpoint, so any visitor can act as the shared demo tenant:
+
+- create DIDs, and change and deactivate the demo tenant's DIDs (`PATCH /dids/:did`, `POST /dids/:did/deactivate`): on did:hedera each change is an HCS message paid by the operator account, and deactivation is final; on did:indy the writes go to the shared ledger;
+- revoke the demo tenant's issued credentials (`POST /credentials/:id/revoke`, `POST /openid4vc/issuance-session/:id/revoke`), and revoke or reinstate entries of the demo account's Bitstring Status Lists (`PUT /status-lists/:id`);
+- register AnonCreds schemas, credential definitions and revocation registries with the demo tenant's DIDs (`POST /schemas`, `POST /credential-definitions`, `POST /v2/schemas/:id/registration`, `POST /revocation-registries`): each is a ledger write, on did:indy to the shared ledger, on did:hedera paid by the operator account;
+- change the demo tenant's profile and webhook (`PATCH /user`, which every role may call, also with the role model on).
+
+That is acceptable for local development. For anything reachable by others, enable the role model (`User` then can do none of this except change the profile and webhook) or leave the broker unset.
+
+The demo account is created by the provider recipe: the Keycloak realm ships the `heka-demo` client with a service-account user of fixed id `e5f6a7b8-c9d0-4e1f-a2b3-c4d5e6f7a8b9`, and `setup-tenant.sh` creates an Auth0 machine-to-machine application `heka-demo` whose metadata carries the same `heka_uid`, so the demo tenant and its DID are the same on both providers. The web UI's `yarn prepare-demo-user` then obtains a token from the broker, prepares that tenant's wallet through `/prepare-wallet` and records the DID for the build (see the [web UI README](../../heka-identity-service-web-ui/README.md#creation-of-pre-defined-demo-user)).
+
+### Contributor verification (optional)
+
+Off by default. When enabled, a signed-in Heka user links a GitHub account, proves ownership of a GPG key published on that account, and receives a GitHub contributor credential (SD-JWT VC over OpenID4VCI). The flow, the credential's claims and the known limitations are in [Contributor onboarding](contributor-onboarding.md). When disabled, the routes under `/v2/contributor-onboarding`, `/v2/gpg-challenge` and `/v2/contributor-credential` are not registered (`404`), and the GitHub and issuer settings are loaded with the rest of the configuration but neither required nor validated; the feature's five tables (`contributor_binding`, `contributor_audit_event`, `oauth_link_attempt`, `gpg_challenge`, `contributor_credential_issuance`) are created by the migrations either way. The committed `docs/swagger-spec.yaml` is generated with `CONTRIBUTOR_VERIFICATION_ENABLED=true`: regenerate it with the flag on, or its contributor paths drop out.
+
+| Variable                           | Default                                       | Description                                                                                                                                          |
+| ---------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CONTRIBUTOR_VERIFICATION_ENABLED` | `false`                                       | `true` or `false` (empty = `false`); any other value is a startup error.                                                                             |
+| `GITHUB_CLIENT_ID`                 | _(unset)_                                     | GitHub OAuth app client id. Required when enabled.                                                                                                   |
+| `GITHUB_CLIENT_SECRET`             | _(unset)_                                     | Its secret. Required when enabled; also used to revoke each GitHub token right after the account is read.                                            |
+| `GITHUB_CALLBACK_URL`              | _(unset)_                                     | The callback registered with the OAuth app: the web UI page `/github/callback`, e.g. `http://localhost:8000/github/callback`. Required when enabled. |
+| `GITHUB_OAUTH_AUTHORIZE_URL`       | `https://github.com/login/oauth/authorize`    | Override for tests or GitHub Enterprise.                                                                                                             |
+| `GITHUB_OAUTH_TOKEN_URL`           | `https://github.com/login/oauth/access_token` | Override for tests or GitHub Enterprise.                                                                                                             |
+| `GITHUB_USER_API_URL`              | `https://api.github.com/user`                 | Authenticated user endpoint. The REST API root used for `/users/<login>` and token revocation is derived from it.                                    |
+| `GITHUB_GPG_KEY_BASE_URL`          | `https://github.com`                          | Host of the public key files, `<base>/<login>.gpg`.                                                                                                  |
+| `GITHUB_REQUEST_TIMEOUT_MS`        | `8000`                                        | Deadline for each GitHub request; a positive integer.                                                                                                |
+| `CONTRIBUTOR_ISSUER_ORG_ID`        | _(unset)_                                     | The issuer organization: its wallet (`Organization_<id>`) issues the credential. Required when enabled; no whitespace.                               |
+| `CONTRIBUTOR_ISSUER_DID`           | _(unset)_                                     | The DID of that wallet that signs the credential, `did:<method>:<id>`. Required when enabled.                                                        |
+
+When enabled, every problem is reported at startup in one error: the three OAuth app settings or the two issuer settings missing, a URL that is not http(s) (or not `https` in production), a timeout that is not a positive integer, an organization id with whitespace, or an issuer DID that is not `did:<method>:<id>`.
+
+**GitHub OAuth app.** Create an OAuth app (not a GitHub App) with the callback URL above. The service requests no scopes: the account id and login come from the token's own user, and the key from the public `.gpg` file. It uses PKCE, binds the single-use state to the user who started the link, and revokes the token once the account is read.
+
+**Issuer.** The credential is issued by the wallet of the organization `CONTRIBUTOR_ISSUER_ORG_ID`, signing with `CONTRIBUTOR_ISSUER_DID`, through the organization's own OpenID4VC offer: it gets a token status list entry, and operators revoke it from the organization's issued credentials. An OrgAdmin of the organization sets it up through the web UI (wallet, DID, the `GitHub Contributor` schema and its `vc+sd-jwt` registration on the DID). The service writes nothing into the organization: it checks the setup at startup (a warning names what is missing) and on every offer, which answers `503` until the setup is complete. Members of the organization who may offer credentials there can also issue one with these claims through the generic routes (see [the issuer](contributor-onboarding.md#the-issuer)).
+
+**Rate limits.** Each contributor route accepts 10 requests per minute per user, the offer state (which the web UI polls) 60 (`429` above it). The counters live in the process, so several instances each count separately, as for the demo token broker. GitHub's own limit applies too: the verification step reads `api.github.com/users/<login>` and `<login>.gpg` without credentials, and GitHub allows 60 such requests per hour per IP address, shared by every user of the instance (see [limitations](contributor-onboarding.md#limitations)).
 
 ### Ledger / DID methods
 
@@ -319,20 +499,27 @@ The `tenantId` is **not** a JWT claim — it is derived internally from `(role, 
 
 **Hyperledger Indy** — when `indy` is enabled:
 
-| Variable             | Default                                        | Description                                    |
-| -------------------- | ---------------------------------------------- | ---------------------------------------------- |
-| `INDY_ENDORSER_SEED` | _(dev seed)_                                   | Endorser seed for writing to the Indy network. |
-| `INDY_ENDORSER_DID`  | `did:indy:bcovrin:test:4bbYgjU6JbV4DShPbGoQcA` | Endorser DID.                                  |
+| Variable                   | Default                                        | Description                                                                                                                                                                                                                                    |
+| -------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INDY_ENDORSER_SEED`       | _(dev seed)_                                   | Endorser seed for writing to the Indy network.                                                                                                                                                                                                 |
+| `INDY_ENDORSER_DID`        | `did:indy:bcovrin:test:4bbYgjU6JbV4DShPbGoQcA` | Endorser DID.                                                                                                                                                                                                                                  |
+| `INDY_ENDORSE_DID_CHANGES` | `false`                                        | `true`: the endorser also signs DID updates and deactivations. Needed on ledgers whose auth rules require an endorser for DIDs without a role (the did:indy spec leaves it to the ledger); BCovrin test accepts the DID's own signature alone. |
+
+Credo signs endorsements with the wallet of the tenant whose DID, schema, credential definition or revocation registry is written, so the endorser DID and its key (from `INDY_ENDORSER_SEED`) are imported into each such wallet on its first Indy write. The endorser also creates every did:indy DID, which makes it that DID's guardian on Indy Node: whoever holds `INDY_ENDORSER_SEED` can assign a verkey to a deactivated did:indy DID, reactivating or taking it over (see [DID update and deactivation](api.md#did-update-and-deactivation)). Keep the seed as protected as the DIDs it created.
 
 **Indy Besu** — when `indybesu` is enabled:
 
-| Variable                         | Default                 | Description                         |
-| -------------------------------- | ----------------------- | ----------------------------------- |
-| `INDY_BESU_CHAIN_ID`             | `1337`                  | EVM chain ID.                       |
-| `INDY_BESU_NODE_ADDRESS`         | `http://localhost:8545` | RPC endpoint.                       |
-| `INDY_BESU_NETWORK`              | `testnet`               | Indy Besu network identifier.       |
-| `INDY_BESU_ENDORSER_PRIVATE_KEY` | _(dev key)_             | Endorser private key (32-byte hex). |
-| `INDY_BESU_ENDORSER_PUBLIC_KEY`  | _(dev key)_             | Endorser public key.                |
+| Variable                         | Default                 | Description                                                                                                                                                                                   |
+| -------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INDY_BESU_CHAIN_ID`             | `1337`                  | EVM chain ID.                                                                                                                                                                                 |
+| `INDY_BESU_NODE_ADDRESS`         | `http://localhost:8545` | RPC endpoint.                                                                                                                                                                                 |
+| `INDY_BESU_NETWORK`              | `testnet`               | Indy Besu network identifier.                                                                                                                                                                 |
+| `INDY_BESU_ENDORSER_PRIVATE_KEY` | _(dev key)_             | Private key (32-byte hex) of the platform account that submits the endorsed DID, schema and credential definition transactions; it needs the Trustee, Endorser or Steward role on the ledger. |
+| `INDY_BESU_ENDORSE_DID_CHANGES`  | `false`                 | `true`: DID updates and deactivations are signed by the DID's account and submitted by the endorser, for networks where DID accounts may not send transactions.                               |
+
+The dev endorser key is **public** (it is in this repository) and a Trustee only on a local network ([Local Indy-Besu network](#local-indy-besu-network)). Production must set its own key. Updates and deactivations of DIDs use it only with `INDY_BESU_ENDORSE_DID_CHANGES=true`; otherwise each DID's own account sends them. The endorser key stays in the service configuration; it is never imported into tenant wallets.
+
+The DID key is a secp256k1 key in the tenant wallet; the DID's own key signs the endorsing data and the endorser account submits the transaction.
 
 **Hedera** — see [Hedera Integration](hedera.md) for the full guide. Variables:
 
@@ -398,6 +585,8 @@ Upstream lists are fetched in the background with a 15 s timeout and a size cap 
 | `PINO_FILE_DESTINATION` | _(unset — stdout)_ | Path to write logs to instead of stdout.                                                                                                                                                                                                                                                                                                |
 | `NODE_ENV`              | _(unset)_          | When set to exactly `production`, switches the logger to non-pretty JSON output. Unless `NODE_ENV` is unset, empty, `development` or `test` (case-insensitive, surrounding whitespace ignored), the service refuses to start with [insecure default credentials](#security-sensitive-variables); in those cases it only logs a warning. |
 
+The `Authorization`, `Proxy-Authorization`, `Cookie` and `Sec-WebSocket-Protocol` request headers, the `Set-Cookie` response header, the OID4VCI `preAuthorizedCode`, `credentialOfferUri` and `cNonce` query parameters and the OID4VP `nonce`, `authorizationRequestUri` and `payloadState` query parameters are logged as `******` at every level. Other request data is not masked: the rest of the URL and query string is logged as is. At `debug` and `trace` the service also logs objects such as token claims, some request bodies and Credo agent data. Inside an HTTP request, values logged under the `req` or `res` key are reduced to the standard request fields and the response status code, but values under other keys, and `req` or `res` values logged outside an HTTP request (for example during WebSocket authentication), are logged in full, so treat log output as sensitive.
+
 ### Health
 
 The service exposes `GET /health`, which checks memory, database connectivity, and agent state:
@@ -408,3 +597,54 @@ The service exposes `GET /health`, which checks memory, database connectivity, a
 | `HEALTH_MEMORY_RSS_THRESHOLD_MB`  | `2048`  | RSS usage threshold above which `memory_rss` reports unhealthy.   |
 
 Use `/health` as a Kubernetes readiness/liveness probe or a Compose healthcheck.
+
+### Notification webhooks
+
+When a user sets `messageDeliveryType` to `WebHook` on `PATCH /user`, the service treats the configured URL as untrusted egress. The URL is validated when it is saved, again before every notification, and once more against the resolved addresses immediately before the TCP connection (so a DNS answer that changes in between cannot redirect the request).
+
+By default a webhook URL is accepted only when it:
+
+- uses `https:` (see `WEBHOOK_ALLOW_HTTP`);
+- carries no embedded credentials (`https://user:pass@host/`);
+- does not use a reserved hostname (`localhost`, `metadata.google.internal`, `metadata.goog`, `kubernetes.default[.svc]`, or any `.local` / `.internal` / `.localhost` name);
+- resolves exclusively to globally routable unicast addresses — loopback, private (RFC1918), carrier-grade NAT, link-local (including the `169.254.169.254` metadata endpoint), multicast, broadcast, documentation and other reserved ranges are rejected, for both IPv4 and IPv6.
+
+Deliveries are additionally bounded: redirects are never followed, the response body is capped at 500 KiB, and each POST has a wall-clock deadline.
+
+Webhook deliveries always connect directly to the validated address and ignore `HTTP_PROXY` / `HTTPS_PROXY` / `NODE_USE_ENV_PROXY`, because a proxy would resolve and connect to the destination outside the address policy. Deployments whose only internet egress is through an HTTP(S) proxy cannot deliver webhooks.
+
+| Variable                          | Default | Description                                                                                                                     |
+| --------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `WEBHOOK_ALLOW_HTTP`              | `false` | Set to `true` to accept plaintext `http://` callbacks. HTTPS-only otherwise.                                                    |
+| `WEBHOOK_ALLOW_PRIVATE_ADDRESSES` | `false` | Set to `true` to allow loopback / private / reserved targets and internal hostnames. For local development, Docker and CI only. |
+| `WEBHOOK_HTTP_TIMEOUT_MS`         | `10000` | Deadline for a single webhook POST, in milliseconds. Also caps the time spent resolving and connecting.                         |
+
+`WEBHOOK_ALLOW_PRIVATE_ADDRESSES` only relaxes the address and hostname rules. The scheme rule, the credential check, the redirect prohibition, the timeout and the response size cap always apply.
+
+To deliver notifications to a local sink or to a sibling Compose container, enable both settings, for example in `.env` (loaded by `yarn start` and used by `docker compose` for variable substitution):
+
+```dotenv
+WEBHOOK_ALLOW_HTTP=true
+WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true
+```
+
+For a one-off run, prefix the start command instead: `WEBHOOK_ALLOW_HTTP=true WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true yarn start`.
+
+A minimal local sink that accepts the notification POST and prints its body (the service must be able to reach it; with `yarn start` use `http://127.0.0.1:9999/` as the webhook URL):
+
+```bash
+python3 - <<'EOF'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Sink(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        print(body.decode(), flush=True)
+        self.send_response(204)
+        self.end_headers()
+
+HTTPServer(('127.0.0.1', 9999), Sink).serve_forever()
+EOF
+```
+
+Webhook URLs stored before this policy existed are kept in the database as-is; there is no migration. A stored URL that violates the policy is not removed, but each delivery attempt is rejected and logged as `Notification delivery failed` with a `policy:<CODE>` reason. Users can restore delivery by saving a compliant URL via `PATCH /user`.

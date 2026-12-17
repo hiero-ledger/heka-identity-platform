@@ -26,7 +26,7 @@ import {
 
 import { ReqTenantAgent, TenantAgent, TenantAgentInterceptor } from '../../common/agent'
 import { JwtAuthGuard, Role } from '../../common/auth'
-import { RoleGuard, Roles } from '../../common/authz'
+import { AnyRole, RoleGuard, Roles } from '../../common/authz'
 import { InjectLogger, Logger } from '../../common/logger'
 
 import {
@@ -91,12 +91,17 @@ export class OpenId4VcVerificationSessionController {
   })
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
   @ApiNotFoundResponse({ description: 'Not Found' })
+  @AnyRole()
   @Get('/')
   public async getVerificationSessionsByQuery(
     @ReqTenantAgent() tenantAgent: TenantAgent,
     @Query() query: GetVerificationSessionByQueryDto,
   ): Promise<OpenId4VcVerificationSessionRecordDto[]> {
-    const logger = this.logger.child('getVerificationSessionsByQuery', { query })
+    // Bind only non-secret filters: the nonce, authorization request URI and payload state must not reach the log
+    const logger = this.logger.child('getVerificationSessionsByQuery', {
+      publicVerifierId: query.publicVerifierId,
+      state: query.state,
+    })
     logger.trace('>')
 
     const res = await this.verificationService.getVerificationSessionsByQuery(tenantAgent, query)
@@ -113,6 +118,7 @@ export class OpenId4VcVerificationSessionController {
   @ApiOkResponse({ description: 'Verification session record', type: OpenId4VcVerificationSessionRecordDto })
   @ApiUnauthorizedResponse({ description: 'Unauthorized' })
   @ApiNotFoundResponse({ description: 'Not Found' })
+  @AnyRole()
   @Get(':verificationSessionId')
   public async getVerificationSession(
     @ReqTenantAgent() tenantAgent: TenantAgent,

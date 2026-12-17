@@ -6,11 +6,15 @@ import {
   IsDefined,
   IsEnum,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
   Length,
+  Matches,
+  Max,
+  Min,
   ValidateIf,
   ValidateNested,
 } from 'class-validator'
@@ -26,6 +30,9 @@ export enum CredentialVersion {
 }
 
 export class DisclosureFrame {
+  /**
+   * Claims to make selectively disclosable. `status` is not allowed: the issuer sets it, always disclosed.
+   */
   @ApiProperty()
   @IsOptional()
   @IsArray()
@@ -43,6 +50,16 @@ export class CredentialIssuer {
   @IsOptional()
   @IsString()
   public did!: string
+
+  /**
+   * Relative id of the DID's verification method to sign the credential (or the OpenID4VP request) with.
+   * Defaults to the first one with the purposes signing needs.
+   * @example #key-1
+   */
+  @ApiPropertyOptional({ example: '#key-1' })
+  @IsOptional()
+  @Matches(/^#.+/, { message: 'keyId must be a relative DID URL, e.g. #key-1' })
+  public keyId?: string
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -128,6 +145,7 @@ export class OpenId4VcIssuanceSessionCreateOfferSdJwtCredentialOptions extends O
    *
    * If `vct` claim is included, it MUST match the `vct` claim from the issuer metadata.
    * If `vct` claim is not included, it will be added automatically.
+   * The `status` claim is set by the issuer (IETF Token Status List) and must not be included.
    *
    * @example
    * {
@@ -313,6 +331,19 @@ export class OpenId4VcIssuanceSessionsCreateOfferDto {
   @IsOptional()
   @IsEnum(CredentialVersion)
   public version?: CredentialVersion
+
+  @ApiPropertyOptional({
+    type: 'integer',
+    description: 'How long the offer can be redeemed, in seconds. Default: 180.',
+    minimum: 30,
+    maximum: 86400,
+    example: 600,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(30)
+  @Max(86400)
+  public offerExpiresInSeconds?: number
 
   @ApiPropertyOptional({ type: [OpenId4VcIssuanceSessionCreateOfferCredentialOptions] })
   @ValidateNested({ each: true })

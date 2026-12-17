@@ -23,15 +23,20 @@ jobs:
         working-directory: ./heka-identity-service-web-ui
     name: Build and check
     runs-on: ubuntu-latest
+    permissions:
+      # Required to check out the repository
+      contents: read
+      # Required by vitest-coverage-report-action to post the coverage comment
+      pull-requests: write
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
       - name: Prepare Github Runner
-        uses: pandaswhocode/initialize-github-job@0ed960ecaed898893e404ad55c7aa12fdc3b2a53 # v1.4.0
+        uses: pandaswhocode/initialize-github-job@74303607c68fe88ff9b7bfc05c40ca948fa04b13 # v1.5.0
         with:
           checkout: 'true'
           checkout-ref: '${{ github.ref }}'
@@ -58,5 +63,15 @@ jobs:
       - name: Run Stylelint
         run: yarn lint:scss
 
+      # Also enforces the coverageThreshold floors in config/jest/jest.config.ts
       - name: Run tests
-        run: yarn test:unit
+        run: yarn test:coverage
+
+      # Jest writes the same Istanbul JSON reports (json-summary, json) that this action reads
+      - name: Report coverage
+        uses: davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0 # v2.13.2
+        with:
+          name: Identity Service Web UI
+          working-directory: ./heka-identity-service-web-ui
+          json-summary-path: ./coverage/coverage-summary.json
+          json-final-path: ./coverage/coverage-final.json

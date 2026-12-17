@@ -1,10 +1,12 @@
 import { EntityManager } from '@mikro-orm/core'
-import { Injectable } from '@nestjs/common'
+import { BadRequestException, Injectable } from '@nestjs/common'
 
 import { TenantAgent } from 'common/agent'
 import { AuthInfo } from 'common/auth'
+import { AuthorizationService, CREDENTIAL_REVOKING_ROLES } from 'common/authz'
 import { User } from 'common/entities'
 import { InjectLogger, Logger } from 'common/logger'
+import { WebhookEgressService, WebhookTargetPolicyError } from 'common/webhook'
 import { OpenId4VcIssuerService } from 'openid4vc/issuer/issuer.service'
 
 import { FileStorageService } from '../common/file-storage/file-storage.service'
@@ -20,6 +22,8 @@ export class UserService {
     private readonly logger: Logger,
     private readonly openId4VcIssuerService: OpenId4VcIssuerService,
     private readonly fileStorageService: FileStorageService,
+    private readonly webhookEgress: WebhookEgressService,
+    private readonly authorization: AuthorizationService,
   ) {
     this.logger.child('constructor').trace('<>')
   }
@@ -31,7 +35,7 @@ export class UserService {
     const user = await this.em.findOneOrFail(User, { id: authInfo.userId })
     logger.traceObject({ user })
 
-    const res = this.userToUserDto(user)
+    const res = this.userToUserDto(user, authInfo)
     logger.trace({ res }, '<')
     return res
   }
@@ -47,6 +51,11 @@ export class UserService {
 
     const user = await this.em.findOneOrFail(User, { id: authInfo.userId })
     logger.traceObject({ user })
+
+    // Validate before any side effect: replacing the logo deletes the old file irreversibly.
+    if (req.webHook) {
+      await this.assertWebhookAllowed(req.webHook)
+    }
 
     let newLogoPath = undefined
 
@@ -91,9 +100,20 @@ export class UserService {
     })
     await this.em.flush()
 
-    const res = this.userToUserDto(user)
+    const res = this.userToUserDto(user, authInfo)
     logger.trace({ res }, '<')
     return res
+  }
+
+  private async assertWebhookAllowed(webHook: string): Promise<void> {
+    try {
+      await this.webhookEgress.assertCallbackUrlAllowed(webHook)
+    } catch (error: unknown) {
+      if (error instanceof WebhookTargetPolicyError) {
+        throw new BadRequestException(error.message)
+      }
+      throw error
+    }
   }
 
   /**
@@ -113,9 +133,13 @@ export class UserService {
     })
   }
 
-  private userToUserDto(user: User): UserDto {
+  private userToUserDto(user: User, authInfo: AuthInfo): UserDto {
     // make logo accessible from external world
     const logo = user.logo ? this.fileStorageService.url(user.logo) : undefined
-    return new UserDto({ ...user, logo })
+    return new UserDto({
+      ...user,
+      logo,
+      canRevokeCredentials: this.authorization.allows(authInfo.role, CREDENTIAL_REVOKING_ROLES),
+    })
   }
 }

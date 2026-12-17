@@ -1,23 +1,27 @@
-import React, { useMemo } from 'react';
-import { useSelector } from 'react-redux';
 import { BrowserRouter, Route, Routes, Navigate } from 'react-router-dom';
 
 import ROUTES from '@/app/routes/RoutePaths';
 import AuthenticatedLayout from '@/components/Layout/AuthenticatedLayout';
 import UnauthenticatedLayout from '@/components/Layout/UnauthenticatedLayout';
-import { getUserIsSignedIn } from '@/entities/User/model/selectors/userSelector';
 import AgeVerificationDemo from '@/pages/AgeVerificationDemo/AgeVerificationDemo';
+import ContributorHub from '@/pages/Contributor/ContributorHub';
+import ContributorOnboarding from '@/pages/Contributor/Onboarding/ContributorOnboarding';
 import Demo from '@/pages/Demo/Demo';
+import GithubCallback from '@/pages/GithubCallback/GithubCallback';
 import Home from '@/pages/Home/Home';
 import CredentialOffer from '@/pages/IssueCredential/CredentialOffer/CredentialOffer';
 import IssueCredential from '@/pages/IssueCredential/IssueCredential';
 import { IssueFromTemplate } from '@/pages/IssueCredential/IssueFromTemplate/IssueFromTemplate';
+import Present from '@/pages/Present/Present';
 import Profile from '@/pages/Profile/Profile';
 import SignInView from '@/pages/SignIn/SignIn';
-import SignUpView from '@/pages/SignUp/SignUp';
 import { VerificationFromTemplate } from '@/pages/VerifyCredential/VerificationFromTemplate/VerificationFromTemplate';
 import VerificationRequest from '@/pages/VerifyCredential/VerificationRequest/VerificationRequest';
 import VerifyCredential from '@/pages/VerifyCredential/VerifyCredential';
+import { useAuthSession } from '@/shared/auth/session';
+import { features } from '@/shared/config/features';
+import { routerFuture } from '@/shared/config/router';
+import { LoaderView } from '@/shared/ui/Loader/Loader';
 
 const AuthenticatedRoutes = () => (
   <Routes>
@@ -43,6 +47,10 @@ const AuthenticatedRoutes = () => (
         element={<AgeVerificationDemo />}
       />
       <Route
+        path={ROUTES.PRESENT}
+        element={<Present />}
+      />
+      <Route
         path={ROUTES.ISSUE_CREDENTIAL}
         element={<IssueCredential />}
       />
@@ -66,6 +74,22 @@ const AuthenticatedRoutes = () => (
         path={ROUTES.VERIFICATION_REQUEST}
         element={<VerificationRequest />}
       />
+      {features.contributorVerification && (
+        <>
+          <Route
+            path={ROUTES.CONTRIBUTOR}
+            element={<ContributorHub />}
+          />
+          <Route
+            path={ROUTES.CONTRIBUTOR_ONBOARDING}
+            element={<ContributorOnboarding />}
+          />
+          <Route
+            path={ROUTES.GITHUB_CALLBACK}
+            element={<GithubCallback />}
+          />
+        </>
+      )}
       <Route
         path="*"
         element={<Navigate to={ROUTES.MAIN} />}
@@ -91,6 +115,10 @@ const UnauthenticatedRoutes = () => (
         element={<AgeVerificationDemo />}
       />
       <Route
+        path={ROUTES.PRESENT}
+        element={<Present />}
+      />
+      <Route
         path="*"
         element={<Navigate to={ROUTES.MAIN} />}
       />
@@ -100,23 +128,26 @@ const UnauthenticatedRoutes = () => (
         path={ROUTES.SIGN_IN}
         element={<SignInView />}
       />
-      <Route
-        path={ROUTES.SIGN_UP}
-        element={<SignUpView />}
-      />
     </Route>
   </Routes>
 );
 
 const Router = () => {
-  const isSignedIn = useSelector(getUserIsSignedIn);
+  // Read sign-in from the OIDC session itself: its Redux mirror is updated one commit later
+  // (in an effect), so on reload the signed-out routes would redirect a deep link to Home
+  const { isAuthenticated, isLoading } = useAuthSession();
 
-  const routes = useMemo(
-    () => (isSignedIn ? <AuthenticatedRoutes /> : <UnauthenticatedRoutes />),
-    [isSignedIn],
+  // While the OIDC client restores the session or processes the redirect callback,
+  // render neither route set: otherwise the app would flash the signed-out screens.
+  if (isLoading) {
+    return <LoaderView />;
+  }
+
+  return (
+    <BrowserRouter future={routerFuture}>
+      {isAuthenticated ? <AuthenticatedRoutes /> : <UnauthenticatedRoutes />}
+    </BrowserRouter>
   );
-
-  return <BrowserRouter>{routes}</BrowserRouter>;
 };
 
 export default Router;

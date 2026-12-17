@@ -58,7 +58,6 @@ const translation = {
     "UsePasskeyToAuth": "Veuillez utiliser la clé d'accès pour vous authentifier auprès du service de sauvegarde"
   },
   "Crypto": {
-    "Title": "Portefeuille Keplr",
     "Balance": "Solde",
     "Token": "Jeton",
     "Staked": "En staking",
@@ -129,7 +128,6 @@ const translation = {
       }
     },
     "Account": {
-      "KeplrAccount": "Compte Keplr",
       "NoAccount": "Aucun compte",
       "SelectAccount": "Sélectionner un compte",
       "Selected": "{{name}} (Sélectionné)",
@@ -187,6 +185,7 @@ const translation = {
     "Issuer": "Émetteur",
     "AddCredential": "Ajouter un certificat",
     "EmptyList": "Votre portefeuille est vide.",
+    "LoadFailed": "Certains certificats n'ont pas pu être chargés.",
     "AddFirstCredential": "Ajoutez votre premier certificat",
     "UnknownIssuer": "Émetteur inconnu",
     "UnknownVerifier": "Vérificateur inconnu"
@@ -200,7 +199,14 @@ const translation = {
   "ProofRequest": {
     "RequestedInformation": "Informations demandées",
     "PresentationOnTheWay": "Votre présentation est en route.",
-    "PresentationAccepted": "Vous êtes dans ! \nVotre preuve de présentation a été acceptée."
+    "PresentationAccepted": "Vous êtes dans ! \nVotre preuve de présentation a été acceptée.",
+    "VerificationFailedTitle": "Le vérificateur n'a pas pu vérifier votre certificat",
+    "VerificationFailedMessage": "Le certificat a peut-être été révoqué ou a peut-être expiré. Contactez l'émetteur si vous pensez qu'il s'agit d'une erreur.",
+    "CredentialRevokedTitle": "Ce certificat a été révoqué par son émetteur",
+    "CredentialRevokedMessage": "Le vérificateur ne l'a pas accepté. Contactez l'émetteur.",
+    "RevokedCredentialCannotBeShared": "Il ne peut pas être partagé avec le vérificateur. Contactez l'émetteur pour obtenir un nouveau certificat.",
+    "PresentationRejectedTitle": "Le vérificateur n'a pas accepté votre présentation",
+    "PresentationRejectedMessage": "Réessayez plus tard ou contactez le vérificateur."
   },
   "Notifications": {
     "CredentialOffer": "Offre de certificat",
@@ -224,8 +230,6 @@ const translation = {
     "UsingCredentialsBody": "Pour recevoir et utiliser des certificats, utilisez la fonction « Scanner » dans l'application pour scanner un QR code spécial. Les informations sont échangées via une connexion privée et cryptée.",
     "PrivacyConfidentiality": "Confidentialité et protection de la vie privée",
     "PrivacyParagraph": "Vous autorisez chaque utilisation des informations de votre application Heka Wallet. Vous ne partagez que ce qui est nécessaire pour une situation donnée. L'administration de l'application ou des tiers ne sont pas informés de l'utilisation de vos certificats numériques.",
-    "KeplrWalletTitle": "Intégration du portefeuille Keplr",
-    "KeplrWalletBody": "Heka Wallet offre une fonctionnalité de portefeuille crypto en intégrant le portefeuille open-source Keplr. Ce portefeuille peut être utilisé pour recevoir et transférer divers jetons cryptographiques.\n\nVous pouvez accéder à votre portefeuille crypto en utilisant le bouton « Ouvrir le portefeuille Keplr » sur l'écran d'accueil.",
     "GetStarted": "Commencer",
     "SkipA11y": "Passer l'introduction",
     "AlreadyHaveAWallet": "Vous avez déjà un portefeuille sauvegardé ?",

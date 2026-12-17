@@ -1,7 +1,7 @@
 import CardWatermark from '@bifold/core/src/components/misc/CardWatermark'
 import { credentialTextColor, toImageSource } from '@bifold/core/src/utils/credential'
 import { HekaTheme, useHekaTheme } from '@heka-wallet/shared'
-import React from 'react'
+import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Image,
@@ -16,6 +16,7 @@ import {
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons'
 
 import { CredentialDisplay } from '../../credentials'
+import { CredentialRevokedBadge } from '../misc/CredentialRevokedBadge'
 
 const useStyles = (theme: HekaTheme, credentialDisplay?: CredentialDisplay) => {
   const { ColorPalette, Spacing, BorderRadius, IconSizes, BorderWidth } = theme
@@ -74,6 +75,8 @@ interface Props {
   containerStyle?: ViewStyle
   credentialNameStyle?: TextStyle
   issuerLabelStyle?: TextStyle
+  /** A fixed-height card (Home): a revoked credential's name gets one line, so the revoked badge fits */
+  compact?: boolean
 }
 
 export const CredentialCard: React.FC<Props> = ({
@@ -86,6 +89,7 @@ export const CredentialCard: React.FC<Props> = ({
   containerStyle,
   credentialNameStyle,
   issuerLabelStyle,
+  compact,
 }) => {
   const { t } = useTranslation()
 
@@ -95,11 +99,17 @@ export const CredentialCard: React.FC<Props> = ({
 
   const { width, height } = useWindowDimensions()
 
+  // Remote logos can fail to load (e.g. the issuer published a URL that is no longer reachable).
+  // `Image` fails silently, so remember the failing URL and fall back to the initial letter instead
+  // of rendering an empty box. Keyed by URL so a new logo URL gets a fresh attempt.
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string>()
+
   if (!credentialDisplay) {
     return <MissingCredentialCard requestedCredentialName={requestedCredentialName} />
   }
 
   const logo = credentialDisplay.logo ?? credentialDisplay.issuer.logo
+  const logoUrl = logo?.url && logo.url !== failedLogoUrl ? logo.url : undefined
   return (
     <View style={{ ...styles.container, ...containerStyle }}>
       {/*TODO: Add proper support for credential background image*/}
@@ -114,8 +124,8 @@ export const CredentialCard: React.FC<Props> = ({
       {/*  </ImageBackground>*/}
       {/*) : null}*/}
       <View style={styles.logoContainer}>
-        {logo ? (
-          <Image source={toImageSource(logo.url)} style={styles.logo} />
+        {logoUrl ? (
+          <Image source={toImageSource(logoUrl)} style={styles.logo} onError={() => setFailedLogoUrl(logoUrl)} />
         ) : (
           <Text style={[TextTheme.title, { fontSize: 0.5 * IconSizes.larger, color: '#000' }]}>
             {(credentialDisplay.name ?? 'C')?.charAt(0).toUpperCase()}
@@ -127,7 +137,11 @@ export const CredentialCard: React.FC<Props> = ({
           {credentialDisplay.watermark && (
             <CardWatermark width={width} height={height} watermark={credentialDisplay.watermark} />
           )}
-          <Text style={{ ...TextTheme.headingFour, ...credentialNameStyle, ...styles.textContainer }} numberOfLines={2}>
+          {credentialDisplay.isRevoked && <CredentialRevokedBadge />}
+          <Text
+            style={{ ...TextTheme.headingFour, ...credentialNameStyle, ...styles.textContainer }}
+            numberOfLines={compact && credentialDisplay.isRevoked ? 1 : 2}
+          >
             {credentialDisplay.name}
           </Text>
           <Text

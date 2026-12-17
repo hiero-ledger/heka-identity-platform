@@ -8,6 +8,9 @@ import { CreateDidOptions, DidRegistrar } from '../did-registrar.types'
 export class DidJwkRegistrar implements DidRegistrar {
   public static readonly method = 'jwk'
 
+  // A did:jwk document is derived from the key itself, so the DID is always its own controller
+  public readonly supportsController = false
+
   /**
    * Creates a did:jwk for the tenant.
    *

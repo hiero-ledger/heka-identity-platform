@@ -58,7 +58,6 @@ const translation = {
     "UsePasskeyToAuth": "Por favor, use a chave de acesso para autenticar com o serviço de backup"
   },
   "Crypto": {
-    "Title": "Carteira Keplr",
     "Balance": "Saldo",
     "Token": "Token",
     "Staked": "Em stake",
@@ -129,7 +128,6 @@ const translation = {
       }
     },
     "Account": {
-      "KeplrAccount": "Conta Keplr",
       "NoAccount": "Nenhuma conta",
       "SelectAccount": "Selecionar conta",
       "Selected": "{{name}} (Selecionado)",
@@ -187,6 +185,7 @@ const translation = {
     "Issuer": "Emissor",
     "AddCredential": "Adicionar credencial",
     "EmptyList": "Sua carteira está vazia.",
+    "LoadFailed": "Algumas credenciais não puderam ser carregadas.",
     "AddFirstCredential": "Adicione sua primeira credencial",
     "UnknownIssuer": "Emissor desconhecido",
     "UnknownVerifier": "Verificador desconhecido"
@@ -200,7 +199,14 @@ const translation = {
   "ProofRequest": {
     "RequestedInformation": "Informações solicitadas",
     "PresentationOnTheWay": "Sua apresentação está a caminho.",
-    "PresentationAccepted": "Você está dentro! \nSua prova de apresentação foi aceita."
+    "PresentationAccepted": "Você está dentro! \nSua prova de apresentação foi aceita.",
+    "VerificationFailedTitle": "O verificador não conseguiu verificar sua credencial",
+    "VerificationFailedMessage": "A credencial pode ter sido revogada ou pode ter expirado. Entre em contato com o emissor se achar que isso é um erro.",
+    "CredentialRevokedTitle": "Esta credencial foi revogada pelo emissor",
+    "CredentialRevokedMessage": "O verificador não a aceitou. Entre em contato com o emissor.",
+    "RevokedCredentialCannotBeShared": "Ela não pode ser compartilhada com o verificador. Entre em contato com o emissor para obter uma nova credencial.",
+    "PresentationRejectedTitle": "O verificador não aceitou sua apresentação",
+    "PresentationRejectedMessage": "Tente novamente mais tarde ou entre em contato com o verificador."
   },
   "Notifications": {
     "CredentialOffer": "Oferta de credencial",
@@ -224,8 +230,6 @@ const translation = {
     "UsingCredentialsBody": "Para receber e usar credenciais, utilize o recurso “Escanear” no aplicativo para escanear um código QR especial. As informações são enviadas e recebidas por meio de uma conexão privada e criptografada.",
     "PrivacyConfidentiality": "Privacidade e confidencialidade",
     "PrivacyParagraph": "Você aprova cada uso das informações do seu aplicativo Heka Wallet. Você também compartilha apenas o necessário para cada situação. A administração do aplicativo ou terceiros não são informados sobre quando e como você utiliza suas credenciais digitais.",
-    "KeplrWalletTitle": "Integração com a carteira Keplr",
-    "KeplrWalletBody": "O Heka Wallet oferece funcionalidade de carteira de criptomoedas integrando a carteira Keplr de código aberto. Esta carteira pode ser usada para receber e transferir vários tokens criptográficos.\n\nVocê pode acessar sua carteira de criptomoedas utilizando o botão “Abrir carteira Keplr” na tela inicial.",
     "GetStarted": "Começar",
     "SkipA11y": "Pular introdução",
     "AlreadyHaveAWallet": "Já possui uma carteira de backup?",

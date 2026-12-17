@@ -11,13 +11,8 @@ import {
   JwkDidRegistrar,
 } from '@credo-ts/core'
 import { DidCommMessagePickupModule } from '@credo-ts/didcomm'
-import { HederaAnonCredsRegistry, HederaDidRegistrar, HederaDidResolver, HederaModule } from '@credo-ts/hedera'
-import {
-  IndyVdrAnonCredsRegistry,
-  IndyVdrIndyDidRegistrar,
-  IndyVdrIndyDidResolver,
-  IndyVdrModule,
-} from '@credo-ts/indy-vdr'
+import { HederaAnonCredsRegistry, HederaDidRegistrar, HederaDidResolver } from '@credo-ts/hedera'
+import { IndyVdrAnonCredsRegistry, IndyVdrModule } from '@credo-ts/indy-vdr'
 import { NativeAnoncreds } from '@hyperledger/anoncreds-nodejs'
 import { indyVdr } from '@hyperledger/indy-vdr-nodejs'
 import { INestApplication } from '@nestjs/common'
@@ -28,23 +23,37 @@ import { NativeAskar } from '@openwallet-foundation/askar-nodejs'
 
 import { IndyBesuDidRegistrar, IndyBesuDidResolver } from 'common/indy-besu-vdr'
 import { IndyBesuAnonCredsRegistry } from 'common/indy-besu-vdr/anoncreds/IndyBesuAnonCredsRegistry'
+import { IndyDidRegistrar, IndyDidResolver } from 'common/indy-vdr/indy-did'
 import AppConfig from 'config/express'
 import { TailsService } from 'revocation/revocation-registry/tails.service'
 import { AppModule } from 'src/app.module'
 import { startApp } from 'src/app.starter'
 import { AGENT_MODULES_TOKEN, getAgencyModulesMap } from 'src/common/agent/agent-modules.provider'
+import { HekaHederaModule } from 'src/common/agent/hedera'
 import AgentConfig from 'src/config/agent'
 import FileStorageConfig from 'src/config/file-storage'
 import MikroOrmConfig from 'src/config/mikro-orm'
+import OidcConfig from 'src/config/oidc'
+import PinoConfig from 'src/config/pino'
+import RoleModelConfig from 'src/config/role-model'
 import TestAgentConfig from 'test/config/agent'
 import TestFileStorageConfig from 'test/config/file-storage'
 import TestMikroOrmConfig from 'test/config/mikro-orm'
+import TestOidcConfig from 'test/config/oidc'
 import { uuid } from 'utils/misc'
 
 import { testDbHost, testDbPassword, testDbPort, testDbUser } from '../config/db'
 
-export async function startTestApp(): Promise<INestApplication> {
-  process.env.PINO_LEVEL = 'error'
+export interface TestAppOptions {
+  // Enforce role capabilities (`ROLE_MODEL_ENABLED=true`). Defaults to `false`, as in production.
+  roleModelEnabled?: boolean
+  // Askar store of the agent. Defaults to a new store per app start; pass the same id to restart an app on the same
+  // tenants (e.g. switching ROLE_MODEL_ENABLED with existing data).
+  storeId?: string
+}
+
+export async function startTestApp(options: TestAppOptions = {}): Promise<INestApplication> {
+  const storeId = options.storeId ?? `tenant-${uuid()}`
 
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
@@ -53,6 +62,8 @@ export async function startTestApp(): Promise<INestApplication> {
     .useFactory({
       factory: TestMikroOrmConfig,
     })
+    .overrideProvider(RoleModelConfig.KEY)
+    .useValue({ enabled: options.roleModelEnabled ?? false })
     .overrideProvider(AgentConfig.KEY)
     .useFactory({
       factory: TestAgentConfig,
@@ -61,6 +72,15 @@ export async function startTestApp(): Promise<INestApplication> {
     .useFactory({
       factory: TestFileStorageConfig,
     })
+    .overrideProvider(OidcConfig.KEY)
+    .useFactory({
+      factory: TestOidcConfig,
+    })
+    // Log errors only, without changing process.env.PINO_LEVEL for the test files that run later in the same process
+    .overrideProvider(PinoConfig.KEY)
+    .useFactory({
+      factory: () => ({ ...PinoConfig(), level: 'error' }),
+    })
     .overrideProvider(AGENT_MODULES_TOKEN)
     .useFactory({
       factory: (
@@ -68,18 +88,17 @@ export async function startTestApp(): Promise<INestApplication> {
         agencyConfig: ConfigType<typeof AgentConfig>,
         moduleRef: ModuleRef,
       ) => {
-        // The production module map as-is — including the combined `openid4vc` module (issuer + verifier
-        // on the shared Express app, exact production mapper wiring). Do not add the standalone
-        // `OpenId4VcIssuerModule` / `OpenId4VcVerifierModule` next to it: Credo initialises every module in
-        // the map, so a second issuer module registers every OID4VCI route twice on the same Express app and
-        // each request is then handled twice (`ERR_HTTP_HEADERS_SENT` noise, sessions flipped to `Error`).
+        const agencyModules = getAgencyModulesMap(appConfig, agencyConfig, moduleRef)
+
         return {
-          ...getAgencyModulesMap(appConfig, agencyConfig, moduleRef),
+          ...agencyModules,
+          // The service's wallet scheme, with a store of its own in the test database
           askar: new AskarModule({
             askar: NativeAskar.instance,
+            multiWalletDatabaseScheme: agencyModules.askar.config.multiWalletDatabaseScheme,
             store: {
-              id: `tenant-${uuid()}`,
-              key: `tenant-${uuid()}`,
+              id: storeId,
+              key: storeId,
               database: {
                 type: 'postgres',
                 config: {
@@ -98,7 +117,7 @@ export async function startTestApp(): Promise<INestApplication> {
               new PeerDidResolver(),
               new JwkDidResolver(),
               new WebDidResolver(),
-              new IndyVdrIndyDidResolver(),
+              new IndyDidResolver(),
               new IndyBesuDidResolver(),
               new HederaDidResolver(),
             ],
@@ -106,7 +125,7 @@ export async function startTestApp(): Promise<INestApplication> {
               new KeyDidRegistrar(),
               new PeerDidRegistrar(),
               new JwkDidRegistrar(),
-              new IndyVdrIndyDidRegistrar(),
+              new IndyDidRegistrar(),
               new IndyBesuDidRegistrar(),
               new HederaDidRegistrar(),
             ],
@@ -126,7 +145,7 @@ export async function startTestApp(): Promise<INestApplication> {
             indyVdr,
             networks: agencyConfig.networks,
           }),
-          hedera: new HederaModule({
+          hedera: new HekaHederaModule({
             networks: [
               {
                 network: AgentConfig().hederaNetwork,

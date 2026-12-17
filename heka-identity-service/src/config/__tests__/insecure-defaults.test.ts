@@ -8,13 +8,12 @@ import {
   INSECURE_DEFAULTS,
   parseDidMethods,
 } from 'config/insecure-defaults'
-import jwtConfig from 'config/jwt'
 import mikroOrmConfig from 'config/mikro-orm'
 
 const secureEnv: Record<string, string> = {
-  JWT_SECRET: 'a-long-random-secret-that-is-not-the-default',
   MIKRO_ORM_PASSWORD: 'app-db-password',
   WALLET_POSTGRES_PASSWORD: 'wallet-db-password',
+  AGENT_WALLET_KEY: 'wallet-store-key',
   INDY_ENDORSER_SEED: '00000000000000000000000000custom',
   INDY_BESU_ENDORSER_PRIVATE_KEY: '0000000000000000000000000000000000000000000000000000000000000001',
   HEDERA_OPERATOR_KEY: '302e020100300506032b657004220420custom',
@@ -48,7 +47,7 @@ describe('insecure defaults', () => {
       expect(findInsecureDefaults(secureEnv)).toEqual([])
     })
 
-    it.each(['JWT_SECRET', 'MIKRO_ORM_PASSWORD', 'WALLET_POSTGRES_PASSWORD', 'MDL_ISSUER_PRIVATE_KEY'] as const)(
+    it.each(['MIKRO_ORM_PASSWORD', 'WALLET_POSTGRES_PASSWORD', 'AGENT_WALLET_KEY', 'MDL_ISSUER_PRIVATE_KEY'] as const)(
       'always flags %s when unset, empty or equal to the known default',
       (name) => {
         const withoutVar = { ...secureEnv }
@@ -59,6 +58,11 @@ describe('insecure defaults', () => {
       },
     )
 
+    it('does not check JWT_SECRET: tokens are verified against the OIDC provider, not a shared secret', () => {
+      expect(findInsecureDefaults({ ...secureEnv, JWT_SECRET: 'test' })).toEqual([])
+      expect(Object.keys(INSECURE_DEFAULTS)).not.toContain('JWT_SECRET')
+    })
+
     it('flags the mDL issuer key even when a custom certificate is configured', () => {
       const env = {
         ...secureEnv,
@@ -66,6 +70,41 @@ describe('insecure defaults', () => {
         MDL_ISSUER_PRIVATE_KEY: INSECURE_DEFAULTS.MDL_ISSUER_PRIVATE_KEY,
       }
       expect(findInsecureDefaults(env)).toEqual(['MDL_ISSUER_PRIVATE_KEY'])
+    })
+
+    it.each([
+      ['with 0x', `0x${INSECURE_DEFAULTS.INDY_BESU_ENDORSER_PRIVATE_KEY}`],
+      ['in upper case', INSECURE_DEFAULTS.INDY_BESU_ENDORSER_PRIVATE_KEY.toUpperCase()],
+      ['with a trailing newline', `${INSECURE_DEFAULTS.INDY_BESU_ENDORSER_PRIVATE_KEY}\n`],
+    ])('flags the default Indy-Besu endorser key written %s', (_label, value) => {
+      const env = { ...secureEnv, DID_METHODS: 'indybesu', INDY_BESU_ENDORSER_PRIVATE_KEY: value }
+      expect(findInsecureDefaults(env)).toEqual(['INDY_BESU_ENDORSER_PRIVATE_KEY'])
+    })
+
+    describe('wallet store key derived from the label', () => {
+      it.each([
+        ['the default label', undefined],
+        ['a custom label', 'Custom'],
+      ])('flags the key derived from %s', (_label, agentLabel) => {
+        const env: Record<string, string> = { ...secureEnv, AGENT_WALLET_KEY: `${agentLabel ?? 'Heka'}-wallet-key` }
+        if (agentLabel !== undefined) env.AGENT_LABEL = agentLabel
+        expect(findInsecureDefaults(env)).toEqual(['AGENT_WALLET_KEY'])
+      })
+
+      it('flags the default label key under a custom label, and the empty label key', () => {
+        const withCustomLabel = { ...secureEnv, AGENT_LABEL: 'Custom' }
+        expect(findInsecureDefaults({ ...withCustomLabel, AGENT_WALLET_KEY: 'Heka-wallet-key' })).toEqual([
+          'AGENT_WALLET_KEY',
+        ])
+        // `agent.ts` reads the label with `??`, so an empty label derives `-wallet-key`
+        expect(findInsecureDefaults({ ...secureEnv, AGENT_LABEL: '', AGENT_WALLET_KEY: '-wallet-key' })).toEqual([
+          'AGENT_WALLET_KEY',
+        ])
+      })
+
+      it('does not flag a configured key under a custom label', () => {
+        expect(findInsecureDefaults({ ...secureEnv, AGENT_LABEL: 'Custom' })).toEqual([])
+      })
     })
 
     describe('mDL issuer key compared by its private key material', () => {
@@ -102,9 +141,9 @@ describe('insecure defaults', () => {
 
     it('flags every unset variable when the environment is empty (default DID methods)', () => {
       expect(findInsecureDefaults({})).toEqual([
-        'JWT_SECRET',
         'MIKRO_ORM_PASSWORD',
         'WALLET_POSTGRES_PASSWORD',
+        'AGENT_WALLET_KEY',
         'MDL_ISSUER_PRIVATE_KEY',
         'INDY_ENDORSER_SEED',
         'HEDERA_OPERATOR_KEY',
@@ -160,40 +199,74 @@ describe('insecure defaults', () => {
     })
 
     it('throws in production and names every insecure variable', () => {
-      const env = { ...secureEnv, NODE_ENV: 'production', JWT_SECRET: 'test', MIKRO_ORM_PASSWORD: '' }
+      const env = { ...secureEnv, NODE_ENV: 'production', MIKRO_ORM_PASSWORD: '', WALLET_POSTGRES_PASSWORD: 'heka1' }
 
-      expect(() => assertSecureConfiguration(env)).toThrow(/JWT_SECRET, MIKRO_ORM_PASSWORD/)
+      expect(() => assertSecureConfiguration(env)).toThrow(/MIKRO_ORM_PASSWORD, WALLET_POSTGRES_PASSWORD/)
       expect(warnSpy).not.toHaveBeenCalled()
+    })
+
+    describe('wallet store key', () => {
+      it.each([
+        ['unset', {}],
+        ['empty', { AGENT_WALLET_KEY: '' }],
+        ['Heka-wallet-key', { AGENT_WALLET_KEY: 'Heka-wallet-key' }],
+        ['<custom label>-wallet-key', { AGENT_LABEL: 'Custom', AGENT_WALLET_KEY: 'Custom-wallet-key' }],
+      ])('is refused in production and only warned about in development when %s', (_label, wallet) => {
+        const env: Record<string, unknown> = { ...secureEnv, ...wallet }
+        if (!('AGENT_WALLET_KEY' in wallet)) delete env.AGENT_WALLET_KEY
+
+        expect(() => assertSecureConfiguration({ ...env, NODE_ENV: 'production' })).toThrow(
+          /Insecure configuration: AGENT_WALLET_KEY is unset/,
+        )
+        expect(warnSpy).not.toHaveBeenCalled()
+
+        expect(() => assertSecureConfiguration({ ...env, NODE_ENV: 'development' })).not.toThrow()
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/Insecure configuration: AGENT_WALLET_KEY is unset/))
+      })
+
+      it('accepts a configured key in production, also under a custom label', () => {
+        expect(() => assertSecureConfiguration({ ...secureEnv, NODE_ENV: 'production' })).not.toThrow()
+        expect(() =>
+          assertSecureConfiguration({ ...secureEnv, AGENT_LABEL: 'Custom', NODE_ENV: 'production' }),
+        ).not.toThrow()
+        expect(warnSpy).not.toHaveBeenCalled()
+      })
     })
 
     it.each([undefined, '', '  ', 'development', 'test', 'Development', ' TEST '])(
       'only warns outside production (NODE_ENV=%j)',
       (nodeEnv) => {
-        const env: Record<string, unknown> = { ...secureEnv, JWT_SECRET: 'test', HEDERA_OPERATOR_KEY: '' }
+        const env: Record<string, unknown> = {
+          ...secureEnv,
+          WALLET_POSTGRES_PASSWORD: 'heka1',
+          HEDERA_OPERATOR_KEY: '',
+        }
         if (nodeEnv !== undefined) env.NODE_ENV = nodeEnv
 
         expect(() => assertSecureConfiguration(env)).not.toThrow()
         expect(warnSpy).toHaveBeenCalledTimes(1)
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/JWT_SECRET, HEDERA_OPERATOR_KEY/))
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/WALLET_POSTGRES_PASSWORD, HEDERA_OPERATOR_KEY/))
       },
     )
 
     it.each(['production', 'Production', ' PRODUCTION ', 'prod', 'prodution', 'staging', 'dev'])(
       'fails closed for any other NODE_ENV (NODE_ENV=%j)',
       (nodeEnv) => {
-        const env = { ...secureEnv, NODE_ENV: nodeEnv, JWT_SECRET: 'test', MIKRO_ORM_PASSWORD: '' }
+        const env = { ...secureEnv, NODE_ENV: nodeEnv, MIKRO_ORM_PASSWORD: '', WALLET_POSTGRES_PASSWORD: 'heka1' }
 
-        expect(() => assertSecureConfiguration(env)).toThrow(/JWT_SECRET, MIKRO_ORM_PASSWORD/)
+        expect(() => assertSecureConfiguration(env)).toThrow(/MIKRO_ORM_PASSWORD, WALLET_POSTGRES_PASSWORD/)
         expect(warnSpy).not.toHaveBeenCalled()
       },
     )
 
     it('explains when an unrecognized NODE_ENV is treated as production', () => {
-      expect(() => assertSecureConfiguration({ ...secureEnv, NODE_ENV: 'staging', JWT_SECRET: 'test' })).toThrow(
+      expect(() => assertSecureConfiguration({ ...secureEnv, NODE_ENV: 'staging', MIKRO_ORM_PASSWORD: '' })).toThrow(
         /NODE_ENV is set to a value other than development or test, so it is treated as production/,
       )
       expect(
-        thrownMessage(() => assertSecureConfiguration({ ...secureEnv, NODE_ENV: ' Production ', JWT_SECRET: 'test' })),
+        thrownMessage(() =>
+          assertSecureConfiguration({ ...secureEnv, NODE_ENV: ' Production ', MIKRO_ORM_PASSWORD: '' }),
+        ),
       ).not.toContain('treated as production')
     })
 
@@ -230,18 +303,18 @@ describe('insecure defaults', () => {
         FILE_STORAGE_TARGET: 'minio',
         NODE_ENV: 'staging-xyz',
       }
-      const secretValues = Object.values(INSECURE_DEFAULTS).filter((value) => value !== 'test')
+      const secretValues = Object.values(INSECURE_DEFAULTS)
 
       const message = thrownMessage(() => assertSecureConfiguration(env))
-      expect(message).toMatch(/JWT_SECRET, MIKRO_ORM_PASSWORD/)
+      expect(message).toMatch(/MIKRO_ORM_PASSWORD, WALLET_POSTGRES_PASSWORD/)
       expect(message).not.toContain('staging-xyz')
-      // The JWT_SECRET default (`test`) also occurs in the policy wording, so check no `NAME=value` is echoed.
+      // No `NAME=value` pair is echoed.
       expect(message).not.toMatch(/[A-Z_]+\s*[=:]/)
       for (const value of secretValues) expect(message).not.toContain(value)
 
       assertSecureConfiguration({ ...env, NODE_ENV: 'development' })
       const warning = String(warnSpy.mock.calls[0][0])
-      expect(warning).toMatch(/JWT_SECRET, MIKRO_ORM_PASSWORD/)
+      expect(warning).toMatch(/MIKRO_ORM_PASSWORD, WALLET_POSTGRES_PASSWORD/)
       expect(warning).toContain('unset, empty, development or test')
       expect(warning).not.toMatch(/[A-Z_]+\s*[=:]/)
       for (const value of secretValues) expect(warning).not.toContain(value)
@@ -253,7 +326,6 @@ describe('insecure defaults', () => {
 
     beforeEach(() => {
       originalEnv = { ...process.env }
-      delete process.env.JWT_SECRET
       delete process.env.MIKRO_ORM_PASSWORD
     })
 
@@ -262,14 +334,11 @@ describe('insecure defaults', () => {
     })
 
     it('uses the known defaults when the variables are not set', () => {
-      expect(jwtConfig().secret).toBe(INSECURE_DEFAULTS.JWT_SECRET)
       expect(mikroOrmConfig().password).toBe(INSECURE_DEFAULTS.MIKRO_ORM_PASSWORD)
     })
 
     it('prefers explicitly configured values', () => {
-      process.env.JWT_SECRET = 'custom-secret'
       process.env.MIKRO_ORM_PASSWORD = 'custom-password'
-      expect(jwtConfig().secret).toBe('custom-secret')
       expect(mikroOrmConfig().password).toBe('custom-password')
     })
   })

@@ -1,6 +1,6 @@
 import { Server } from 'net'
 
-import { Agent, DidKey, KeyDidCreateOptions, Kms, SdJwtVcRecord } from '@credo-ts/core'
+import { Agent, KeyDidCreateOptions, Kms, SdJwtVcRecord } from '@credo-ts/core'
 import { MikroORM } from '@mikro-orm/core'
 import { PostgreSqlDriver, SchemaGenerator } from '@mikro-orm/postgresql'
 import { INestApplication } from '@nestjs/common'
@@ -8,12 +8,16 @@ import request from 'supertest'
 
 import { DidKeyRegistrar } from 'common/did-registrar/methods'
 import { Role } from 'src/common/auth'
+import { parseDidMethods } from 'src/config/insecure-defaults'
 import { uuid } from 'src/utils/misc'
-import { sleep } from 'src/utils/timers'
 
-import { initializeMikroOrm, startTestApp } from './helpers'
+import { escapeRegExp, initializeMikroOrm, startTestApp } from './helpers'
 import { createAuthToken } from './helpers/jwt'
 import { createAgent, TestAgentModulesMap } from './helpers/test-agent'
+
+// Each issuer DID method is tested when enabled in DID_METHODS. `indybesu` needs a local Indy-Besu network (see
+// docs/setup.md, "Local Indy-Besu network"); `indy` and `hedera` write to BCovrin Test and Hedera testnet
+const didMethods = parseDidMethods(process.env)
 
 describe('E2E issuance session', () => {
   let ormSchemaGenerator: SchemaGenerator
@@ -21,7 +25,6 @@ describe('E2E issuance session', () => {
 
   let nestApp: INestApplication
   let app: Server
-  let issuerDidKey: DidKey
   let agent: Agent<TestAgentModulesMap>
 
   beforeAll(async () => {
@@ -38,17 +41,22 @@ describe('E2E issuance session', () => {
   })
 
   afterAll(async () => {
-    // TODO: Find a way to explicitly await the required condition
-    // Give AFJ event listeners some time to process pending events
-    await sleep(2000)
-
     await nestApp.close()
 
     await ormSchemaGenerator.clear()
     await orm.close(true)
   })
 
-  async function testCredentialIssuance(didMethod: string, expectedAlg: string) {
+  /**
+   * `addSigningKey`: the DID's own key cannot sign credentials (the did:indy `#verkey` is `authentication` only), so a
+   * key with the default purposes (`assertionMethod`, `authentication`) is added first and the service signs with it.
+   * `keyId`: the added key is named in the offer, so it signs although the DID's own key also could
+   */
+  async function testCredentialIssuance(
+    didMethod: string,
+    expectedAlg: string,
+    { addSigningKey = false, keyId = false } = {},
+  ) {
     const issuerAccountId = uuid()
     const issuerAccountAuthToken = await createAuthToken(issuerAccountId, Role.Admin)
 
@@ -57,8 +65,17 @@ describe('E2E issuance session', () => {
     })
     expect(postDidResponse.statusCode).toBe(201)
 
-    const issuerId = postDidResponse.body.id
-    issuerDidKey = DidKey.fromDid(issuerId as string)
+    const issuerId = postDidResponse.body.id as string
+    // The service signs with the first verification method that is an `assertionMethod`
+    let issuerKeyId = postDidResponse.body.verificationMethod[0].id as string
+    if (addSigningKey) {
+      const updateResponse = await request(app)
+        .patch(`/dids/${issuerId}`)
+        .auth(issuerAccountAuthToken, { type: 'bearer' })
+        .send({ addVerificationMethods: [{ id: '#signing-key' }] })
+      expect(updateResponse.statusCode).toBe(200)
+      issuerKeyId = `${issuerId}#signing-key`
+    }
 
     const issuerResponse = await request(app)
       .post(`/openid4vc/issuer`)
@@ -95,7 +112,8 @@ describe('E2E issuance session', () => {
             format: 'vc+sd-jwt',
             issuer: {
               method: 'did',
-              did: issuerDidKey.did,
+              did: issuerId,
+              ...(keyId && { keyId: '#signing-key' }),
             },
             payload: {
               first_name: 'John',
@@ -119,7 +137,6 @@ describe('E2E issuance session', () => {
         credentialOfferPayload: {
           credential_configuration_ids: ['SdJwtVcExample'],
           credential_issuer: expect.stringMatching(new RegExp(`/oid4vci/${issuerId}$`)),
-          credentials: ['SdJwtVcExample'],
           grants: {
             'urn:ietf:params:oauth:grant-type:pre-authorized_code': {
               'pre-authorized_code': expect.any(String),
@@ -129,9 +146,13 @@ describe('E2E issuance session', () => {
         id: expect.any(String),
         publicIssuerId: expect.any(String),
         preAuthorizedCode: expect.any(String),
+        expiresAt: expect.any(String),
         state: 'OfferCreated',
         type: 'OpenId4VcIssuanceSessionRecord',
         updatedAt: expect.any(String),
+        // An SD-JWT VC offer reserves an entry in a token status list
+        revocable: true,
+        revoked: false,
         credentialOfferUri: expect.stringMatching(new RegExp(`/oid4vci/${issuerId}/offers/`)),
         issuanceMetadata: {
           credentials: [
@@ -139,8 +160,8 @@ describe('E2E issuance session', () => {
               credentialSupportedId: 'SdJwtVcExample',
               format: 'vc+sd-jwt',
               issuer: {
-                did: issuerDidKey.did,
-                didUrl: `${issuerDidKey.did}#${issuerDidKey.publicJwk.fingerprint}`,
+                did: issuerId,
+                didUrl: issuerKeyId,
                 method: 'did',
               },
               payload: {
@@ -155,6 +176,12 @@ describe('E2E issuance session', () => {
               disclosureFrame: {
                 _sd: ['age.over_21', 'age.over_18', 'age.over_65'],
               },
+              credentialStatus: {
+                type: 'token-status-list',
+                location: expect.stringMatching(/\/token-status-lists\/[0-9a-f-]{36}$/),
+                index: expect.any(Number),
+                indexes: [expect.any(Number)],
+              },
             },
           ],
         },
@@ -163,11 +190,13 @@ describe('E2E issuance session', () => {
         new RegExp(
           `^openid-credential-offer://\\?credential_offer_uri=` +
             `http[^/]+` +
-            encodeURIComponent(`/oid4vci/${issuerId}/offers/`).replace(/\./g, '\\.') +
+            escapeRegExp(encodeURIComponent(`/oid4vci/${issuerId}/offers/`)) +
             `[^/]+$`,
         ),
       ),
     })
+    const { credentialStatus } = response.body.issuanceSession.issuanceMetadata.credentials[0]
+    expect(credentialStatus.indexes).toEqual([credentialStatus.index])
 
     // const credentialIssued = firstValueFrom(
     //   agent.events
@@ -219,11 +248,11 @@ describe('E2E issuance session', () => {
     const credential = (requestCredentialsResult.credentials[0].record as SdJwtVcRecord).firstCredential
 
     expect(credential).toMatchObject({
-      claimFormat: 'vc+sd-jwt',
+      claimFormat: 'dc+sd-jwt',
       encoded: expect.any(String),
       compact: expect.any(String),
 
-      header: { alg: expectedAlg, kid: `#${issuerDidKey.publicJwk.fingerprint}`, typ: 'vc+sd-jwt' },
+      header: { alg: expectedAlg, kid: `#${issuerKeyId.split('#')[1]}`, typ: 'vc+sd-jwt' },
       payload: {
         _sd_alg: 'sha-256',
         age: {
@@ -256,17 +285,118 @@ describe('E2E issuance session', () => {
     })
   }
 
-  // TODO: re-enable when we increase test coverage. The expected
-  // `credentialOfferPayload` still references the legacy `credentials` field
-  // which the server no longer emits (only `credential_configuration_ids`
-  // since OID4VCI draft 13+). Pre-existing failure surfaced when CI tests
-  // were re-enabled — see migrate-from-jest-to-vitest.
-  test.skip('create offer with `key` DID method', async () => {
+  test('an offer for a DID without an OpenID4VC issuer is 404', async () => {
+    const token = await createAuthToken(uuid(), Role.Admin)
+    // The issuer is looked up first, so the DID does not need to exist
+    const did = 'did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK'
+
+    const response = await request(app)
+      .post('/openid4vc/issuance-session/offer')
+      .auth(token, { type: 'bearer' })
+      .send({
+        publicIssuerId: did,
+        credentials: [
+          {
+            credentialSupportedId: 'SdJwtVcExample',
+            format: 'vc+sd-jwt',
+            issuer: { method: 'did', did },
+            payload: { first_name: 'John' },
+          },
+        ],
+      })
+
+    expect(response.statusCode).toBe(404)
+    expect(response.body.message).toContain('OpenId4VcIssuerRecord')
+  })
+
+  test.skipIf(!didMethods.includes('key'))(
+    'an offer returns its tx code and expiry; offerExpiresInSeconds sets the lifetime (default 180 s)',
+    async () => {
+      // An organization of its own: Admins share one wallet, whose main DID another test creates
+      const token = await createAuthToken(uuid(), Role.OrgAdmin, uuid())
+      const did = await request(app).post('/dids').auth(token, { type: 'bearer' }).send({ method: 'key' })
+      expect(did.statusCode).toBe(201)
+      const issuerId = did.body.id as string
+      const issuer = await request(app)
+        .post('/openid4vc/issuer')
+        .auth(token, { type: 'bearer' })
+        .send({
+          publicIssuerId: issuerId,
+          credentialsSupported: [{ id: 'SdJwtVcExample', format: 'vc+sd-jwt', vct: 'Example' }],
+        })
+      expect(issuer.statusCode).toBe(200)
+
+      const offer = (body: Record<string, unknown>) =>
+        request(app)
+          .post('/openid4vc/issuance-session/offer')
+          .auth(token, { type: 'bearer' })
+          .send({
+            publicIssuerId: issuerId,
+            credentials: [
+              {
+                credentialSupportedId: 'SdJwtVcExample',
+                format: 'vc+sd-jwt',
+                issuer: { method: 'did', did: issuerId },
+                payload: { first_name: 'John' },
+                disclosureFrame: {},
+              },
+            ],
+            ...body,
+          })
+      const lifetimeOf = (session: { createdAt: string; expiresAt: string }) =>
+        (Date.parse(session.expiresAt) - Date.parse(session.createdAt)) / 1000
+
+      const withTxCode = await offer({
+        preAuthorizedCodeFlowConfig: { txCode: { input_mode: 'numeric', length: 8 } },
+        offerExpiresInSeconds: 600,
+      })
+      expect(withTxCode.statusCode).toBe(200)
+      expect(withTxCode.body.issuanceSession.userPin).toMatch(/^\d{8}$/)
+      expect(withTxCode.body.credentialOffer).not.toContain(withTxCode.body.issuanceSession.userPin)
+      expect(lifetimeOf(withTxCode.body.issuanceSession)).toBeCloseTo(600, 0)
+
+      // Only the offer response carries the tx code: the session reads, open to everyone in the wallet, leave it out
+      const sessionId = withTxCode.body.issuanceSession.id as string
+      const byId = await request(app).get(`/openid4vc/issuance-session/${sessionId}`).auth(token, { type: 'bearer' })
+      const listed = await request(app)
+        .get('/openid4vc/issuance-session')
+        .query({ publicIssuerId: issuerId })
+        .auth(token, { type: 'bearer' })
+      const listedSession = (listed.body as Array<{ id: string }>).find(({ id }) => id === sessionId)
+      for (const session of [byId.body, listedSession]) {
+        expect(session).not.toHaveProperty('userPin')
+        expect(session).toHaveProperty('expiresAt', withTxCode.body.issuanceSession.expiresAt)
+      }
+
+      const byDefault = await offer({})
+      expect(byDefault.statusCode).toBe(200)
+      expect(byDefault.body.issuanceSession).not.toHaveProperty('userPin')
+      expect(lifetimeOf(byDefault.body.issuanceSession)).toBeCloseTo(180, 0)
+
+      for (const offerExpiresInSeconds of [29, 86401, 60.5]) {
+        expect((await offer({ offerExpiresInSeconds })).statusCode).toBe(400)
+      }
+    },
+  )
+
+  test.skipIf(!didMethods.includes('key'))('create offer with `key` DID method', async () => {
     await testCredentialIssuance('key', 'EdDSA')
   })
 
-  // Need to add Indy-Besu network to CI
-  test.skip('create offer with `indybesu` DID method', async () => {
+  test.skipIf(!didMethods.includes('indy'))('create offer with `indy` DID method', async () => {
+    await testCredentialIssuance('indy', 'EdDSA', { addSigningKey: true })
+  })
+
+  test.skipIf(!didMethods.includes('hedera'))('create offer with `hedera` DID method', async () => {
+    await testCredentialIssuance('hedera', 'EdDSA')
+  })
+
+  test.skipIf(!didMethods.includes('indybesu'))('create offer signed with a key named by `keyId`', async () => {
+    // The did:indybesu own key is secp256k1 (ES256K); the added key is Ed25519
+    await testCredentialIssuance('indybesu', 'EdDSA', { addSigningKey: true, keyId: true })
+  })
+
+  test.skipIf(!didMethods.includes('indybesu'))('create offer with `indybesu` DID method', async () => {
     await testCredentialIssuance('indybesu', 'ES256K')
   })
 })

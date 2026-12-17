@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - 'heka-identity-service/**'
+      - 'heka-sso-service/keycloak/realm-heka-platform.json'
+      - 'docker/indy-besu/**'
       - '.github/workflows/heka-identity-service-verify.yml'
 
 # This allows a subsequently queued workflow run to interrupt previous runs
@@ -46,12 +48,12 @@ jobs:
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
       - name: Prepare Github Runner
-        uses: pandaswhocode/initialize-github-job@0ed960ecaed898893e404ad55c7aa12fdc3b2a53 # v1.4.0
+        uses: pandaswhocode/initialize-github-job@74303607c68fe88ff9b7bfc05c40ca948fa04b13 # v1.5.0
         with:
           checkout: 'true'
           checkout-ref: '${{ github.ref }}'
@@ -73,9 +75,25 @@ jobs:
       - name: Run ESLint
         run: yarn lint-check
 
+      - name: Start Indy Besu node
+        working-directory: .
+        run: |
+          docker compose --env-file .env.example --profile indybesu up -d indy-besu
+          for _ in $(seq 1 60); do
+            if curl -sf -H 'Content-Type: application/json' \
+              -d '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' http://localhost:8545 \
+              | grep -q '"result":"0x[1-9a-f]'; then
+              echo "Indy Besu is producing blocks"; exit 0
+            fi
+            sleep 2
+          done
+          echo "Indy Besu did not come up"; docker compose --env-file .env.example logs indy-besu; exit 1
+        shell: bash
+
       - name: Run tests
         env:
           FORCE_COLOR: 1
+          DID_METHODS: indy,key,hedera,indybesu
           NODE_OPTIONS: --max-old-space-size=6144
           MIKRO_ORM_HOST: localhost
           MIKRO_ORM_PORT: 5432
@@ -88,8 +106,69 @@ jobs:
         run: yarn test:coverage
 
       - name: Report coverage
-        uses: davelosert/vitest-coverage-report-action@c4bbc33a89b7ace0e63d35f1f7d4bcee31155a73 # v2.13.0
+        uses: davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0 # v2.13.2
         with:
           working-directory: ./heka-identity-service
           json-summary-path: ./coverage/coverage-summary.json
           json-final-path: ./coverage/coverage-final.json
+
+  # Optional: bearer-token verification against a real Keycloak running the shipped `heka-platform`
+  # realm (discovery, JWKS, iss/aud, claim mapping) with tokens its service-account clients issue.
+  # Informational only (continue-on-error): a Keycloak image or import hiccup must not block a PR.
+  keycloak-live:
+    name: Token verification against Keycloak
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: ./heka-identity-service
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Prepare Github Runner
+        uses: pandaswhocode/initialize-github-job@74303607c68fe88ff9b7bfc05c40ca948fa04b13 # v1.5.0
+        with:
+          checkout: 'true'
+          checkout-ref: '${{ github.ref }}'
+          checkout-token: '${{ secrets.GITHUB_TOKEN }}'
+          setup-node: 'true'
+          node-version: '22'
+
+      - name: Start Keycloak with the platform realm
+        working-directory: ./heka-sso-service
+        run: |
+          docker run -d --name keycloak -p 8080:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            -e KC_HOSTNAME=http://localhost:8080 \
+            -v "$PWD/keycloak/realm-heka-platform.json:/opt/keycloak/data/import/realm-heka-platform.json:ro" \
+            quay.io/keycloak/keycloak:26.8.1 start-dev --import-realm
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8080/realms/heka-platform/.well-known/openid-configuration >/dev/null; then
+              echo "Keycloak is up"; exit 0
+            fi
+            sleep 3
+          done
+          echo "Keycloak did not come up"; docker logs keycloak; exit 1
+        shell: bash
+
+      - name: Enable Corepack
+        run: corepack enable
+        shell: bash
+
+      - name: Install dependencies
+        run: yarn install --immutable
+        shell: bash
+
+      - name: Verify Keycloak-issued tokens
+        env:
+          FORCE_COLOR: 1
+          KEYCLOAK_LIVE_URL: http://localhost:8080
+        run: yarn vitest run test/keycloak-live.test.ts
+
+      - name: Keycloak logs
+        if: failure()
+        run: docker logs keycloak

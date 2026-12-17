@@ -1,5 +1,4 @@
-import { Button, ButtonType, OnboardingStackParams, useStore, DispatchAction } from '@bifold/core'
-import KeplrLogo from '@heka-wallet/keplr/assets/logo.svg'
+import { Button, ButtonType, OnboardingStackParams, useStore, DispatchAction, testIdWithKey } from '@bifold/core'
 import { HekaTheme, useHekaTheme } from '@heka-wallet/shared'
 import { useFocusEffect, useNavigation } from '@react-navigation/native'
 import { StackNavigationProp } from '@react-navigation/stack'
@@ -15,7 +14,7 @@ import QrCodeImage from '../assets/qr_code.svg'
 import SafeImage from '../assets/safe.svg'
 import WalletImage from '../assets/wallet.svg'
 import { OnBoardingPage } from '../components/views/OnBoardingPage'
-import { isKeplrIntegrationEnabled, isWalletBackupEnabled } from '../config'
+import { isWalletBackupEnabled } from '../config'
 import { RootStackParams, Screens, Stacks } from '../navigators'
 
 interface OnboardingProps {
@@ -106,15 +105,6 @@ const Onboarding: React.FC<OnboardingProps> = () => {
       },
     ]
 
-    if (isKeplrIntegrationEnabled) {
-      const keplrIntegrationGuide = {
-        image: KeplrLogo,
-        title: 'Onboarding.KeplrWalletTitle',
-        body: 'Onboarding.KeplrWalletBody',
-        buttonTitle: 'Global.Next',
-      }
-      steps.push(keplrIntegrationGuide)
-    }
     return steps
   }, [store.onboarding.didCompleteTutorial])
 
@@ -171,7 +161,8 @@ const Onboarding: React.FC<OnboardingProps> = () => {
         return true
       }
 
-      BackHandler.addEventListener('hardwareBackPress', onBackPress)
+      const subscription = BackHandler.addEventListener('hardwareBackPress', onBackPress)
+      return () => subscription.remove()
     }, [navigation, store.onboarding.didCompleteTutorial])
   )
 
@@ -207,6 +198,7 @@ const Onboarding: React.FC<OnboardingProps> = () => {
             <Button
               title={t('Onboarding.RestoreWallet')}
               accessibilityLabel={t('Onboarding.RestoreWallet')}
+              testID={testIdWithKey('RestoreWallet')}
               onPress={() => navigation.navigate(Stacks.BackupStack, { screen: Screens.WalletRestore })}
               buttonType={ButtonType.Secondary}
             />
@@ -217,6 +209,7 @@ const Onboarding: React.FC<OnboardingProps> = () => {
           title={t(steps[activeIndex].buttonTitle)}
           /*@ts-ignore - ignore localization key check*/
           accessibilityLabel={t(steps[activeIndex].buttonTitle)}
+          testID={testIdWithKey('OnboardingNext')}
           onPress={next}
           buttonType={ButtonType.Primary}
         />

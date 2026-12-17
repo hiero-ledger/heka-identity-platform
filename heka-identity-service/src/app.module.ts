@@ -1,10 +1,12 @@
 import { join, resolve } from 'path'
 
 import { Module } from '@nestjs/common'
+import { ConditionalModule } from '@nestjs/config'
 import { EventEmitterModule } from '@nestjs/event-emitter'
 import { ServeStaticModule } from '@nestjs/serve-static'
 
 import { CredentialV2Module } from 'credential-v2'
+import { DemoModule } from 'demo'
 import { MdocIssuerCaModule } from 'mdoc-issuer-ca'
 import { OpenId4VcIssuanceSessionModule } from 'openid4vc/issuance-sessions'
 import { OpenId4VcIssuerModule } from 'openid4vc/issuer/issuer.module'
@@ -18,11 +20,15 @@ import { X509SigningModule } from 'x509-signing'
 import { LoggerModule } from './common/logger'
 import { OCAModule } from './common/oca/oca.module'
 import { fileStorageConfigDefaults } from './config/file-storage'
+import { isContributorVerificationEnabled } from './config/github'
 import { ConnectionModule } from './connection'
+import { ContributorCredentialModule } from './contributor-credential'
+import { ContributorOnboardingModule } from './contributor-onboarding'
 import { CoreModule } from './core'
 import { CredentialModule } from './credential'
 import { CredentialDefinitionModule } from './credential-definition'
 import { DidModule } from './did'
+import { GpgChallengeModule } from './gpg-challenge/gpg-challenge.module'
 import { HealthModule } from './health'
 import { IssuanceTemplateModule } from './issuance-template'
 import { OpenId4VcVerificationSessionModule } from './openid4vc/verification-sessions'
@@ -59,7 +65,12 @@ const _appRoot = typeof __dirname !== 'undefined' ? resolve(__dirname, '..') : p
     RevocationModule,
     PrepareWalletModule,
     CredentialV2Module,
+    // Optional contributor verification (CONTRIBUTOR_VERIFICATION_ENABLED): without it, these routes don't exist
+    ConditionalModule.registerWhen(ContributorOnboardingModule, isContributorVerificationEnabled),
+    ConditionalModule.registerWhen(GpgChallengeModule, isContributorVerificationEnabled),
+    ConditionalModule.registerWhen(ContributorCredentialModule, isContributorVerificationEnabled),
     OCAModule,
+    DemoModule,
     X509SigningModule,
     MdocIssuerCaModule,
     SdJwtVcIssuerModule,
