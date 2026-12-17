@@ -6,12 +6,12 @@ import { createMock } from '@golevelup/ts-vitest'
 
 import { Agent } from 'common/agent'
 import { Logger } from 'common/logger'
+import { IACA_REGISTRY_RECORD_TYPE } from 'mdoc-issuer-ca'
 import { ManagedCertificateService, X509SignerService } from 'x509-signing'
 
 import { startInMemoryAgent } from '../../__tests__/in-memory-agent'
 import { createTestCertificate, signWithTestKey, TestCertificate } from '../../__tests__/test-certificates'
 import { EuListIngestion, EuTrustAnchorIngestionService } from '../eu-trust-anchor-ingestion.service'
-import { IACA_REGISTRY_RECORD_TYPE } from '../iaca-registry'
 import { SchemeTrustListService } from '../scheme-trust-list.service'
 
 const PID_ISSUANCE = 'http://uri.etsi.org/19602/SvcType/PID/Issuance'

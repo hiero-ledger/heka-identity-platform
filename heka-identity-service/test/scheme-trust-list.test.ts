@@ -9,9 +9,10 @@ import request from 'supertest'
 
 import { Agent, AGENT_TOKEN } from 'src/common/agent'
 import { Role } from 'src/common/auth'
-import { EU_LOTE_SERVICE_TYPE, EU_TL_SERVICE_TYPE, HEKA_LOTE, MdocIssuerCaService } from 'src/mdoc-issuer-ca'
+import { MdocIssuerCaService } from 'src/mdoc-issuer-ca'
 import { uuid } from 'src/utils/misc'
 import { sleep } from 'src/utils/timers'
+import { EU_LOTE_SERVICE_TYPE, EU_TL_SERVICE_TYPE, HEKA_LOTE } from 'src/x509-trust'
 
 import { createAuthToken, initializeMikroOrm, startTestApp } from './helpers'
 

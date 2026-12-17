@@ -9,12 +9,12 @@ import { ServiceStatus } from '@owf/eudi-tl'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
 import { InjectLogger, Logger } from 'common/logger'
+import { readIacaRegistry } from 'mdoc-issuer-ca'
 import { readSdJwtIssuerRegistry } from 'sdjwt-vc-issuer'
 import { ManagedCertificateService, X509SignerService } from 'x509-signing'
 
 import { SchemeTrustListIndexDto } from './dto/scheme-trust-list.dto'
 import { EU_LOTE_SERVICE_TYPE, EU_TL_SERVICE_TYPE } from './eu-service-types'
-import { readIacaRegistry } from './iaca-registry'
 
 /** The scheme lists this service publishes, one per entity role (mirrors the one-list-per-type EU model). */
 export const SCHEME_LIST_IDS = ['eaa-providers', 'wrpac-providers'] as const

@@ -1,6 +1,6 @@
 import type { GetTrustedIssuersForVerification, VerificationSigner } from '@credo-ts/core'
 import type { OpenId4VcVerificationTypes } from '@credo-ts/openid4vc'
-import type { VerifierTrustAnchorService } from 'mdoc-issuer-ca'
+import type { VerifierTrustAnchorService } from 'x509-trust'
 
 import { Agent as CredoAgent, BaseAgent, LogLevel } from '@credo-ts/core'
 import { DidCommHttpOutboundTransport, DidCommWsOutboundTransport } from '@credo-ts/didcomm'
@@ -11,7 +11,7 @@ import { ModuleRef } from '@nestjs/core'
 
 import { Logger, LoggerProvider } from 'common/logger'
 import AgentConfig from 'config/agent'
-import { VERIFIER_TRUST_ANCHOR_SERVICE } from 'mdoc-issuer-ca/mdoc-issuer-ca.tokens'
+import { VERIFIER_TRUST_ANCHOR_SERVICE } from 'x509-trust/x509-trust.tokens'
 
 import { summarizeAgentConfig } from './agent-config-summary'
 import { AgencyModulesMap, AGENT_MODULES_TOKEN, TenantModulesMap } from './agent-modules.provider'

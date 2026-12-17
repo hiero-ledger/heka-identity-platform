@@ -14,12 +14,12 @@ import { SigningKey } from 'ethers'
 import express from 'express'
 
 import { AriesCredentialFormat, ProtocolType } from 'common/types'
+import { isProfileName, PROFILE_NAMES } from 'mdoc-issuer-ca/certificate-profiles'
 import {
   normalizeBase64Certificate,
   parseConfiguredAnchors,
   parseSignerCertificates,
-} from 'mdoc-issuer-ca/certificate-list'
-import { isProfileName, PROFILE_NAMES } from 'mdoc-issuer-ca/certificate-profiles'
+} from 'x509-trust/certificate-list'
 
 import { CredentialsConfiguration } from './credential-configuration'
 import { FileSystemConfig } from './file-storage'

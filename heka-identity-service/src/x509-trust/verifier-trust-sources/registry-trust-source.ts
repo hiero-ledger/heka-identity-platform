@@ -3,7 +3,7 @@ import type { TrustedIssuerX509 } from '@credo-ts/core'
 import type { Agent } from 'common/agent'
 import type { X509SignerService } from 'x509-signing'
 
-import { readIacaRegistry } from '../iaca-registry'
+import { readIacaRegistry } from 'mdoc-issuer-ca'
 
 /**
  * The tenants' own issuers (`registry`): the IACA of each tenant for an mdoc, and the service root for every other

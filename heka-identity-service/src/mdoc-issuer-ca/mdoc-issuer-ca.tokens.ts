@@ -5,9 +5,3 @@
  * import it without creating an import cycle (the service imports `common/agent`).
  */
 export const MDOC_ISSUER_CA_SERVICE = 'MdocIssuerCaService'
-
-/**
- * DI token for {@link VerifierTrustAnchorService}: Credo's `getTrustedIssuersForVerification` hook, which is part of
- * the agent's configuration, resolves the service lazily via `ModuleRef` (same cycle-avoidance as above).
- */
-export const VERIFIER_TRUST_ANCHOR_SERVICE = 'VerifierTrustAnchorService'

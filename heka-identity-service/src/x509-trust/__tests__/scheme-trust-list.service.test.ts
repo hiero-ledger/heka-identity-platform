@@ -5,12 +5,12 @@ import { validateLote } from '@owf/eudi-lote'
 
 import { Agent } from 'common/agent'
 import { Logger } from 'common/logger'
+import { IACA_REGISTRY_RECORD_TYPE } from 'mdoc-issuer-ca'
 import { SDJWT_ISSUER_REGISTRY_RECORD_TYPE } from 'sdjwt-vc-issuer'
 import { ManagedCertificateService, X509SignerService } from 'x509-signing'
 
 import { startInMemoryAgent } from '../../__tests__/in-memory-agent'
 import { EU_LOTE_SERVICE_TYPE } from '../eu-service-types'
-import { IACA_REGISTRY_RECORD_TYPE } from '../iaca-registry'
 import { HEKA_LOTE, SchemeTrustListService } from '../scheme-trust-list.service'
 
 /** The TS 119 612 service type of a provider of electronic attestations of attributes. */

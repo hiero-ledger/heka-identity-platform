@@ -1,20 +1,6 @@
 export { MdocIssuerCaModule } from './mdoc-issuer-ca.module'
 export { MdocIssuerCaService } from './mdoc-issuer-ca.service'
-export { EU_LOTE_SERVICE_TYPE, EU_TL_SERVICE_TYPE } from './eu-service-types'
-export {
-  HEKA_LOTE,
-  SCHEME_LIST_IDS,
-  SchemeListId,
-  SchemeMembershipExtension,
-  SchemeTrustListService,
-  TRUST_LIST_MIME_TYPE,
-} from './scheme-trust-list.service'
-export {
-  VerifierTrustAnchorService,
-  VerifierTrustSource,
-  VERIFIER_TRUST_SOURCES,
-} from './verifier-trust-anchor.service'
-export { MDOC_ISSUER_CA_SERVICE, VERIFIER_TRUST_ANCHOR_SERVICE } from './mdoc-issuer-ca.tokens'
+export { MDOC_ISSUER_CA_SERVICE } from './mdoc-issuer-ca.tokens'
 export { MdocDsc, MdocIaca, ProvisionIacaOptions } from './mdoc-issuer-ca.types'
 export {
   CertificateProfile,
@@ -28,3 +14,4 @@ export {
   resolveProfile,
 } from './certificate-profiles'
 export { assessEuSigningCertificate, CertificateAssessment } from './eu-certificate-profile-assessment'
+export { IACA_REGISTRY_RECORD_TYPE, readIacaRegistry } from './iaca-registry'

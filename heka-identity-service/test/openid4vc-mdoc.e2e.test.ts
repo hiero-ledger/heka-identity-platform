@@ -9,8 +9,8 @@ import request from 'supertest'
 import { vi } from 'vitest'
 
 import { Role } from 'src/common/auth'
-import { VerifierTrustAnchorService } from 'src/mdoc-issuer-ca'
 import { uuid } from 'src/utils/misc'
+import { VerifierTrustAnchorService } from 'src/x509-trust'
 
 import { initializeMikroOrm, startTestApp, waitUntil } from './helpers'
 import { createAuthToken } from './helpers/jwt'

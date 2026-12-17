@@ -16,6 +16,7 @@ import { PrepareWalletModule } from 'prepare-wallet'
 import { SdJwtVcIssuerModule } from 'sdjwt-vc-issuer'
 import { VerificationTemplateModule } from 'verification-template/verification-template.module'
 import { X509SigningModule } from 'x509-signing'
+import { X509TrustModule } from 'x509-trust'
 
 import { LoggerModule } from './common/logger'
 import { OCAModule } from './common/oca/oca.module'
@@ -73,6 +74,7 @@ const _appRoot = typeof __dirname !== 'undefined' ? resolve(__dirname, '..') : p
     DemoModule,
     X509SigningModule,
     MdocIssuerCaModule,
+    X509TrustModule,
     SdJwtVcIssuerModule,
     EventEmitterModule.forRoot(),
     LoggerModule.forRoot(), // must be dynamic and the last initialized module in the app except for AppModule itself
