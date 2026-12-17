@@ -2,7 +2,7 @@ import {
   loadCachedTrustSources,
   refreshTrustSources,
   TrustSourceCacheLoadResult,
-  TrustRefreshOptions,
+  TrustSourcesRefreshOptions,
   TrustSourceRefreshResult,
   TrustVerifyAgent,
 } from './loteTrustSource'
@@ -10,9 +10,9 @@ import { TrustSourceCache } from './trustSourceCache'
 import { TrustSourceConfig } from './trustSources'
 
 /** Upper bound for the one awaited network refresh when a source has no usable cache. */
-export const DEFAULT_TRUST_REFRESH_TIMEOUT_MS = 3000
+export const DEFAULT_TRUST_SOURCES_REFRESH_TIMEOUT_MS = 3000
 
-export interface TrustBootstrapOptions extends TrustRefreshOptions {
+export interface TrustBootstrapOptions extends TrustSourcesRefreshOptions {
   cache: TrustSourceCache
   refreshTimeoutMs?: number
 }
@@ -52,7 +52,7 @@ export async function bootstrapTrustAnchors(
   sources: TrustSourceConfig[],
   options: TrustBootstrapOptions
 ): Promise<TrustBootstrapResult> {
-  const { cache, refreshTimeoutMs = DEFAULT_TRUST_REFRESH_TIMEOUT_MS, ...refreshOptions } = options
+  const { cache, refreshTimeoutMs = DEFAULT_TRUST_SOURCES_REFRESH_TIMEOUT_MS, ...refreshOptions } = options
   const loaded = await loadCachedTrustSources(agent, sources, cache, refreshOptions.now)
 
   const refreshable = sources.filter(isRefreshable)
@@ -78,9 +78,9 @@ export async function bootstrapTrustAnchors(
 }
 
 /** A refresh that started this recently is awaited, not repeated, before the credentials of an offer are requested. */
-export const TRUST_REFRESH_REUSE_MS = 60 * 1000
+export const TRUST_SOURCES_REFRESH_REUSE_MS = 60 * 1000
 
-export interface TrustRefreshRun {
+export interface TrustSourcesRefreshRun {
   startedAt: number
   done: Promise<unknown>
 }
@@ -89,12 +89,15 @@ export interface TrustRefreshRun {
  * An issuer added to a list since the last refresh is unknown until the next one, and its credential is refused.
  * Never throws: on a timeout or an error the offer goes on with the anchors the wallet has.
  */
-export async function awaitTrustRefreshBeforeOffer(
-  latest: TrustRefreshRun | undefined,
+export async function awaitTrustSourcesRefreshBeforeOffer(
+  latest: TrustSourcesRefreshRun | undefined,
   refresh: () => Promise<unknown>,
-  { now = Date.now, timeoutMs = DEFAULT_TRUST_REFRESH_TIMEOUT_MS }: { now?: () => number; timeoutMs?: number } = {}
+  {
+    now = Date.now,
+    timeoutMs = DEFAULT_TRUST_SOURCES_REFRESH_TIMEOUT_MS,
+  }: { now?: () => number; timeoutMs?: number } = {}
 ): Promise<'reused' | 'refreshed' | 'timed-out' | 'failed'> {
-  const reused = latest !== undefined && now() - latest.startedAt < TRUST_REFRESH_REUSE_MS
+  const reused = latest !== undefined && now() - latest.startedAt < TRUST_SOURCES_REFRESH_REUSE_MS
   try {
     const outcome = await withTimeout(reused ? latest.done : refresh(), timeoutMs)
     if (outcome === 'timed-out') return 'timed-out'

@@ -65,10 +65,10 @@ import {
   TrustVerifyAgent,
 } from './trust/loteTrustSource'
 import {
-  awaitTrustRefreshBeforeOffer,
+  awaitTrustSourcesRefreshBeforeOffer,
   bootstrapTrustAnchors,
   TrustBootstrapResult,
-  TrustRefreshRun,
+  TrustSourcesRefreshRun,
 } from './trust/trustBootstrap'
 import { composeTrustedCertificates } from './trust/trustComposition'
 import { loadTrustConfiguration } from './trust/trustConfiguration'
@@ -242,44 +242,46 @@ export async function createAgent({ walletSecret, indyLedgers, indyBesuConfig }:
 }
 
 // The latest refresh of this runtime, at start, daily or before an offer: one before an offer reuses a recent one.
-let latestTrustRefresh: TrustRefreshRun | undefined
+let latestTrustSourcesRefresh: TrustSourcesRefreshRun | undefined
 
 /** Call after the agent is initialized. The run is recorded, so a refresh before an offer can reuse it. */
 export async function refreshWalletTrustSources(agent: HekaWalletAgent): Promise<TrustSourceRefreshResult[]> {
   // Credo's stricter KMS and X509 option types don't match `TrustVerifyAgent` structurally
   const done = refreshTrustSources(agent as unknown as TrustVerifyAgent, TRUST_SOURCES, { cache: trustSourceCache })
-  latestTrustRefresh = { startedAt: Date.now(), done }
+  latestTrustSourcesRefresh = { startedAt: Date.now(), done }
   return done
 }
 
-/** See `awaitTrustRefreshBeforeOffer`; a timeout or a failure is only logged. */
-export async function refreshWalletTrustBeforeOffer(agent: HekaWalletAgent): Promise<void> {
-  const outcome = await awaitTrustRefreshBeforeOffer(latestTrustRefresh, () => refreshWalletTrustSources(agent))
+/** See `awaitTrustSourcesRefreshBeforeOffer`; a timeout or a failure is only logged. */
+export async function refreshWalletTrustSourcesBeforeOffer(agent: HekaWalletAgent): Promise<void> {
+  const outcome = await awaitTrustSourcesRefreshBeforeOffer(latestTrustSourcesRefresh, () =>
+    refreshWalletTrustSources(agent)
+  )
   if (outcome === 'timed-out' || outcome === 'failed') {
     agent.config.logger.warn(`Trust sources not refreshed before the credential request (${outcome}); going on`)
   }
 }
 
 /** How often the main runtime refreshes the trust sources while the app runs, after the refresh at start. */
-export const TRUST_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000
+export const TRUST_SOURCES_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000
 
-let trustRefreshTimer: ReturnType<typeof setInterval> | undefined
+let trustSourcesRefreshTimer: ReturnType<typeof setInterval> | undefined
 
 /**
  * A list past its `NextUpdate` counts as absent, so a long-running app has to fetch the next issue. Each call
  * replaces the previous timer, set for an earlier agent or for this one before a restart.
  */
-export function scheduleWalletTrustRefresh(
+export function scheduleWalletTrustSourcesRefresh(
   agent: HekaWalletAgent,
   onRefreshed: (results: TrustSourceRefreshResult[]) => void
 ): void {
-  if (trustRefreshTimer !== undefined) clearInterval(trustRefreshTimer)
-  trustRefreshTimer = setInterval(() => {
+  if (trustSourcesRefreshTimer !== undefined) clearInterval(trustSourcesRefreshTimer)
+  trustSourcesRefreshTimer = setInterval(() => {
     if (!agent.isInitialized) return
     void refreshWalletTrustSources(agent)
       .then(onRefreshed)
       .catch((error: unknown) => agent.config.logger.warn('Trust source refresh failed', { error }))
-  }, TRUST_REFRESH_INTERVAL_MS)
+  }, TRUST_SOURCES_REFRESH_INTERVAL_MS)
 }
 
 /**

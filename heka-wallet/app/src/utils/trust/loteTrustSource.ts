@@ -6,11 +6,6 @@ import { TrustSourceCache } from './trustSourceCache'
 import { TrustRole, TrustSourceConfig } from './trustSources'
 
 /**
- * Loader for one configured trust source: an ETSI TS 119 602 List of Trusted Entities (LoTE), published as a
- * compact JAdES signature (a compact JWS with the signer chain in `x5c`).
- */
-
-/**
  * The algorithms a list may be signed with: ECDSA on P-256 and P-384, which Credo's key management verifies on the
  * device. A list signed with an RSA key (the European Commission's are) is refused.
  */
@@ -33,7 +28,7 @@ export interface TrustVerifyAgent {
   }
 }
 
-export interface TrustRefreshOptions {
+export interface TrustSourcesRefreshOptions {
   /** Override for tests; defaults to the global `fetch`. */
   fetchImpl?: typeof fetch
   /** When set, every successfully verified list (and followed pointer list) is written to this cache. */
@@ -295,12 +290,12 @@ async function fetchSignedLote(
 
 /**
  * Pointers are followed one level, each pinned to the signer certificates the verified list gives for it. Never
- * throws: on failure the previous slice and cache entry stay, and the slice still ends at its own time.
+ * throws: on failure the source's previous anchors and cache entry stay, and they still end at their own time.
  */
 export async function refreshTrustSource(
   agent: TrustVerifyAgent,
   source: TrustSourceConfig,
-  options: TrustRefreshOptions = {}
+  options: TrustSourcesRefreshOptions = {}
 ): Promise<TrustSourceRefreshResult> {
   const { id: sourceId, role } = source
   const doFetch = options.fetchImpl ?? fetch
@@ -311,7 +306,7 @@ export async function refreshTrustSource(
   const primary = await fetchSignedLote(agent, source.url, source.pinnedSigners, role, doFetch)
   if (!primary.ok) return { sourceId, ok: false, reason: primary.reason }
 
-  // A validly signed list can still be an old one replayed: reject it (slice and cache stay as they are).
+  // A validly signed list can still be an old one replayed: reject it, keeping the source's anchors and cache
   const now = (options.now ?? Date.now)()
   const cachedSequence = options.cache
     ? (await options.cache.read(sourceId).catch(() => undefined))?.sequenceNumber
@@ -379,7 +374,7 @@ export async function refreshTrustSource(
 export function refreshTrustSources(
   agent: TrustVerifyAgent,
   sources: TrustSourceConfig[],
-  options: TrustRefreshOptions = {}
+  options: TrustSourcesRefreshOptions = {}
 ): Promise<TrustSourceRefreshResult[]> {
   return Promise.all(sources.map((source) => refreshTrustSource(agent, source, options)))
 }

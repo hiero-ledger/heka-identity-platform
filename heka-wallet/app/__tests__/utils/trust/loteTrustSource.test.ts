@@ -143,7 +143,7 @@ describe('reading a list', () => {
     expect(trustAnchorStore.get(issuerSource.id)).toEqual(['PRESERVED'])
   })
 
-  test('surfaces a chain-validation failure and leaves the slice untouched', async () => {
+  test('surfaces a chain-validation failure and leaves the anchors untouched', async () => {
     trustAnchorStore.set(issuerSource.id, ['PRESERVED'])
     const agent = nodeCryptoAgent({ validate: jest.fn().mockRejectedValue(new Error('untrusted chain')) })
     const result = await refresh(issuerSource, buildJws(), agent)
@@ -314,7 +314,7 @@ describe('freshness and replay', () => {
       ...(cache ? { cache } : {}),
     })
 
-  test('a list past its NextUpdate is rejected; the slice and the cache stay untouched', async () => {
+  test('a list past its NextUpdate is rejected; the anchors and the cache stay untouched', async () => {
     trustAnchorStore.set(issuerSource.id, ['MIID_OLD'])
     const cache = createTrustSourceCache(inMemoryTrustCacheStorage())
     await cache.write(issuerSource.id, { jws: 'OLD', fetchedAt: 1 })
@@ -488,7 +488,7 @@ describe('anchors end with the lists they came from', () => {
 })
 
 describe('refreshTrustSource', () => {
-  test('each source owns its slice (no clobbering across sources)', async () => {
+  test('each source keeps its own anchors (no clobbering across sources)', async () => {
     trustAnchorStore.set(accessSource.id, ['SERVICE_ROOT'])
     await refresh(issuerSource, buildJws())
     expect(trustAnchorStore.get(issuerSource.id)).toEqual([ANCHOR])
@@ -502,7 +502,7 @@ describe('refreshTrustSource', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
-  test('surfaces an HTTP error and leaves the slice untouched', async () => {
+  test('surfaces an HTTP error and leaves the anchors untouched', async () => {
     trustAnchorStore.set(issuerSource.id, ['PRESERVED'])
     const result = await refreshTrustSource(nodeCryptoAgent(), issuerSource, { fetchImpl: fetchByUrl({}) })
     expect(result).toEqual({ sourceId: issuerSource.id, ok: false, reason: 'http-404' })
@@ -642,7 +642,7 @@ describe('on-device cache', () => {
     expect((await cache.read(issuerSource.id))?.fetchedAt).toBe(NOW)
   })
 
-  test('loads a cached list through the same verification and fills the slice without any network', async () => {
+  test('loads a cached list through the same verification and fills the anchors without any network', async () => {
     const cache = createTrustSourceCache(inMemoryTrustCacheStorage())
     await cache.write(issuerSource.id, { jws: buildJws(), fetchedAt: NOW - 1000 })
     const agent = nodeCryptoAgent()

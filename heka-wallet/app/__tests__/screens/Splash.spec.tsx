@@ -7,7 +7,7 @@ import {
   createAgent,
   createPublicDidOrGetExisting,
   refreshWalletTrustSources,
-  scheduleWalletTrustRefresh,
+  scheduleWalletTrustSourcesRefresh,
 } from '../../src/utils/agent'
 
 const mockSetAgent = jest.fn()
@@ -103,7 +103,7 @@ jest.mock('../../src/utils/agent', () => {
     getMediatorSource: jest.fn(),
     loadWalletTrustCache: jest.fn().mockResolvedValue([]),
     refreshWalletTrustSources: jest.fn().mockResolvedValue([]),
-    scheduleWalletTrustRefresh: jest.fn(),
+    scheduleWalletTrustSourcesRefresh: jest.fn(),
     TRUST_CONFIGURATION_ERRORS: [],
     trySetupMediator: jest.fn(),
     tryRestartExistingAgent: jest.fn(),
@@ -145,8 +145,8 @@ describe('Splash', () => {
     expect(createAgent).toBeCalledTimes(1)
     // The trust sources are refreshed at start and then daily for the new agent
     expect(refreshWalletTrustSources).toBeCalledTimes(1)
-    expect(scheduleWalletTrustRefresh).toBeCalledTimes(1)
-    expect(scheduleWalletTrustRefresh).toBeCalledWith(newAgent, expect.any(Function))
+    expect(scheduleWalletTrustSourcesRefresh).toBeCalledTimes(1)
+    expect(scheduleWalletTrustSourcesRefresh).toBeCalledWith(newAgent, expect.any(Function))
   })
 
   it('reports a failed init and retries it when a dependency changes', async () => {

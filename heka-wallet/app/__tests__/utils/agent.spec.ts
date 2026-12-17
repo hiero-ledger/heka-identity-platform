@@ -7,10 +7,10 @@ import {
   getMediatorSource,
   HekaWalletAgent,
   MediatorSource,
-  refreshWalletTrustBeforeOffer,
+  refreshWalletTrustSourcesBeforeOffer,
   refreshWalletTrustSources,
-  scheduleWalletTrustRefresh,
-  TRUST_REFRESH_INTERVAL_MS,
+  scheduleWalletTrustSourcesRefresh,
+  TRUST_SOURCES_REFRESH_INTERVAL_MS,
   TRUST_SOURCES,
   trySetupMediator,
 } from '../../src/utils/agent'
@@ -956,7 +956,7 @@ describe('Agent utils', () => {
     })
   })
 
-  describe('scheduleWalletTrustRefresh', () => {
+  describe('scheduleWalletTrustSourcesRefresh', () => {
     afterEach(() => {
       jest.clearAllTimers()
       jest.useRealTimers()
@@ -969,11 +969,11 @@ describe('Agent utils', () => {
       const onEarlierRefresh = jest.fn()
       const onRefresh = jest.fn()
 
-      scheduleWalletTrustRefresh(earlierAgent as unknown as HekaWalletAgent, onEarlierRefresh)
-      scheduleWalletTrustRefresh(agent as unknown as HekaWalletAgent, onRefresh)
+      scheduleWalletTrustSourcesRefresh(earlierAgent as unknown as HekaWalletAgent, onEarlierRefresh)
+      scheduleWalletTrustSourcesRefresh(agent as unknown as HekaWalletAgent, onRefresh)
       expect(jest.getTimerCount()).toBe(1)
 
-      await jest.advanceTimersByTimeAsync(TRUST_REFRESH_INTERVAL_MS)
+      await jest.advanceTimersByTimeAsync(TRUST_SOURCES_REFRESH_INTERVAL_MS)
       expect(onEarlierRefresh).not.toHaveBeenCalled()
       // The unpinned default sources are skipped without a fetch
       expect(onRefresh).toHaveBeenCalledTimes(1)
@@ -983,13 +983,13 @@ describe('Agent utils', () => {
       ])
 
       mockAgent.isInitialized = false
-      await jest.advanceTimersByTimeAsync(TRUST_REFRESH_INTERVAL_MS)
+      await jest.advanceTimersByTimeAsync(TRUST_SOURCES_REFRESH_INTERVAL_MS)
       expect(onRefresh).toHaveBeenCalledTimes(1)
       expect(jest.getTimerCount()).toBe(1)
     })
   })
 
-  describe('refreshWalletTrustBeforeOffer', () => {
+  describe('refreshWalletTrustSourcesBeforeOffer', () => {
     afterEach(() => jest.useRealTimers())
 
     it('refreshes before an offer unless a refresh started within the last minute, and never fails the offer', async () => {
@@ -1000,11 +1000,11 @@ describe('Agent utils', () => {
 
       // the refresh at start: the offer right after it reuses it
       await refreshWalletTrustSources(walletAgent)
-      await refreshWalletTrustBeforeOffer(walletAgent)
+      await refreshWalletTrustSourcesBeforeOffer(walletAgent)
       expect(refreshes).toHaveBeenCalledTimes(1)
 
       jest.setSystemTime(Date.now() + 60_000)
-      await refreshWalletTrustBeforeOffer(walletAgent)
+      await refreshWalletTrustSourcesBeforeOffer(walletAgent)
       expect(refreshes).toHaveBeenCalledTimes(2)
       expect(refreshes).toHaveBeenLastCalledWith(
         walletAgent,
@@ -1014,7 +1014,7 @@ describe('Agent utils', () => {
 
       jest.setSystemTime(Date.now() + 60_000)
       refreshes.mockRejectedValueOnce(new Error('network down'))
-      await expect(refreshWalletTrustBeforeOffer(walletAgent)).resolves.toBeUndefined()
+      await expect(refreshWalletTrustSourcesBeforeOffer(walletAgent)).resolves.toBeUndefined()
       expect(mockAgent.config.logger.warn).toHaveBeenCalledWith(expect.stringContaining('(failed)'))
     })
   })

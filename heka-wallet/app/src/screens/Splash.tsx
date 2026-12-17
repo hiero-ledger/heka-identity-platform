@@ -18,7 +18,7 @@ import {
   loadWalletTrustCache,
   OnMediatorReady,
   refreshWalletTrustSources,
-  scheduleWalletTrustRefresh,
+  scheduleWalletTrustSourcesRefresh,
   TRUST_CONFIGURATION_ERRORS,
   trySetupMediator,
   tryRestartExistingAgent,
@@ -103,7 +103,7 @@ export const Splash: React.FC = () => {
           logger
         )
 
-        const logTrustRefresh = (results: TrustSourceRefreshResult[]): void => {
+        const logTrustSourcesRefresh = (results: TrustSourceRefreshResult[]): void => {
           for (const result of results) {
             if (result.ok) {
               logger.info(`Trust source ${result.sourceId} refreshed: ${result.anchorCount} anchor(s)`)
@@ -129,9 +129,9 @@ export const Splash: React.FC = () => {
             })
             .catch((error) => logger.warn(`Trust cache load failed: ${error}`))
             .then(() => refreshWalletTrustSources(readyAgent))
-            .then(logTrustRefresh)
+            .then(logTrustSourcesRefresh)
             .catch((error) => logger.warn(`Trust source refresh failed: ${error}`))
-          scheduleWalletTrustRefresh(readyAgent, logTrustRefresh)
+          scheduleWalletTrustSourcesRefresh(readyAgent, logTrustSourcesRefresh)
         }
 
         if (agent) {

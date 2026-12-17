@@ -1,5 +1,3 @@
-/** Trust-source configuration. The Heka scheme lists are ordinary sources: no source is privileged by code. */
-
 import { validateCertificate } from './certificateConfig'
 
 /**
@@ -46,7 +44,10 @@ export interface TrustSourceEnv {
 export const HEKA_EAA_PROVIDERS_SOURCE_ID = 'heka-eaa-providers'
 export const HEKA_WRPAC_PROVIDERS_SOURCE_ID = 'heka-wrpac-providers'
 
-/** The Heka scheme lists of the configured identity service, pinned to its service root. */
+/**
+ * The Heka scheme lists of the configured identity service, pinned to its service root. They are ordinary sources:
+ * no source is privileged by code.
+ */
 export function defaultTrustSources(
   env: Pick<TrustSourceEnv, 'AGENCY_PROVIDER_URL' | 'HEKA_SERVICE_ROOT_CERTIFICATE'>
 ): TrustSourceConfig[] {
