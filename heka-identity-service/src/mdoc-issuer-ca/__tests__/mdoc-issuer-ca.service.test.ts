@@ -468,6 +468,52 @@ describe('MdocIssuerCaService', () => {
     })
   })
 
+  describe('a rotation at the same time as another rotation or a renewal', () => {
+    const dscEndingIn = (days: number) => ({
+      id: 'dsc-old',
+      content: {
+        keyId: 'dsc-old',
+        certificateBase64: 'DSC_B64',
+        isCurrent: true,
+        notAfter: new Date(Date.now() + days * DAY_MS).toISOString(),
+      },
+      setTag: vi.fn(),
+    })
+    const currentDscs = () => dscRecords.filter((record) => record.content.isCurrent)
+
+    beforeEach(() => {
+      iacaRecords = [{ id: 'iaca-rec', content: iacaContent() }]
+      mockCreateKey.mockResolvedValue({ keyId: 'dsc-new', publicJwk: { kty: 'EC', crv: 'P-256' } })
+      mockCreateCertificate.mockResolvedValue(buildCert())
+      vi.spyOn(X509Certificate, 'fromEncodedCertificate').mockImplementation(
+        () => ({ keyId: undefined, publicJwk: { marker: 'parsed-iaca' } }) as never,
+      )
+      // a record store whose writes take a moment, as a real one's do
+      mockUpdate.mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 5)))
+    })
+
+    afterEach(() => {
+      mockUpdate.mockReset()
+    })
+
+    test('two rotations leave one current DSC', async () => {
+      dscRecords = [dscEndingIn(400)]
+
+      await Promise.all([service.issueDsc(agentContext), service.issueDsc(agentContext)])
+
+      expect(mockCreateCertificate).toHaveBeenCalledTimes(2)
+      expect(currentDscs()).toHaveLength(1)
+    })
+
+    test('a rotation during the renewal of a DSC near its end leaves one current DSC', async () => {
+      dscRecords = [dscEndingIn(5)]
+
+      await Promise.all([service.loadCurrentDsc(agentContext), service.issueDsc(agentContext)])
+
+      expect(currentDscs()).toHaveLength(1)
+    })
+  })
+
   describe('ensure', () => {
     test('provisions the IACA and a current DSC', async () => {
       mockCreateKey

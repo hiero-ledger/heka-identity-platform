@@ -2,9 +2,9 @@ import type { AgentContext, X509Certificate } from '@credo-ts/core'
 
 import { getDomainFromUrl } from '@credo-ts/core'
 import { ConflictException, Inject, Injectable } from '@nestjs/common'
-import { Mutex } from 'async-mutex'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
+import { KeyedMutex } from 'utils/keyed-mutex'
 import { ManagedCertificateService } from 'x509-signing'
 
 import { SDJWT_ISSUER_REGISTRY_RECORD_TYPE, SdJwtIssuerRegistryEntry } from './sdjwt-issuer-registry'
@@ -21,7 +21,7 @@ const RECORD_TYPE = 'sdjwt-vc-issuer'
 export class SdJwtVcIssuerService {
   // The holder check, the certificate and its registry entry of one issuer identifier run under one lock, across
   // tenants: two first calls would otherwise leave two registry entries, or two holders of one identifier.
-  private readonly issuerMutexes = new Map<string, Mutex>()
+  private readonly issuerUrlLocks = new KeyedMutex()
 
   public constructor(
     @Inject(AGENT_TOKEN) private readonly agent: Agent,
@@ -38,7 +38,7 @@ export class SdJwtVcIssuerService {
     agentContext: AgentContext,
     issuerUrl: string,
   ): Promise<{ certificateChain: X509Certificate[]; issuerUrl: string }> {
-    return this.runExclusiveForIssuer(issuerUrl, async () => {
+    return this.issuerUrlLocks.runExclusive(issuerUrl, async () => {
       await this.assertNoOtherHolder(agentContext.contextCorrelationId, issuerUrl)
       const { chain } = await this.managedCertificateService.ensureCertificate(agentContext, {
         recordType: RECORD_TYPE,
@@ -64,21 +64,6 @@ export class SdJwtVcIssuerService {
       throw new ConflictException(
         `The credential issuer identifier ${issuerUrl} belongs to an issuer of another wallet, so no SD-JWT VC issuer certificate can name it. Use another issuer id.`,
       )
-    }
-  }
-
-  private async runExclusiveForIssuer<T>(issuerUrl: string, operation: () => Promise<T>): Promise<T> {
-    let mutex = this.issuerMutexes.get(issuerUrl)
-    if (!mutex) {
-      mutex = new Mutex()
-      this.issuerMutexes.set(issuerUrl, mutex)
-    }
-    try {
-      return await mutex.runExclusive(operation)
-    } finally {
-      if (!mutex.isLocked()) {
-        this.issuerMutexes.delete(issuerUrl)
-      }
     }
   }
 

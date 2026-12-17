@@ -3,10 +3,10 @@ import type { AgentContext, GenericRecord } from '@credo-ts/core'
 import { GenericRecordsApi, Kms, X509Api, X509Certificate, X509ExtendedKeyUsage, X509KeyUsage } from '@credo-ts/core'
 import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common'
 import { ConfigType } from '@nestjs/config'
-import { Mutex } from 'async-mutex'
 
 import { Agent, AGENT_TOKEN } from 'common/agent'
 import ExpressConfig from 'config/express'
+import { KeyedMutex } from 'utils/keyed-mutex'
 
 import { IACA_MAX_VALIDITY_DAYS, MDOC_VALIDITY_DAYS, resolveProfile } from './certificate-profiles'
 import { buildEuDsc, buildEuIaca } from './eu-certificate-builder'
@@ -62,12 +62,8 @@ function provisionedValidityDays(iaca: MdocIaca): number | undefined {
  */
 @Injectable()
 export class MdocIssuerCaService {
-  // Serializes the "load-or-reissue current DSC" critical section per tenant so two concurrent
-  // issuance requests near expiry (or on first issuance) don't both mint a DSC. Keyed by context id.
-  private readonly dscLocks = new Map<string, Promise<MdocDsc>>()
-  // One IACA per tenant: `prepare-wallet`, which the web UI calls on every visit, and `POST /mdoc-issuers` may run at
-  // once, so the find-or-create runs under a lock per tenant. Keyed by context id.
-  private readonly iacaMutexes = new Map<string, Mutex>()
+  // prepare-wallet (each visit), POST /mdoc-issuers, DSC renewal and rotation can write a tenant's CA records at once
+  private readonly tenantCaLocks = new KeyedMutex()
 
   // The global (agency) agent holds the cross-tenant IACA registry — distinct from any tenant store.
   public constructor(
@@ -101,7 +97,7 @@ export class MdocIssuerCaService {
    * another value is refused with a 409, since an IACA can't be replaced.
    */
   public provisionIaca(agentContext: AgentContext, options: ProvisionIacaOptions = {}): Promise<MdocIaca> {
-    return this.runExclusiveForTenant(agentContext.contextCorrelationId, async () => {
+    return this.tenantCaLocks.runExclusive(agentContext.contextCorrelationId, async () => {
       const existing = await this.findIacaRecord(agentContext)
       if (!existing) return this.createIaca(agentContext, options)
       const iaca = this.toIaca(existing)
@@ -210,7 +206,11 @@ export class MdocIssuerCaService {
    * already issued embed their DSC in the MSO `x5chain`, and the IACA stays the anchor). Throws a
    * 400 when the tenant has no IACA (no silent mint) or its IACA has expired. Also the explicit "rotate DSC" operation.
    */
-  public async issueDsc(agentContext: AgentContext): Promise<MdocDsc> {
+  public issueDsc(agentContext: AgentContext): Promise<MdocDsc> {
+    return this.tenantCaLocks.runExclusive(agentContext.contextCorrelationId, () => this.mintDsc(agentContext))
+  }
+
+  private async mintDsc(agentContext: AgentContext): Promise<MdocDsc> {
     const iaca = await this.requireProvisioned(agentContext)
     const profile = resolveProfile(iaca.profile)
 
@@ -333,14 +333,9 @@ export class MdocIssuerCaService {
    * the returned data so no mutable certificate instance is shared across requests.
    */
   private ensureCurrentDsc(agentContext: AgentContext): Promise<MdocDsc> {
-    const lockKey = agentContext.contextCorrelationId
-    const inFlight = this.dscLocks.get(lockKey)
-    if (inFlight) {
-      return inFlight
-    }
-    const operation = this.resolveCurrentDsc(agentContext).finally(() => this.dscLocks.delete(lockKey))
-    this.dscLocks.set(lockKey, operation)
-    return operation
+    return this.tenantCaLocks.runExclusive(agentContext.contextCorrelationId, () =>
+      this.resolveCurrentDsc(agentContext),
+    )
   }
 
   private async resolveCurrentDsc(agentContext: AgentContext): Promise<MdocDsc> {
@@ -352,7 +347,7 @@ export class MdocIssuerCaService {
         return dsc
       }
     }
-    return this.issueDsc(agentContext)
+    return this.mintDsc(agentContext)
   }
 
   /**
@@ -429,21 +424,6 @@ export class MdocIssuerCaService {
         `This tenant already has an mdoc issuer, and an issuer can't be changed: its ${differences.join(', its ')}. ` +
           'Send no value, or the values it has.',
       )
-    }
-  }
-
-  private async runExclusiveForTenant<T>(contextCorrelationId: string, operation: () => Promise<T>): Promise<T> {
-    let mutex = this.iacaMutexes.get(contextCorrelationId)
-    if (!mutex) {
-      mutex = new Mutex()
-      this.iacaMutexes.set(contextCorrelationId, mutex)
-    }
-    try {
-      return await mutex.runExclusive(operation)
-    } finally {
-      if (!mutex.isLocked()) {
-        this.iacaMutexes.delete(contextCorrelationId)
-      }
     }
   }
 
