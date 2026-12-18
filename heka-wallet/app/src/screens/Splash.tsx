@@ -15,12 +15,17 @@ import {
   ensureExampleCredentialCreated,
   getMediatorSource,
   HekaWalletAgent,
+  loadWalletTrustCache,
   OnMediatorReady,
+  refreshWalletTrustSources,
+  scheduleWalletTrustSourcesRefresh,
+  TRUST_CONFIGURATION_ERRORS,
   trySetupMediator,
   tryRestartExistingAgent,
   createAnoncredsLinkSecretIfRequired,
   useHekaAgent,
 } from '../utils/agent'
+import { TrustSourceRefreshResult } from '../utils/trust/loteTrustSource'
 
 const fileLogger = GlobalLogger.createContextLogger('Splash')
 
@@ -98,12 +103,45 @@ export const Splash: React.FC = () => {
           logger
         )
 
+        const logTrustSourcesRefresh = (results: TrustSourceRefreshResult[]): void => {
+          for (const result of results) {
+            if (result.ok) {
+              logger.info(`Trust source ${result.sourceId} refreshed: ${result.anchorCount} anchor(s)`)
+            } else {
+              logger.info(`Trust source ${result.sourceId} refresh skipped: ${result.reason}`)
+            }
+          }
+        }
+
+        // Fire-and-forget, so startup never blocks on the network
+        const bootstrapTrustSources = (readyAgent: HekaWalletAgent): void => {
+          // Re-log the startup trust-configuration errors through the app logger.
+          for (const error of TRUST_CONFIGURATION_ERRORS) logger.warn(`Trust configuration error — ${error}`)
+          void loadWalletTrustCache(readyAgent)
+            .then((loaded) => {
+              for (const entry of loaded) {
+                if (entry.ok) {
+                  logger.info(
+                    `Trust source ${entry.sourceId} loaded from cache: ${entry.anchorCount} anchor(s)${entry.stale ? ' (stale)' : ''}`
+                  )
+                }
+              }
+            })
+            .catch((error) => logger.warn(`Trust cache load failed: ${error}`))
+            .then(() => refreshWalletTrustSources(readyAgent))
+            .then(logTrustSourcesRefresh)
+            .catch((error) => logger.warn(`Trust source refresh failed: ${error}`))
+          scheduleWalletTrustSourcesRefresh(readyAgent, logTrustSourcesRefresh)
+        }
+
         if (agent) {
           logger.info('Agent already initialized, restarting...')
 
           const isAgentRestarted = await tryRestartExistingAgent(agent, walletSecret)
 
           if (isAgentRestarted) {
+            bootstrapTrustSources(agent)
+
             // Public DID already exists here, so there is no need to wait for the mediator.
             // The public invitation, if it does not exist yet, is created once the mediator is set up.
             if (mediatorSource) {
@@ -131,6 +169,8 @@ export const Splash: React.FC = () => {
         newAgent.didcomm.registerOutboundTransport(httpTransport)
 
         await newAgent.initialize()
+
+        bootstrapTrustSources(newAgent)
 
         await createAnoncredsLinkSecretIfRequired(newAgent)
 

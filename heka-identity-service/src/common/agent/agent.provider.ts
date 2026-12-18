@@ -1,15 +1,38 @@
-import { Agent as CredoAgent, BaseAgent, Kms, LogLevel, X509ModuleConfig } from '@credo-ts/core'
+import type { GetTrustedIssuersForVerification, VerificationSigner } from '@credo-ts/core'
+import type { OpenId4VcVerificationTypes } from '@credo-ts/openid4vc'
+import type { VerifierTrustAnchorService } from 'x509-trust'
+
+import { Agent as CredoAgent, BaseAgent, LogLevel } from '@credo-ts/core'
 import { DidCommHttpOutboundTransport, DidCommWsOutboundTransport } from '@credo-ts/didcomm'
 import { agentDependencies, DidCommHttpInboundTransport, DidCommWsInboundTransport } from '@credo-ts/node'
 import { OnApplicationShutdown } from '@nestjs/common'
 import { ConfigType } from '@nestjs/config'
+import { ModuleRef } from '@nestjs/core'
 
 import { Logger, LoggerProvider } from 'common/logger'
 import AgentConfig from 'config/agent'
+import { VERIFIER_TRUST_ANCHOR_SERVICE } from 'x509-trust/x509-trust.tokens'
 
 import { summarizeAgentConfig } from './agent-config-summary'
 import { AgencyModulesMap, AGENT_MODULES_TOKEN, TenantModulesMap } from './agent-modules.provider'
 import { CredoLogger } from './credo-logger'
+
+type TrustedIssuersHook = GetTrustedIssuersForVerification<VerificationSigner, OpenId4VcVerificationTypes>
+
+/**
+ * Credo's global trust hook, which answers from {@link VerifierTrustAnchorService}. The service is resolved through
+ * `ModuleRef` at each call: it depends on the agent, so it does not exist yet when the agent is created.
+ *
+ * The function goes into the root agent's `InitConfig` and stays the same for the life of the process. A tenant
+ * agent's configuration is a copy of the root's `InitConfig`, so that is the one place from which the hook reaches
+ * the tenants: a function set on the root agent later would not.
+ */
+export function buildTrustedIssuersHook(moduleRef: ModuleRef): TrustedIssuersHook {
+  return (agentContext, verificationContext) =>
+    moduleRef
+      .get<VerifierTrustAnchorService>(VERIFIER_TRUST_ANCHOR_SERVICE, { strict: false })
+      .getTrustedIssuersForVerification(agentContext, verificationContext)
+}
 
 export class Agent extends CredoAgent<AgencyModulesMap> implements OnApplicationShutdown {
   private readonly agencyLogger: Logger
@@ -18,11 +41,13 @@ export class Agent extends CredoAgent<AgencyModulesMap> implements OnApplication
     public readonly agencyConfig: ConfigType<typeof AgentConfig>,
     agentModules: AgencyModulesMap,
     loggerProvider: LoggerProvider,
+    getTrustedIssuersForVerification: TrustedIssuersHook,
   ) {
     super({
       config: {
         ...agencyConfig.initConfig,
         logger: new CredoLogger(loggerProvider.getLogger().child('CredoFramework'), LogLevel.Trace),
+        getTrustedIssuersForVerification,
       },
       dependencies: agentDependencies,
       modules: agentModules,
@@ -52,46 +77,6 @@ export class Agent extends CredoAgent<AgencyModulesMap> implements OnApplication
 
     await super.initialize()
 
-    if (this.agencyConfig.mdlIssuerCertificate) {
-      const x509Config = this.context.resolve(X509ModuleConfig)
-      x509Config.addTrustedCertificate(this.agencyConfig.mdlIssuerCertificate)
-      logger.info('MDL issuer certificate added to trusted certificates')
-    }
-
-    if (this.agencyConfig.mdlIssuerPrivateKeyJwk) {
-      const kms = this.context.resolve(Kms.KeyManagementApi)
-      const mdlIssuerPrivateJwk = this.agencyConfig.mdlIssuerPrivateKeyJwk as unknown as Kms.KmsJwkPrivate
-
-      // Re-importing a key that already exists makes Credo's AskarStoreManager
-      // log "Error occurred during transaction, rollback" at ERROR level (askar
-      // Duplicate) on every restart, so we're doing a pre-check.
-      let existingMdlIssuerKey
-      if (mdlIssuerPrivateJwk.kid) {
-        try {
-          existingMdlIssuerKey = await kms.getPublicKey({ keyId: mdlIssuerPrivateJwk.kid })
-        } catch (error) {
-          if (!(error instanceof Kms.KeyManagementKeyNotFoundError)) throw error
-        }
-      }
-
-      if (existingMdlIssuerKey) {
-        logger.debug('MDL issuer private key already present in KMS')
-      } else {
-        try {
-          await kms.importKey({ privateJwk: mdlIssuerPrivateJwk })
-          logger.info('MDL issuer private key imported into KMS')
-        } catch (error) {
-          // Safety check for concurrent startups or keys configured without a kid.
-          const isDuplicateEntry = error instanceof Error && error.message === 'Duplicate entry'
-          if (error instanceof Kms.KeyManagementKeyExistsError || isDuplicateEntry) {
-            logger.debug('MDL issuer private key already present in KMS')
-          } else {
-            throw error
-          }
-        }
-      }
-    }
-
     logger.trace('<')
   }
 
@@ -108,12 +93,13 @@ export const agentProvider = {
     agencyConfig: ConfigType<typeof AgentConfig>,
     agentModules: AgencyModulesMap,
     loggerProvider: LoggerProvider,
+    moduleRef: ModuleRef,
   ): Promise<Agent> => {
-    const agent = new Agent(agencyConfig, agentModules, loggerProvider)
+    const agent = new Agent(agencyConfig, agentModules, loggerProvider, buildTrustedIssuersHook(moduleRef))
     await agent.initialize()
     return agent
   },
-  inject: [AgentConfig.KEY, AGENT_MODULES_TOKEN, LoggerProvider],
+  inject: [AgentConfig.KEY, AGENT_MODULES_TOKEN, LoggerProvider, ModuleRef],
 }
 
 export type TenantAgent = BaseAgent<TenantModulesMap>

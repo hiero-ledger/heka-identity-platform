@@ -6,6 +6,7 @@ import { ProtocolType } from 'common/types'
 import AgentConfig from 'config/agent'
 import { INSECURE_DEFAULTS } from 'config/insecure-defaults'
 
+import { createTestCertificate } from '../../../__tests__/test-certificates'
 import { summarizeAgentConfig } from '../agent-config-summary'
 import { Agent } from '../agent.provider'
 
@@ -17,12 +18,26 @@ const AGENT_ENV_KEYS = [
   'INDY_BESU_NODE_ADDRESS',
   'HEDERA_OPERATOR_KEY',
   'HEDERA_OPERATOR_ID',
-  'MDL_ISSUER_PRIVATE_KEY',
   'WALLET_POSTGRES_PASSWORD',
   'WALLET_POSTGRES_HOST',
   'WALLET_POSTGRES_PORT',
   'INDY_ENDORSER_DID',
   'DID_METHODS',
+  'MDOC_ISSUER_PROFILE',
+  'MDOC_ISSUER_COUNTRY',
+  'MDOC_DEFAULT_DOCTYPE',
+  'ACCESS_CERTIFICATE_ORGANIZATION_NAME',
+  'ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER',
+  'ACCESS_CERTIFICATE_COUNTRY',
+  'TRUST_LIST_SCHEME_OPERATOR',
+  'TRUST_LIST_PARTNER_CERTIFICATES',
+  'TRUST_LIST_POINTERS',
+  'VERIFIER_TRUST_SOURCES',
+  'VERIFIER_TRUST_REFRESH_SECONDS',
+  'EU_LOTL_URL',
+  'EU_LOTL_SIGNER_CERTIFICATES',
+  'EU_LOTE_SOURCES',
+  'EU_PID_CREDENTIAL_TYPES',
 ]
 
 const SENTINELS = {
@@ -32,14 +47,11 @@ const SENTINELS = {
   INDY_ENDORSER_SEED: 'seed-SENTINEL-0000000000000000001',
   INDY_BESU_ENDORSER_PRIVATE_KEY: 'besu-key-SENTINEL',
   HEDERA_OPERATOR_KEY: 'hedera-key-SENTINEL',
-  MDL_ISSUER_KEY_D: 'mdl-d-SENTINEL',
   WALLET_POSTGRES_PASSWORD: 'wallet-db-password-SENTINEL',
   BESU_NODE_USER: 'besu-user-SENTINEL',
   BESU_NODE_PASSWORD: 'besu-pw-SENTINEL',
   BESU_NODE_API_KEY: 'besu-apikey-SENTINEL',
 }
-
-const DEFAULT_MDL_ISSUER_KEY_D = (JSON.parse(INSECURE_DEFAULTS.MDL_ISSUER_PRIVATE_KEY) as { d: string }).d
 
 const sentinelEnv = () => {
   process.env.AGENT_LABEL = SENTINELS.AGENT_LABEL
@@ -47,14 +59,6 @@ const sentinelEnv = () => {
   process.env.INDY_ENDORSER_SEED = SENTINELS.INDY_ENDORSER_SEED
   process.env.INDY_BESU_ENDORSER_PRIVATE_KEY = SENTINELS.INDY_BESU_ENDORSER_PRIVATE_KEY
   process.env.HEDERA_OPERATOR_KEY = SENTINELS.HEDERA_OPERATOR_KEY
-  process.env.MDL_ISSUER_PRIVATE_KEY = JSON.stringify({
-    kty: 'EC',
-    crv: 'P-256',
-    x: 'public-x',
-    y: 'public-y',
-    d: SENTINELS.MDL_ISSUER_KEY_D,
-    kid: 'mdl-key-id',
-  })
   process.env.WALLET_POSTGRES_PASSWORD = SENTINELS.WALLET_POSTGRES_PASSWORD
   process.env.INDY_BESU_NODE_ADDRESS = `https://${SENTINELS.BESU_NODE_USER}:${SENTINELS.BESU_NODE_PASSWORD}@rpc.example.com/v3/${SENTINELS.BESU_NODE_API_KEY}`
 }
@@ -102,7 +106,6 @@ describe('summarizeAgentConfig', () => {
     expect(summary.indyNetworks.map((network) => network.indyNamespace)).toEqual(['bcovrin:test'])
     expect(summary.askarStore).toEqual({ databaseType: 'postgres', host: 'localhost:5432' })
     expect(summary.credentialsConfiguration).toEqual(config.credentialsConfiguration)
-    expect(summary.mdlIssuer).toEqual({ certificateConfigured: true, keyId: 'mdl-key-id' })
     expect(summary.indyBesu.nodeAddress).toBe('https://rpc.example.com')
 
     const serialized = JSON.stringify(summary)
@@ -117,7 +120,6 @@ describe('summarizeAgentConfig', () => {
       INSECURE_DEFAULTS.INDY_ENDORSER_SEED,
       INSECURE_DEFAULTS.INDY_BESU_ENDORSER_PRIVATE_KEY,
       INSECURE_DEFAULTS.HEDERA_OPERATOR_KEY,
-      DEFAULT_MDL_ISSUER_KEY_D,
       INSECURE_DEFAULTS.WALLET_POSTGRES_PASSWORD,
       INSECURE_DEFAULTS.AGENT_WALLET_KEY,
     ])
@@ -136,6 +138,49 @@ describe('summarizeAgentConfig', () => {
       networks: oid4vc.networks,
     })
     expect(JSON.stringify(summary)).not.toContain('CREDENTIALS-CONFIG-SENTINEL')
+  })
+
+  it('shows the mdoc issuer, the access certificates and the trust settings, and counts certificates instead of listing them', async () => {
+    const [partnerA, partnerB, lotlSigner, loteSigner] = (
+      await Promise.all(
+        ['Partner A', 'Partner B', 'LotL Signer', 'LoTE Signer'].map((name) => createTestCertificate(name)),
+      )
+    ).map((certificate) => certificate.base64)
+    process.env.MDOC_ISSUER_PROFILE = 'mdl-eu'
+    process.env.MDOC_ISSUER_COUNTRY = 'DE'
+    process.env.MDOC_DEFAULT_DOCTYPE = 'eu.europa.ec.eudi.pid.1'
+    process.env.ACCESS_CERTIFICATE_ORGANIZATION_NAME = 'Example Operator GmbH'
+    process.env.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER = 'VATDE-123456789'
+    process.env.ACCESS_CERTIFICATE_COUNTRY = 'DE'
+    process.env.TRUST_LIST_SCHEME_OPERATOR = 'Example Scheme'
+    process.env.TRUST_LIST_PARTNER_CERTIFICATES = `${partnerA},${partnerB}`
+    process.env.TRUST_LIST_POINTERS = JSON.stringify([
+      { location: 'https://ec.example/lote/pub-eaa.jwt', signerCertificates: [loteSigner] },
+    ])
+    process.env.VERIFIER_TRUST_SOURCES = 'registry,lotl,lote'
+    process.env.VERIFIER_TRUST_REFRESH_SECONDS = '3600'
+    process.env.EU_LOTL_SIGNER_CERTIFICATES = lotlSigner
+    process.env.EU_LOTE_SOURCES = JSON.stringify([
+      { url: 'https://ec.example/lote/pid-providers.jwt', signerCertificates: [loteSigner] },
+    ])
+
+    const summary = summarizeAgentConfig(AgentConfig())
+
+    expect(summary.mdocIssuer).toEqual({ profile: 'mdl-eu', country: 'DE', defaultDocType: 'eu.europa.ec.eudi.pid.1' })
+    expect(summary.accessCertificate).toEqual({
+      organizationName: 'Example Operator GmbH',
+      organizationIdentifier: 'VATDE-123456789',
+      country: 'DE',
+    })
+    expect(summary.trustLists).toEqual({ schemeOperator: 'Example Scheme', partnerCertificates: 2, pointers: 1 })
+    expect(summary.verifierTrust).toEqual({
+      sources: ['registry', 'lotl', 'lote'],
+      refreshSeconds: 3600,
+      euLotlUrl: 'https://ec.europa.eu/tools/lotl/eu-lotl.xml',
+      euLoteUrls: ['https://ec.example/lote/pid-providers.jwt'],
+      euPidCredentialTypes: ['eu.europa.ec.eudi.pid.1', 'urn:eudi:pid:1'],
+    })
+    expectNoSecrets(JSON.stringify(summary), [partnerA, partnerB, lotlSigner, loteSigner])
   })
 
   it('logs an unparsable node address as a placeholder', () => {

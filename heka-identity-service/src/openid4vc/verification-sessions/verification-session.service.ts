@@ -1,4 +1,4 @@
-import type { W3cJwtVerifiablePresentation } from '@credo-ts/core'
+import type { W3cJwtVerifiablePresentation, X509Certificate } from '@credo-ts/core'
 import type { OpenId4VcJwtIssuerDid } from '@credo-ts/openid4vc'
 
 import {
@@ -14,6 +14,7 @@ import { Injectable, InternalServerErrorException, UnprocessableEntityException 
 
 import { TenantAgent } from 'common/agent'
 import { resolveActiveDidDocument, selectSigningKey } from 'common/did-registrar'
+import { X509SignerService } from 'x509-signing'
 
 import {
   OpenId4VcVerificationSessionCreateRequestDto,
@@ -30,6 +31,8 @@ type VerifiedPresentationResult = Pick<
 
 @Injectable()
 export class OpenId4VcVerificationSessionService {
+  public constructor(private readonly x509SignerService: X509SignerService) {}
+
   /**
    * Create a Verification Sessions request
    */
@@ -43,25 +46,45 @@ export class OpenId4VcVerificationSessionService {
 
     const isDcApi = req.responseMode === 'dc_api' || req.responseMode === 'dc_api.jwt'
 
-    let requestSigner: OpenId4VcJwtIssuerDid | { method: 'none' }
-    if (isDcApi && !req.requestSigner?.did) {
+    const signer = req.requestSigner
+    let requestSigner:
+      | OpenId4VcJwtIssuerDid
+      | { method: 'x5c'; x5c: X509Certificate[]; clientIdPrefix: 'x509_hash' | 'x509_san_dns' }
+      | { method: 'none' }
+    if (signer?.method === 'x5c') {
+      // A signer named by id is used with its own prefix unless the request names one
+      const clientIdPrefix =
+        signer.clientIdPrefix ??
+        (signer.certificateId
+          ? (await this.x509SignerService.get(tenantAgent, signer.certificateId)).clientIdPrefix
+          : 'x509_hash')
+      const certificate = await this.x509SignerService.loadSigningCertificate(tenantAgent, {
+        clientIdPrefix,
+        certificateId: signer.certificateId,
+      })
+      requestSigner = { method: 'x5c', x5c: [certificate], clientIdPrefix }
+    } else if (signer?.method === 'none' && !isDcApi) {
+      throw new UnprocessableEntityException(
+        'requestSigner.method "none" (an unsigned request) is allowed only with the dc_api and dc_api.jwt response modes',
+      )
+    } else if (isDcApi && !signer?.did) {
       requestSigner = { method: 'none' }
     } else {
-      if (!req.requestSigner?.did) {
+      if (!signer?.did) {
         throw new UnprocessableEntityException('requestSigner.did is required')
       }
       // One ledger read: the deactivation check, and the document the key is chosen from
-      const didDocument = await resolveActiveDidDocument(tenantAgent, req.requestSigner.did)
+      const didDocument = await resolveActiveDidDocument(tenantAgent, signer.did)
       // Wallets accept a signed request only from an `authentication` key
-      const { keyId } = req.requestSigner
+      const { keyId } = signer
       const selected = didDocument ? await selectSigningKey(tenantAgent, didDocument, ['authentication'], keyId) : {}
       const didUrl = selected.didUrl
       if (!didUrl) {
         const key = keyId ? `key ${keyId}` : 'key'
         throw new UnprocessableEntityException(
           selected.unusable
-            ? `DID ${req.requestSigner.did} has no ${key} this wallet can sign requests with: ${selected.unusable}`
-            : `DID ${req.requestSigner.did} has no ${key} for signing requests (a verification method referenced from authentication)`,
+            ? `DID ${signer.did} has no ${key} this wallet can sign requests with: ${selected.unusable}`
+            : `DID ${signer.did} has no ${key} for signing requests (a verification method referenced from authentication)`,
         )
       }
       requestSigner = { method: 'did', didUrl }

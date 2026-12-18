@@ -4,7 +4,7 @@ import { renderHook } from '@testing-library/react-native'
 
 import { mockFunction } from '../../../jest-helpers/helpers'
 import { useOpenIdHandlers } from '../../src/credentials/useOpenIdHandlers'
-import { useHekaAgent } from '../../src/utils/agent'
+import { refreshWalletTrustSourcesBeforeOffer, useHekaAgent } from '../../src/utils/agent'
 
 import { hekaIdentityServiceSdJwtVc } from './fixtures'
 import { Kms } from '@credo-ts/core'
@@ -41,6 +41,7 @@ const mockAgent = {
 // Mock the module so the heavy graph is never loaded in the test environment.
 jest.mock('../../src/utils/agent', () => ({
   useHekaAgent: jest.fn(() => ({ loading: false, agent: mockAgent, publicDid: mockPublicDid })),
+  refreshWalletTrustSourcesBeforeOffer: jest.fn(async () => undefined),
 }))
 
 function renderOpenIdHandlersHookValue() {
@@ -230,6 +231,27 @@ describe('useOpenIdHandlers', () => {
         })
       )
       expect(mockAgent.openid4vc.holder.requestCredentials).toHaveBeenCalledTimes(1)
+    })
+
+    it('should refresh the trust sources before it requests the credential, once', async () => {
+      const credentialConfiguration =
+        fixture.resolvedCredentialOfferPreAuth.offeredCredentialConfigurations['mock-id-2']
+      mockFunction(mockAgent.openid4vc.holder.requestCredentials).mockResolvedValueOnce({
+        credentials: [{ record: { id: 'mock-record', metadata: { set: jest.fn() } }, credentialConfiguration }],
+      })
+
+      const { receiveCredentialFromOpenId4VciOffer } = renderOpenIdHandlersHookValue()
+      await receiveCredentialFromOpenId4VciOffer({
+        resolvedCredentialOffer: fixture.resolvedCredentialOfferPreAuth,
+        accessToken: fixture.tokenResponse,
+        credentialConfigurationIdToRequest: 'mock-id-2',
+      })
+
+      expect(refreshWalletTrustSourcesBeforeOffer).toHaveBeenCalledTimes(1)
+      expect(refreshWalletTrustSourcesBeforeOffer).toHaveBeenCalledWith(mockAgent)
+      expect(mockFunction(refreshWalletTrustSourcesBeforeOffer).mock.invocationCallOrder[0]).toBeLessThan(
+        mockFunction(mockAgent.openid4vc.holder.requestCredentials).mock.invocationCallOrder[0]
+      )
     })
 
     describe('when the wallet has no public DID', () => {

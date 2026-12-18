@@ -20,7 +20,10 @@ Endpoints are grouped by domain:
   - `/openid4vc/issuance-session/*` — credential offer creation, lookup, revocation.
   - `/openid4vc/verifier/*` — Verifier record management.
   - `/openid4vc/verification-session/*` — proof request creation and status.
-- **Revocation** (`/revocation-registries/*`, `/revocation/tails/*`, `/credentials/status/*`, `/status-lists/*`) — revocation registries, tails files, and status-list management.
+- **X.509 request signers** (`/x509/signers/*`) — the wallet's X.509 certificates for signing OpenID4VP requests (`x509_hash`, `x509_san_dns`): provisioning, the default per client id prefix, rotation and deletion, and the service root CA certificate that wallets trust (see [setup](setup.md#x509-request-signing-and-sd-jwt-vc-issuer-certificates) and [Verification requests](#verification-requests)).
+- **mdoc issuer certificates** (`/mdoc-issuers/*`) — the wallet's mdoc issuer PKI: its IACA and the current document signer certificate. `GET /mdoc-issuers/certificates/:fingerprint` is public (no token): it serves an IACA certificate as DER, the issuer location that EU-profile document signer certificates point to (see [setup](setup.md#mdoc-issuance)).
+- **Trust lists** (`/trust-list/*`) — Heka's scheme trust lists, public (no token): the index, `eaa-providers` (the tenants' and partners' issuer certificates) and `wrpac-providers` (the service root CA), each a signed list (`application/jose`) (see [setup](setup.md#trust-lists-and-verifier-trust-anchors)).
+- **Revocation** (`/revocation-registries/*`, `/revocation/tails/*`, `/credentials/status/*`, `/status-lists/*`, `/token-status-lists/*`) — revocation registries, tails files, W3C bitstring status-list management, and the public IETF Token Status Lists referenced by SD-JWT VCs (`application/statuslist+jwt`).
 - **User** (`/user/*`) — webhook / WebSocket subscription for notification events (see below).
 - **Prepare Wallet** (`/prepare-wallet`) — bootstrap a tenant wallet with default state.
 - **Health** (`/health`) — memory + database health probe.
@@ -71,6 +74,16 @@ Every SD-JWT VC issued over OID4VCI carries an always-disclosed `status` claim (
 - Wallets and verifiers fetch the list from `APP_ENDPOINT`, **also when a wallet receives the credential**: Credo-based wallets (Heka Wallet included) verify the status on receipt and reject the credential if the list cannot be fetched. With `APP_ENDPOINT=http://localhost:3000`, a phone cannot accept SD-JWT VCs; set `APP_ENDPOINT` to a URL the phone can reach (see [Local Configuration for Heka Wallet Integration](local-config-for-heka-wallet-integration.md)). Changing `APP_ENDPOINT` later strands the credentials issued before, as with tails files.
 - Revoking does not change `exp` or caches: a wallet may keep a fetched list for up to `ttl` / `max-age` (5 minutes). The service's own verifier fetches the list on every presentation.
 - If a DID update removes the key a list is signed with from the wallet, revoking the credentials of that list fails, because the list can no longer be re-signed.
+
+### Verification requests
+
+`POST /openid4vc/verification-session/request` names how the OpenID4VP request is signed in `requestSigner`, by `method`:
+
+- `did` — signed with a key of `did`, a DID of the wallet; `keyId` (relative, e.g. `"#key-2"`) picks the key (see [DID update and deactivation](#did-update-and-deactivation) for the key used without it).
+- `x5c` — signed with one of the wallet's X.509 request signers (`/x509/signers`): the one whose id is `certificateId`, otherwise the default signer for `clientIdPrefix`. `clientIdPrefix` is `x509_hash` or `x509_san_dns`; without it, the prefix of the signer named by `certificateId`, otherwise `x509_hash`. An unknown `certificateId` is `404`; no signer for the prefix, a signer of the other prefix, or an expired signer certificate is `422`.
+- `none` — unsigned, only with the `dc_api` and `dc_api.jwt` response modes, and without a `did`.
+
+`requestSigner` takes no other property: `name`, `url`, `image` or any other is refused with `400`. Without `requestSigner`, a `dc_api` or `dc_api.jwt` request is unsigned and any other request is refused with `422`.
 
 ### Verification results
 

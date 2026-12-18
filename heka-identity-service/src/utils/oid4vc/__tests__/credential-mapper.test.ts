@@ -1,32 +1,40 @@
-import { AgentContext, ClaimFormat, Kms, SdJwtVcPayload, X509Certificate } from '@credo-ts/core'
+import { AgentContext, ClaimFormat, SdJwtVcPayload, X509Certificate } from '@credo-ts/core'
 import { OpenId4VciCredentialFormatProfile, OpenId4VciCredentialRequestToCredentialMapper } from '@credo-ts/openid4vc'
 import { createMock } from '@golevelup/ts-vitest'
 
-import AgentConfig from 'config/agent'
+import { createTestCertificate } from '../../../__tests__/test-certificates'
+import { createCredentialRequestToCredentialMapper, CredentialIssuanceMetadata } from '../credential-mapper'
 
-import { createCredentialRequestToCredentialMapper, CredentialIssuanceMetadata } from '..'
+const makeCertificateBase64 = async (commonName: string): Promise<string> =>
+  (await createTestCertificate(commonName, { notBefore: new Date('2026-01-01Z'), notAfter: new Date('2031-01-01Z') }))
+    .base64
 
 type MapperOptions = Parameters<OpenId4VciCredentialRequestToCredentialMapper>[0]
-
-// Development mDL issuer certificate and key from the agent config defaults
-const { mdlIssuerCertificate: MDL_ISSUER_CERTIFICATE, mdlIssuerPrivateKeyJwk: MDL_ISSUER_PRIVATE_KEY_JWK } =
-  AgentConfig()
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
 describe('createCredentialRequestToCredentialMapper', () => {
   let agentContext: AgentContext
-  let kms: Kms.KeyManagementApi
+  let mdocIssuerCertificate: X509Certificate
+  const getMdocIssuerCertificate = vi.fn()
+  const getSdJwtVcIssuerCertificate = vi.fn()
+  const createMapper = () =>
+    createCredentialRequestToCredentialMapper({ getMdocIssuerCertificate, getSdJwtVcIssuerCertificate })
+
+  beforeAll(async () => {
+    // Stands in for the tenant's document signer certificate, with its KMS key bound
+    mdocIssuerCertificate = X509Certificate.fromEncodedCertificate(await makeCertificateBase64('Tenant DSC'))
+    mdocIssuerCertificate.keyId = 'tenant-dsc-key'
+  })
 
   beforeEach(() => {
-    kms = createMock<Kms.KeyManagementApi>()
-    vi.mocked(kms.importKey).mockResolvedValue({} as Awaited<ReturnType<Kms.KeyManagementApi['importKey']>>)
     agentContext = createMock<AgentContext>()
     vi.mocked(agentContext.resolve).mockImplementation(((token: unknown) => {
-      if (token === Kms.KeyManagementApi) return kms
       throw new Error(`Unexpected dependency resolved: ${String(token)}`)
     }) as AgentContext['resolve'])
+    getMdocIssuerCertificate.mockReset().mockResolvedValue(mdocIssuerCertificate)
+    getSdJwtVcIssuerCertificate.mockReset()
   })
 
   afterEach(() => {
@@ -59,8 +67,8 @@ describe('createCredentialRequestToCredentialMapper', () => {
       ...overrides,
     })
 
-    test('builds an mso_mdoc credential signed with the configured issuer certificate', async () => {
-      const mapper = createCredentialRequestToCredentialMapper(MDL_ISSUER_CERTIFICATE, MDL_ISSUER_PRIVATE_KEY_JWK)
+    test("builds an mso_mdoc credential signed with the tenant's issuer certificate", async () => {
+      const mapper = createMapper()
       const before = Date.now()
 
       const result = await mapper(mapperOptions(mdocMetadata(), [{ method: 'jwk', jwk: holderJwk }]))
@@ -82,50 +90,45 @@ describe('createCredentialRequestToCredentialMapper', () => {
       expect(credential.validityInfo).toBeDefined()
       expect(credential.validityInfo).not.toHaveProperty('validFrom')
       expect(credential.validityInfo).not.toHaveProperty('signed')
+      // The mdoc validity of 365 days, inside the DSC's validity (which ends in 2031)
       const validUntil = credential.validityInfo?.validUntil as Date
       expect(validUntil).toBeInstanceOf(Date)
-      expect(validUntil.getTime() - before).toBeGreaterThan(ONE_YEAR_MS - 2 * ONE_DAY_MS)
-      expect(validUntil.getTime() - before).toBeLessThan(ONE_YEAR_MS + 2 * ONE_DAY_MS)
+      expect(validUntil.getTime() - before).toBeGreaterThanOrEqual(ONE_YEAR_MS)
+      expect(validUntil.getTime() - Date.now()).toBeLessThanOrEqual(ONE_YEAR_MS)
 
-      const issuerCertificate = credential.issuerCertificate as X509Certificate
-      expect(issuerCertificate).toBeInstanceOf(X509Certificate)
-      expect(issuerCertificate.publicJwk.keyId).toBe(MDL_ISSUER_PRIVATE_KEY_JWK.kid)
-
-      expect(kms.importKey).toHaveBeenCalledWith({ privateJwk: MDL_ISSUER_PRIVATE_KEY_JWK })
+      expect(credential.issuerCertificate).toBe(mdocIssuerCertificate)
+      expect(getMdocIssuerCertificate).toHaveBeenCalledWith(agentContext)
     })
 
-    test.each([
-      ['a KeyManagementKeyExistsError', () => new Kms.KeyManagementKeyExistsError('kid', 'askar')],
-      ["a 'Duplicate entry' error", () => new Error('Duplicate entry')],
-    ])('tolerates %s when the issuer key is already imported', async (_, createError) => {
-      vi.mocked(kms.importKey).mockRejectedValue(createError())
-      const mapper = createCredentialRequestToCredentialMapper(MDL_ISSUER_CERTIFICATE, MDL_ISSUER_PRIVATE_KEY_JWK)
+    test("caps validUntil at the DSC's notAfter when the DSC ends sooner", async () => {
+      const notAfter = new Date(Date.now() + 30 * ONE_DAY_MS)
+      const shortLived = X509Certificate.fromEncodedCertificate(
+        (await createTestCertificate('Tenant DSC that ends with its IACA', { notAfter })).base64,
+      )
+      shortLived.keyId = 'tenant-dsc-key'
+      getMdocIssuerCertificate.mockResolvedValue(shortLived)
 
-      const result = await mapper(mapperOptions(mdocMetadata(), [{ method: 'jwk', jwk: holderJwk }]))
+      const result = await createMapper()(mapperOptions(mdocMetadata(), [{ method: 'jwk', jwk: holderJwk }]))
 
-      expect(result).toMatchObject({ type: 'credentials', format: ClaimFormat.MsoMdoc })
+      if (result.type !== 'credentials' || result.format !== ClaimFormat.MsoMdoc) {
+        throw new Error(`Unexpected result format: ${JSON.stringify(result)}`)
+      }
+      expect(result.credentials[0].validityInfo?.validUntil).toEqual(shortLived.data.notAfter)
+      // the certificate keeps whole seconds
+      expect(Math.abs(shortLived.data.notAfter.getTime() - notAfter.getTime())).toBeLessThan(1000)
     })
 
-    test('propagates other key import errors', async () => {
-      vi.mocked(kms.importKey).mockRejectedValue(new Error('kms unavailable'))
-      const mapper = createCredentialRequestToCredentialMapper(MDL_ISSUER_CERTIFICATE, MDL_ISSUER_PRIVATE_KEY_JWK)
+    test('fails when the tenant has no mdoc issuer certificate', async () => {
+      getMdocIssuerCertificate.mockRejectedValue(new Error('No mdoc issuer is provisioned for this wallet'))
+      const mapper = createMapper()
 
       await expect(mapper(mapperOptions(mdocMetadata(), [{ method: 'jwk', jwk: holderJwk }]))).rejects.toThrow(
-        'kms unavailable',
+        'No mdoc issuer is provisioned for this wallet',
       )
-    })
-
-    test('fails when MDL_ISSUER_CERTIFICATE is not configured', async () => {
-      const mapper = createCredentialRequestToCredentialMapper(undefined, MDL_ISSUER_PRIVATE_KEY_JWK)
-
-      await expect(mapper(mapperOptions(mdocMetadata(), [{ method: 'jwk', jwk: holderJwk }]))).rejects.toThrow(
-        'MDL_ISSUER_CERTIFICATE is not configured',
-      )
-      expect(kms.importKey).not.toHaveBeenCalled()
     })
 
     test('fails when namespaces are missing', async () => {
-      const mapper = createCredentialRequestToCredentialMapper(MDL_ISSUER_CERTIFICATE, MDL_ISSUER_PRIVATE_KEY_JWK)
+      const mapper = createMapper()
 
       await expect(
         mapper(mapperOptions(mdocMetadata({ namespaces: undefined }), [{ method: 'jwk', jwk: holderJwk }])),
@@ -133,7 +136,7 @@ describe('createCredentialRequestToCredentialMapper', () => {
     })
 
     test('fails when the holder binding has no key', async () => {
-      const mapper = createCredentialRequestToCredentialMapper(MDL_ISSUER_CERTIFICATE, MDL_ISSUER_PRIVATE_KEY_JWK)
+      const mapper = createMapper()
 
       await expect(mapper(mapperOptions(mdocMetadata(), []))).rejects.toThrow('No holder key found for mdoc binding')
     })
@@ -153,7 +156,7 @@ describe('createCredentialRequestToCredentialMapper', () => {
     })
 
     test('builds one SD-JWT VC per holder binding, issued by the template DID', async () => {
-      const mapper = createCredentialRequestToCredentialMapper(MDL_ISSUER_CERTIFICATE, MDL_ISSUER_PRIVATE_KEY_JWK)
+      const mapper = createMapper()
       const holderBindings = [
         { method: 'did', didUrl: 'did:key:z6MkHolder1#z6MkHolder1' },
         { method: 'did', didUrl: 'did:key:z6MkHolder2#z6MkHolder2' },
@@ -172,12 +175,13 @@ describe('createCredentialRequestToCredentialMapper', () => {
           hashingAlgorithm: 'sha-256',
         })),
       })
-      // SD-JWT issuance does not touch the mDL issuer key
-      expect(kms.importKey).not.toHaveBeenCalled()
+      // DID-signed SD-JWT issuance touches neither issuer certificate
+      expect(getMdocIssuerCertificate).not.toHaveBeenCalled()
+      expect(getSdJwtVcIssuerCertificate).not.toHaveBeenCalled()
     })
 
     test('uses a string type as vct', async () => {
-      const mapper = createCredentialRequestToCredentialMapper()
+      const mapper = createMapper()
 
       const result = await mapper(
         mapperOptions(sdJwtMetadata({ type: 'urn:example:vct' }), [{ method: 'did', didUrl: 'did:key:z6MkH#z6MkH' }]),
@@ -187,7 +191,7 @@ describe('createCredentialRequestToCredentialMapper', () => {
     })
 
     test('fails when the payload is missing', async () => {
-      const mapper = createCredentialRequestToCredentialMapper()
+      const mapper = createMapper()
 
       await expect(
         mapper(
@@ -197,7 +201,7 @@ describe('createCredentialRequestToCredentialMapper', () => {
     })
 
     test('fails when the issuer didUrl is missing', async () => {
-      const mapper = createCredentialRequestToCredentialMapper()
+      const mapper = createMapper()
 
       await expect(
         mapper(
@@ -210,7 +214,7 @@ describe('createCredentialRequestToCredentialMapper', () => {
   })
 
   test('fails when the requested credential configuration is not in the issuance session', async () => {
-    const mapper = createCredentialRequestToCredentialMapper()
+    const mapper = createMapper()
 
     await expect(
       mapper(
@@ -226,5 +230,153 @@ describe('createCredentialRequestToCredentialMapper', () => {
         ),
       ),
     ).rejects.toThrow('Credential not found for id: unknown')
+  })
+})
+
+type SdJwtResult = {
+  credentials: Array<{
+    issuer: { method: string; x5c?: X509Certificate[]; issuer?: string; didUrl?: string }
+    payload: { exp?: number }
+  }>
+}
+
+const ISSUER_URL = 'https://heka.example/oid4vci/issuer-1'
+// `notAfter` of the test certificates, in seconds
+const LEAF_NOT_AFTER = Date.parse('2031-01-01Z') / 1000
+
+describe('credential mapper — SD-JWT VC issuance', () => {
+  let pinnedLeaf: string
+  let currentLeaf: string
+  const getPublicKey = vi.fn()
+  const getSdJwtVcIssuerCertificate = vi.fn()
+  const agentContext = { resolve: vi.fn(() => ({ getPublicKey })) } as unknown as AgentContext
+  const mapper = createCredentialRequestToCredentialMapper({
+    getMdocIssuerCertificate: vi.fn(),
+    getSdJwtVcIssuerCertificate,
+  })
+
+  beforeAll(async () => {
+    ;[pinnedLeaf, currentLeaf] = await Promise.all([
+      makeCertificateBase64('heka.example (pinned)'),
+      makeCertificateBase64('heka.example (current)'),
+    ])
+  })
+
+  beforeEach(() => {
+    getPublicKey.mockReset().mockResolvedValue({ kty: 'EC', crv: 'P-256' })
+    // "The" current chain: what a tenant would sign with today (a renewal since the offer).
+    const current = X509Certificate.fromEncodedCertificate(currentLeaf)
+    current.keyId = 'current-key'
+    getSdJwtVcIssuerCertificate.mockReset().mockResolvedValue({ certificateChain: [current], issuerUrl: ISSUER_URL })
+  })
+
+  const metadata = (overrides: Partial<CredentialIssuanceMetadata> = {}): CredentialIssuanceMetadata => ({
+    format: OpenId4VciCredentialFormatProfile.SdJwtVc,
+    type: 'https://example.com/vct',
+    credentialSupportedId: 'cred-sd-1',
+    issuer: {},
+    payload: { vct: 'https://example.com/vct', given_name: 'Ada' },
+    ...overrides,
+  })
+
+  const map = (credential: CredentialIssuanceMetadata, holderKeys = 1): Promise<SdJwtResult> =>
+    mapper({
+      agentContext,
+      issuanceSession: {
+        issuanceMetadata: { credentials: [credential] },
+        credentialOfferPayload: { credential_issuer: ISSUER_URL },
+      },
+      holderBinding: {
+        keys: Array.from({ length: holderKeys }, (_, index) => ({ method: 'jwk', jwk: { kid: `holder-${index}` } })),
+      },
+      credentialConfigurationId: 'cred-sd-1',
+    } as never) as unknown as Promise<SdJwtResult>
+
+  const statusList = {
+    type: 'token-status-list' as const,
+    location: 'https://heka.example/token-status-lists/tsl-1',
+    index: 10,
+  }
+
+  test('signs with the chain pinned at offer time, key id bound, even after the issuer certificate rotated', async () => {
+    const result = await map(
+      metadata({
+        issuerMode: 'x5c',
+        issuerSigner: { keyId: 'pinned-key', x5c: [pinnedLeaf], issuer: ISSUER_URL },
+        credentialStatus: statusList,
+      }),
+    )
+
+    const { issuer } = result.credentials[0]
+    expect(issuer.method).toBe('x5c')
+    expect(issuer.issuer).toBe(ISSUER_URL)
+    expect(issuer.x5c?.map((certificate) => certificate.toString('base64'))).toEqual([pinnedLeaf])
+    expect(issuer.x5c?.[0].keyId).toBe('pinned-key')
+    expect(getPublicKey).toHaveBeenCalledWith({ keyId: 'pinned-key' })
+    expect(getSdJwtVcIssuerCertificate).not.toHaveBeenCalled()
+  })
+
+  test('a pinned key that no longer exists fails the request instead of signing with another identity', async () => {
+    getPublicKey.mockResolvedValue(null)
+    await expect(
+      map(
+        metadata({
+          issuerMode: 'x5c',
+          issuerSigner: { keyId: 'gone-key', x5c: [pinnedLeaf], issuer: ISSUER_URL },
+        }),
+      ),
+    ).rejects.toThrow(/pinned at offer time \(gone-key\) no longer exists/)
+    expect(getSdJwtVcIssuerCertificate).not.toHaveBeenCalled()
+  })
+
+  test('x5c sessions without a pin use the current chain of the issuer that made the offer', async () => {
+    const result = await map(metadata({ issuerMode: 'x5c' }))
+
+    expect(getSdJwtVcIssuerCertificate).toHaveBeenCalledWith(agentContext, ISSUER_URL)
+    const { issuer } = result.credentials[0]
+    expect(issuer.issuer).toBe(ISSUER_URL)
+    expect(issuer.x5c?.map((certificate) => certificate.toString('base64'))).toEqual([currentLeaf])
+    expect(issuer.x5c?.[0].keyId).toBe('current-key')
+  })
+
+  describe('`exp` of an x5c credential never outlives the issuer certificate', () => {
+    const x5c = (payload: Record<string, unknown> = {}, pinned = true) =>
+      metadata({
+        issuerMode: 'x5c',
+        ...(pinned ? { issuerSigner: { keyId: 'pinned-key', x5c: [pinnedLeaf], issuer: ISSUER_URL } } : {}),
+        payload: { vct: 'https://example.com/vct', given_name: 'Ada', ...payload },
+      })
+
+    test.each([
+      ['signed with the pinned chain', true],
+      ['signed with the current chain', false],
+    ])('a credential without `exp`, %s, expires with the leaf', async (_label, pinned) => {
+      const result = await map(x5c({}, pinned), 2)
+
+      expect(result.credentials.map((credential) => credential.payload.exp)).toEqual([LEAF_NOT_AFTER, LEAF_NOT_AFTER])
+    })
+
+    test('a later `exp` from the offer is cut back to the leaf expiry', async () => {
+      const result = await map(x5c({ exp: LEAF_NOT_AFTER + 1 }))
+
+      expect(result.credentials[0].payload.exp).toBe(LEAF_NOT_AFTER)
+    })
+
+    test('an earlier `exp` from the offer is kept', async () => {
+      const result = await map(x5c({ exp: LEAF_NOT_AFTER - 1 }))
+
+      expect(result.credentials[0].payload.exp).toBe(LEAF_NOT_AFTER - 1)
+    })
+
+    test('a DID-signed credential gets no `exp` of its own, and keeps the one from the offer', async () => {
+      const did = { issuer: { didUrl: 'did:key:z6MkIssuer#key-1' } }
+      const without = await map(metadata(did))
+      const withExp = await map(
+        metadata({ ...did, payload: { vct: 'https://example.com/vct', exp: LEAF_NOT_AFTER + 1 } }),
+      )
+
+      expect(without.credentials[0].payload).not.toHaveProperty('exp')
+      expect(withExp.credentials[0].payload.exp).toBe(LEAF_NOT_AFTER + 1)
+    })
   })
 })

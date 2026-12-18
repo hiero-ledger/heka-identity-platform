@@ -15,7 +15,7 @@ jest.mock('@credo-ts/askar', () => ({ AskarModule: jest.fn() }))
 jest.mock('@credo-ts/openid4vc', () => ({ OpenId4VcModule: jest.fn() }))
 jest.mock('@openwallet-foundation/askar-react-native', () => ({ NativeAskar: { instance: {} } }))
 jest.mock('../../src/logger', () => ({ CredoLogger: jest.fn() }))
-jest.mock('../../src/utils/agent', () => ({ TRUSTED_X509_CERTIFICATES: [] }))
+jest.mock('../../src/utils/agent', () => ({ TRUSTED_MDOC_ISSUER_CERTIFICATES: [] }))
 
 describe('createDcApiAgent', () => {
   it('logs a failed shutdown after a failed initialize and rethrows the initialize error', async () => {

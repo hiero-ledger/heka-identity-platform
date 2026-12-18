@@ -40,3 +40,89 @@ export const isDcApiSupported = (): boolean => {
 
   return true;
 };
+
+export type X509ClientIdPrefix = 'x509_hash' | 'x509_san_dns';
+
+/**
+ * The `requestSigner` sent to the backend. For `x5c` the backend signs with `certificateId` when
+ * given, else with the tenant's default signer for `clientIdPrefix`.
+ */
+export type DcApiRequestSigner =
+  | { method: 'did'; did: string }
+  | {
+      method: 'x5c';
+      clientIdPrefix: X509ClientIdPrefix;
+      certificateId?: string;
+    };
+
+/**
+ * The picker's choice: `did` carries no DID (`getDcApiRequestSigner` adds the verifier's);
+ * `undefined` = the `.env` default.
+ */
+export type RequestSignerSelection =
+  | { method: 'did' }
+  | {
+      method: 'x5c';
+      clientIdPrefix: X509ClientIdPrefix;
+      certificateId?: string;
+    };
+
+/**
+ * A build-time setting with a default and one other allowed value, read like the feature flags
+ * (`@/shared/config/features`): trimmed, any case; `defaultValue` when unset or empty. Any other
+ * value throws, so a typo can't silently keep the default.
+ */
+export const choice = <T extends string>(
+  name: string,
+  value: string | undefined,
+  defaultValue: T,
+  otherValue: T,
+): T => {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized || normalized === defaultValue) return defaultValue;
+  if (normalized === otherValue) return otherValue;
+  throw new Error(
+    `${name} must be "${defaultValue}" or "${otherValue}", got "${value}"`,
+  );
+};
+
+// dotenv-webpack replaces each `process.env.REACT_APP_*` expression, so both are referenced explicitly
+const dcApiSignerMethod = choice(
+  'REACT_APP_DC_API_SIGNER',
+  process.env.REACT_APP_DC_API_SIGNER,
+  'did',
+  'x5c',
+);
+
+const x509ClientIdPrefix = choice<X509ClientIdPrefix>(
+  'REACT_APP_X509_CLIENT_ID_PREFIX',
+  process.env.REACT_APP_X509_CLIENT_ID_PREFIX,
+  'x509_hash',
+  'x509_san_dns',
+);
+
+/**
+ * The build-time default signer (`REACT_APP_DC_API_SIGNER`, `REACT_APP_X509_CLIENT_ID_PREFIX`). Opting
+ * into `x5c` requires an X.509 signer to be provisioned first (POST /x509/signers).
+ */
+const envDefaultSelection: RequestSignerSelection =
+  dcApiSignerMethod === 'x5c'
+    ? { method: 'x5c', clientIdPrefix: x509ClientIdPrefix }
+    : { method: 'did' };
+
+/** Whether the build-time default request signer is an X.509 signer (`REACT_APP_DC_API_SIGNER=x5c`). */
+export const isEnvDefaultSignerX5c = (): boolean => dcApiSignerMethod === 'x5c';
+
+export const getDcApiRequestSigner = (
+  did: string,
+  selection: RequestSignerSelection = envDefaultSelection,
+): DcApiRequestSigner =>
+  selection.method === 'x5c'
+    ? {
+        method: 'x5c',
+        clientIdPrefix: selection.clientIdPrefix,
+        ...(selection.certificateId
+          ? { certificateId: selection.certificateId }
+          : {}),
+      }
+    : { method: 'did', did };

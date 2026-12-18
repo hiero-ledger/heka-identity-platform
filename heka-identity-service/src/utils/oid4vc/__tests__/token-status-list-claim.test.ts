@@ -36,7 +36,10 @@ describe('tokenStatusListClaim', () => {
 })
 
 describe('credential mapper — SD-JWT VC status', () => {
-  const mapper = createCredentialRequestToCredentialMapper()
+  const mapper = createCredentialRequestToCredentialMapper({
+    getMdocIssuerCertificate: vi.fn(),
+    getSdJwtVcIssuerCertificate: vi.fn(),
+  })
 
   const metadata = (overrides: Partial<CredentialIssuanceMetadata> = {}): CredentialIssuanceMetadata => ({
     format: OpenId4VciCredentialFormatProfile.SdJwtVc,

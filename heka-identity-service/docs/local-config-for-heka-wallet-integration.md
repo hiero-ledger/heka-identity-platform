@@ -12,13 +12,15 @@ The PC running the Identity Service and the mobile wallet **MUST** be connected 
 1. Obtain the IP address of your host.
 2. Override the Identity Service's advertised endpoint URLs to use your host IP instead of `localhost`. These are env-var-driven — set `AGENT_HTTP_ENDPOINT`, `AGENT_WS_ENDPOINT`, `AGENT_OID4VCI_ENDPOINT` and `APP_ENDPOINT` (`http://<host-ip>:3000`, for AnonCreds tails files and status lists, including the token status lists every SD-JWT VC references: without it the wallet cannot accept SD-JWT VCs) in your `.env` (no source edits needed), or set `EXPRESS_HOST=<host-ip>`, which all four default to. When the service runs from the root `docker-compose.yml`, `EXPRESS_HOST` is not passed through: set `IDENTITY_SERVICE_AGENT_HTTP_ENDPOINT`, `IDENTITY_SERVICE_AGENT_WS_ENDPOINT`, `IDENTITY_SERVICE_AGENT_OID4VCI_ENDPOINT` and `IDENTITY_SERVICE_APP_ENDPOINT` in the root `.env` instead. See [Setup — Agent Transports](setup.md#agent-transports) for the full list of relevant variables and their defaults. Logos still need an https `FILE_STORAGE_FS_PUBLIC_URL`, because wallets reject plain http logo URLs.
 3. Run the Identity Service.
+4. Point the Heka Wallet at Heka's trust lists. The wallet reads them at `<AGENCY_PROVIDER_URL>/trust-list/eaa-providers` and `<AGENCY_PROVIDER_URL>/trust-list/wrpac-providers`, and the REST API serves them (`http://<host-ip>:3000/trust-list/…`): name the two URLs in the wallet's `TRUST_SOURCES`, or set its `AGENCY_PROVIDER_URL=http://<host-ip>:3000` (the wallet then also looks for OCA bundles under that URL, at `/oca`). Either way the wallet accepts a list only when it is signed under its `HEKA_SERVICE_ROOT_CERTIFICATE`, the certificate of `GET /x509/signers/root-certificate`. See [Trust Sources](../../heka-wallet/README.md#trust-sources).
 
 ## Solution 2: ngrok + nginx
 
 - Use [ngrok](https://ngrok.com/) (with a free account) to enable access to your local Heka Identity Service instance from the Heka Wallet — it provides easy setup and usage.
 - However, since the Identity Service exposes multiple endpoints, you also need to configure a web server to expose a single port and forward messages to the Identity Service. It's strongly recommended to use [nginx](https://www.nginx.com/) with the configuration below.
-  - The Heka Identity Service REST API (not based on Credo transports) is hosted on a separate port. Wallets only need three public routes from it: AnonCreds tails files (`/revocation/tails/`, required to prove non-revocation), credential status lists (`/credentials/status/`) and SD-JWT VC token status lists (`/token-status-lists/`, fetched when the wallet receives an SD-JWT VC; the wallet refuses the credential if it cannot fetch it). Their public base URL is `APP_ENDPOINT`. The config below assumes `EXPRESS_PREFIX` is unset; with a prefix (e.g. `api`) these routes are served under it, so use `location /api/revocation/tails/`, `location /api/credentials/status/` and `location /api/token-status-lists/` and include the prefix in `APP_ENDPOINT` (`https://<tunnel>/api`).
+  - The Heka Identity Service REST API (not based on Credo transports) is hosted on a separate port. Wallets only need four public routes from it: AnonCreds tails files (`/revocation/tails/`, required to prove non-revocation), credential status lists (`/credentials/status/`), SD-JWT VC token status lists (`/token-status-lists/`, fetched when the wallet receives an SD-JWT VC; the wallet refuses the credential if it cannot fetch it) and Heka's trust lists (`/trust-list/`, from which the Heka Wallet learns the X.509 anchors of issuers and verifiers). The first three are found under `APP_ENDPOINT`; the wallet reads the trust lists under its `AGENCY_PROVIDER_URL` (below). The config below assumes `EXPRESS_PREFIX` is unset; with a prefix (e.g. `api`) these routes are served under it, so use `location /api/revocation/tails/`, `location /api/credentials/status/` and `location /api/token-status-lists/`, forward `/openId/trust-list/` to `/api/trust-list/`, and include the prefix in `APP_ENDPOINT` (`https://<tunnel>/api`).
   - The OID4VC router mounts its routes at the path of the public URL it is given (`AGENT_OID4VCI_ENDPOINT`), so requests under `/openId/oid4vci/` and `/openId/oid4vp/` must be forwarded **with** the `/openId` prefix. Only uploaded files (logos) are served from the root of port `3003`, which is what the prefix-stripping `/openId/` location is for. The same location serves the OCA bundles (credential branding, `files/oca`); to have the Heka Wallet use them, set its `AGENCY_PROVIDER_URL=https://<tunnel>/openId`.
+  - Under that `AGENCY_PROVIDER_URL` the Heka Wallet also reads Heka's trust lists (`/openId/trust-list/eaa-providers` and `/openId/trust-list/wrpac-providers`), which the REST API serves: the `/openId/trust-list/` location forwards them to it without the prefix. The wallet accepts a list only when it is signed under its `HEKA_SERVICE_ROOT_CERTIFICATE`, the certificate of `GET /x509/signers/root-certificate` (see [Trust Sources](../../heka-wallet/README.md#trust-sources)).
   - Wallets also fetch issuer metadata from `/.well-known/openid-credential-issuer/openId/oid4vci/<issuerId>` (RFC 8414 style), so `/.well-known/` must be forwarded to the OID4VC port as well.
   - If you have a paid ngrok account, you can probably skip nginx and expose multiple ports out of the box.
 
@@ -52,6 +54,12 @@ http {
 
         location /token-status-lists/ {
             proxy_pass http://localhost:{YOUR_IDENTITY_SERVICE_API_PORT};
+        }
+
+        # Heka trust lists, read by the Heka Wallet under its AGENCY_PROVIDER_URL (https://<tunnel>/openId):
+        # served by the REST API, so strip the prefix
+        location /openId/trust-list/ {
+            proxy_pass http://localhost:{YOUR_IDENTITY_SERVICE_API_PORT}/trust-list/;
         }
 
         location /agent-http {

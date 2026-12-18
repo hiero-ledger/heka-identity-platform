@@ -15,7 +15,7 @@ The service is configured via environment variables. The full reference (~70 var
 - `CONTRIBUTOR_VERIFICATION_ENABLED` (optional, default `false`) — GitHub contributor verification: link a GitHub account, prove a GPG key, receive a contributor credential. When `true`, it requires `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `GITHUB_CALLBACK_URL` (the web UI's `/github/callback`), and the issuer organization `CONTRIBUTOR_ISSUER_ORG_ID` with its DID `CONTRIBUTOR_ISSUER_DID`; see [Contributor verification](docs/setup.md#contributor-verification-optional).
 - `HEDERA_OPERATOR_ID`, `HEDERA_OPERATOR_KEY`, `HEDERA_NETWORK` — see [Hedera Integration](docs/hedera.md).
 - `MIKRO_ORM_HOST`, `MIKRO_ORM_PORT`, `MIKRO_ORM_USER`, `MIKRO_ORM_PASSWORD`, `MIKRO_ORM_DATABASE` — application database connection.
-- `DID_METHODS` — comma-separated list of enabled DID methods (default `indy,key,hedera`).
+- `DID_METHODS` — comma-separated list of enabled DID methods (default `indy,key,jwk,hedera`).
 
 ## Documentation
 

@@ -1377,6 +1377,9 @@ paths:
           description: Bad Request
         "401":
           description: Unauthorized
+        "409":
+          description: An `x5c` SD-JWT VC offer of an issuer whose credential issuer
+            identifier belongs to an issuer of another wallet
         "422":
           description: Unprocessable Entity
       security: &a33
@@ -2153,6 +2156,312 @@ paths:
         demo pages
       tags:
         - Demo
+  /x509/signers:
+    post:
+      operationId: X509SignerController_provision
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProvisionX509SignerDto"
+      responses:
+        "200":
+          description: Signer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/X509SignerDto"
+        "400":
+          description: Bad Request
+        "401":
+          description: Unauthorized
+        "422":
+          description: Unprocessable Entity
+      security: &a52
+        - bearer: []
+      summary: Provision an X.509 signer
+      tags: &a53
+        - X.509 Signers
+    get:
+      operationId: X509SignerController_list
+      parameters: []
+      responses:
+        "200":
+          description: Signers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/X509SignerDto"
+        "401":
+          description: Unauthorized
+      security: *a52
+      summary: List X.509 signers
+      tags: *a53
+  /x509/signers/root-certificate:
+    get:
+      operationId: X509SignerController_getRootCertificate
+      parameters: []
+      responses:
+        "200":
+          description: Root CA certificate
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/X509RootCertificateDto"
+        "401":
+          description: Unauthorized
+        "404":
+          description: No root CA provisioned yet
+      security: *a52
+      summary: Get the service X.509 root CA certificate (the trust anchor of every
+        signer)
+      tags: *a53
+  /x509/signers/{id}:
+    get:
+      operationId: X509SignerController_get
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: Signer id
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Signer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/X509SignerDto"
+        "401":
+          description: Unauthorized
+        "404":
+          description: Not Found
+      security: *a52
+      summary: Get an X.509 signer
+      tags: *a53
+    delete:
+      operationId: X509SignerController_delete
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: Signer id
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          description: Unauthorized
+        "404":
+          description: Not Found
+      security: *a52
+      summary: Delete an X.509 signer
+      tags: *a53
+  /x509/signers/{id}/default:
+    post:
+      operationId: X509SignerController_setDefault
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: Signer id
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Updated signer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/X509SignerDto"
+        "401":
+          description: Unauthorized
+        "404":
+          description: Not Found
+      security: *a52
+      summary: Set an X.509 signer as the default for its clientIdPrefix
+      tags: *a53
+  /x509/signers/{id}/rotate:
+    post:
+      operationId: X509SignerController_rotate
+      parameters:
+        - name: id
+          required: true
+          in: path
+          description: Signer id to rotate
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RotateX509SignerDto"
+      responses:
+        "200":
+          description: The new signer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/X509SignerDto"
+        "400":
+          description: Bad Request
+        "401":
+          description: Unauthorized
+        "404":
+          description: Not Found
+        "422":
+          description: Unprocessable Entity
+      security: *a52
+      summary: Rotate an X.509 signer (reissue key + certificate)
+      tags: *a53
+  /mdoc-issuers:
+    post:
+      description: "The values of the body apply when the issuer is first provisioned.
+        `POST /prepare-wallet` provisions it with the service defaults. An
+        issuer cannot be replaced: once the tenant has one, an empty body, or a
+        body whose every value equals what the issuer has, returns it, and a
+        body that names another value is refused with 409."
+      operationId: MdocIssuerCaController_provision
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProvisionIacaDto"
+      responses:
+        "200":
+          description: The mdoc issuer (IACA + DSCs)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MdocIssuerDto"
+        "400":
+          description: Bad Request
+        "401":
+          description: Unauthorized
+        "409":
+          description: The tenant has an mdoc issuer with other values; an issuer cannot
+            be changed
+      security: &a54
+        - bearer: []
+      summary: Provision the tenant mdoc issuer (IACA + current DSC)
+      tags: &a55
+        - mdoc Issuer CA
+    get:
+      operationId: MdocIssuerCaController_get
+      parameters: []
+      responses:
+        "200":
+          description: The mdoc issuer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MdocIssuerDto"
+        "401":
+          description: Unauthorized
+        "404":
+          description: No mdoc issuer provisioned yet
+      security: *a54
+      summary: Get the tenant mdoc issuer
+      tags: *a55
+  /mdoc-issuers/iaca:
+    get:
+      operationId: MdocIssuerCaController_getIaca
+      parameters: []
+      responses:
+        "200":
+          description: The IACA certificate
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MdocIacaDto"
+        "401":
+          description: Unauthorized
+        "404":
+          description: No mdoc issuer provisioned yet
+      security: *a54
+      summary: Get the tenant IACA certificate
+      tags: *a55
+  /mdoc-issuers/dsc:
+    post:
+      operationId: MdocIssuerCaController_issueDsc
+      parameters: []
+      responses:
+        "200":
+          description: The new current DSC
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MdocDscDto"
+        "400":
+          description: No IACA provisioned
+        "401":
+          description: Unauthorized
+      security: *a54
+      summary: Issue / rotate the tenant DSC
+      tags: *a55
+  /mdoc-issuers/certificates/{fingerprint}:
+    get:
+      operationId: IacaCertificatePublicController_get
+      parameters:
+        - name: fingerprint
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The DER-encoded IACA certificate (`application/pkix-cert`)
+        "404":
+          description: No registered IACA has this fingerprint
+      summary: Download a tenant IACA certificate (DER) by SHA-256 fingerprint — the
+        DSC AIA caIssuers target
+      tags:
+        - mdoc Issuer CA
+  /trust-list:
+    get:
+      operationId: SchemeTrustListController_getIndex
+      parameters: []
+      responses:
+        "200":
+          description: Index
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemeTrustListIndexDto"
+      summary: Discovery index of the Heka scheme trust lists (+ pointers to external
+        lists)
+      tags: &a56
+        - Trust lists
+  /trust-list/{listId}:
+    get:
+      operationId: SchemeTrustListController_getList
+      parameters:
+        - name: listId
+          required: true
+          in: path
+          description: Which scheme list
+          schema:
+            enum:
+              - eaa-providers
+              - wrpac-providers
+            type: string
+      responses:
+        "200":
+          description: The signed list (application/jose, a compact JWS)
+        "404":
+          description: Unknown list id
+      summary: Get one Heka scheme trust list (ETSI TS 119 602 LoTE — compact JAdES
+        signature, ES256)
+      tags: *a56
   /v2/contributor-onboarding/status:
     get:
       description: "Optional feature: available when CONTRIBUTOR_VERIFICATION_ENABLED=true."
@@ -2165,14 +2474,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ContributorOnboardingStatusDto"
-        "401": &a52
+        "401": &a57
           description: Missing or invalid Heka token.
-        "429": &a53
+        "429": &a58
           description: More than 10 requests per minute to this route by this user.
-      security: &a54
+      security: &a59
         - bearer: []
       summary: Get GitHub link and GPG verification status for the logged-in user.
-      tags: &a55
+      tags: &a60
         - Contributor Onboarding
   /v2/contributor-onboarding/github/link/start:
     post:
@@ -2188,11 +2497,11 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GithubLinkStartResponseDto"
-        "401": *a52
-        "429": *a53
-      security: *a54
+        "401": *a57
+        "429": *a58
+      security: *a59
       summary: Start linking a GitHub account to the logged-in Heka user.
-      tags: *a55
+      tags: *a60
   /v2/contributor-onboarding/github/link/callback:
     post:
       description: "Optional feature: available when
@@ -2216,16 +2525,16 @@ paths:
         "400":
           description: The state is invalid, expired, already used, or was started by
             another user.
-        "401": *a52
+        "401": *a57
         "409":
           description: The GitHub account is linked to another Heka user, or a concurrent
             request linked a GitHub account to this user.
-        "429": *a53
+        "429": *a58
         "502":
           description: GitHub rejected the code or returned no usable identity.
-      security: *a54
+      security: *a59
       summary: Finish linking the GitHub account for the logged-in Heka user.
-      tags: *a55
+      tags: *a60
   /v2/contributor-onboarding/github:
     delete:
       description: "Optional feature: available when
@@ -2238,11 +2547,11 @@ paths:
       responses:
         "204":
           description: Unlinked, or nothing was linked.
-        "401": *a52
-        "429": *a53
-      security: *a54
+        "401": *a57
+        "429": *a58
+      security: *a59
       summary: Unlink the GitHub account of the logged-in Heka user.
-      tags: *a55
+      tags: *a60
   /v2/gpg-challenge/request:
     post:
       description: 'Optional feature: available when
@@ -2259,16 +2568,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GpgChallengeResponseDto"
-        "401": &a56
+        "401": &a61
           description: Missing or invalid Heka token.
         "409":
           description: No GitHub account is linked yet.
         "429":
           description: More than 10 requests per minute to this route by this user.
-      security: &a57
+      security: &a62
         - bearer: []
       summary: Request a GPG ownership challenge for the linked GitHub account
-      tags: &a58
+      tags: &a63
         - GPG Challenge
   /v2/gpg-challenge/verify:
     post:
@@ -2296,7 +2605,7 @@ paths:
           description: Replay, expired nonce, missing key, malformed signature, a
             signature dated outside the challenge window, or an expired or
             revoked signing key.
-        "401": *a56
+        "401": *a61
         "404":
           description: Challenge id not found for this user.
         "429":
@@ -2304,9 +2613,9 @@ paths:
             GitHub rate limit was reached.
         "503":
           description: GitHub is unreachable.
-      security: *a57
+      security: *a62
       summary: Submit a GPG signature for verification
-      tags: *a58
+      tags: *a63
   /v2/contributor-credential/offer:
     post:
       description: "Optional feature: available when
@@ -2327,7 +2636,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ContributorCredentialOfferResponseDto"
-        "401": &a59
+        "401": &a64
           description: Missing or invalid Heka token.
         "404":
           description: No contributor binding for this user.
@@ -2338,10 +2647,10 @@ paths:
         "503":
           description: The contributor credential issuer is not set up; the message says
             what is missing.
-      security: &a60
+      security: &a65
         - bearer: []
       summary: Issue a GitHub Contributor Credential offer
-      tags: &a61
+      tags: &a66
         - Contributor Credential
   /v2/contributor-credential/offer/{issuanceSessionId}:
     get:
@@ -2364,15 +2673,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ContributorCredentialOfferStateDto"
-        "401": *a59
+        "401": *a64
         "404":
           description: The caller requested no offer with this id, or its issuance session
             was deleted.
         "429":
           description: More than 60 requests per minute to this route by this user.
-      security: *a60
+      security: *a65
       summary: Get the state of a GitHub Contributor Credential offer
-      tags: *a61
+      tags: *a66
 info:
   title: Heka Identity Service
   description: Heka Identity Service API
@@ -4141,11 +4450,13 @@ components:
         format:
           type: string
         issuer:
-          $ref: "#/components/schemas/CredentialIssuer"
+          description: 'The DID issuer. Required unless the credential is an SD-JWT VC
+            with `issuerMode: "x5c"`.'
+          allOf:
+            - $ref: "#/components/schemas/CredentialIssuer"
       required:
         - credentialSupportedId
         - format
-        - issuer
     OpenId4VcIssuanceSessionsCreateOfferDto:
       type: object
       properties:
@@ -4261,13 +4572,40 @@ components:
         - createdAt
         - type
         - publicVerifierId
+    RequestSignerDto:
+      type: object
+      properties:
+        method:
+          type: string
+          enum:
+            - did
+            - x5c
+            - none
+        did:
+          type: string
+          description: Signing DID. Required when method is "did"; not allowed with "none".
+        keyId:
+          type: string
+          example: "#key-1"
+        clientIdPrefix:
+          type: string
+          enum:
+            - x509_hash
+            - x509_san_dns
+          description: X.509 client_id prefix (method "x5c"). Defaults to x509_hash.
+        certificateId:
+          type: string
+          description: Specific X.509 signer id (method "x5c"). Defaults to the tenant
+            default for the prefix.
+      required:
+        - method
     OpenId4VcVerificationSessionCreateRequestDto:
       type: object
       properties:
         publicVerifierId:
           type: string
         requestSigner:
-          $ref: "#/components/schemas/CredentialIssuer"
+          $ref: "#/components/schemas/RequestSignerDto"
         idToken:
           type: boolean
         presentationExchange:
@@ -4685,6 +5023,309 @@ components:
         - access_token
         - token_type
         - expires_in
+    ProvisionX509SignerDto:
+      type: object
+      properties:
+        clientIdPrefix:
+          type: string
+          enum:
+            - x509_hash
+            - x509_san_dns
+          default: x509_hash
+          description: For x509_san_dns the certificate carries the public host of the
+            service as its SAN dNSName.
+        makeDefault:
+          type: boolean
+          description: Mark as the default for its clientIdPrefix. Unset, the signer
+            becomes the default only when its clientIdPrefix has none.
+        validityDays:
+          type: number
+          default: 365
+          minimum: 1
+          maximum: 3650
+          description: Certificate validity in whole days. The certificate must also
+            expire before the service root CA.
+    X509SignerDto:
+      type: object
+      properties:
+        id:
+          type: string
+        clientIdPrefix:
+          type: string
+          enum:
+            - x509_hash
+            - x509_san_dns
+        fingerprint:
+          type: string
+          description: Hex SHA-256 thumbprint of the leaf certificate.
+        certificateBase64:
+          type: string
+          description: Base64 DER certificate — register this in the wallet request-signer
+            trust set.
+        isDefault:
+          type: boolean
+        createdAt:
+          type: string
+        notAfter:
+          type: string
+        expiresInDays:
+          type: number
+          description: Whole days until the certificate expires (negative once expired).
+        expired:
+          type: boolean
+          description: True once the certificate is past its notAfter — rotate to restore
+            signing.
+      required:
+        - id
+        - clientIdPrefix
+        - fingerprint
+        - certificateBase64
+        - isDefault
+        - createdAt
+        - notAfter
+        - expiresInDays
+        - expired
+    X509RootCertificateDto:
+      type: object
+      properties:
+        certificateBase64:
+          type: string
+          description: Base64 DER root CA certificate — the wallet trust anchor for every
+            X.509 signer of the service.
+        fingerprint:
+          type: string
+          description: Hex SHA-256 thumbprint of the root CA certificate.
+      required:
+        - certificateBase64
+        - fingerprint
+    RotateX509SignerDto:
+      type: object
+      properties:
+        validityDays:
+          type: number
+          default: 365
+          minimum: 1
+          maximum: 3650
+          description: Validity in whole days for the reissued certificate (same bounds as
+            provisioning).
+    ProvisionIacaDto:
+      type: object
+      properties:
+        commonName:
+          type: string
+          description: Certificate subject/issuer common name. Defaults to `<authority>
+            <mDL|PID|EAA> IACA` per the selected profile.
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2 country code. Defaults to MDOC_ISSUER_COUNTRY.
+        authorityName:
+          type: string
+          description: Issuing authority name. Defaults to MDOC_ISSUER_AUTHORITY.
+        docType:
+          type: string
+          description: Default mdoc docType. Defaults to MDOC_DEFAULT_DOCTYPE.
+        validityDays:
+          type: number
+          default: 1825
+          minimum: 457
+          maximum: 3285
+          description: IACA validity in whole days, from one DSC lifetime (457) to 3285
+            (ISO 18013-5 / AAMVA cap of 9 years).
+        profile:
+          type: string
+          enum:
+            - mdl
+            - mdl-us
+            - mdl-eu
+            - eudi-pid
+            - eudi-eaa
+          description: "Certificate profile: `mdl` (ISO 18013-5 / AAMVA, default),
+            `mdl-eu`, `eudi-pid` (ETSI TS 119 412-6 PID Provider sign/seal
+            certificate) or `eudi-eaa`. Defaults to MDOC_ISSUER_PROFILE. EU
+            profiles require `organizationIdentifier` and `certificatePolicyOid`
+            (here or service-wide)."
+        organizationIdentifier:
+          type: string
+          description: EN 319 412-1 `organizationIdentifier` of this tenant (the legal
+            person), e.g. `VATDE-0123456789`. EU profiles only; defaults to
+            MDOC_ISSUER_ORGANIZATION_IDENTIFIER.
+        certificatePolicyOid:
+          type: string
+          description: Dotted-decimal `certificatePolicies` OID every DSC under this IACA
+            carries (EN 319 412-2 §4.3.3). EU profiles only; defaults to
+            MDOC_ISSUER_CERTIFICATE_POLICY_OID.
+          example: 1.3.6.1.4.1.99999.1.1
+    MdocIacaDto:
+      type: object
+      properties:
+        id:
+          type: string
+        fingerprint:
+          type: string
+          description: Hex SHA-256 thumbprint of the IACA certificate.
+        certificateBase64:
+          type: string
+          description: Base64 DER IACA certificate — the wallet trust anchor (in the
+            scheme trust list).
+        commonName:
+          type: string
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2 country code.
+        authorityName:
+          type: string
+          description: Issuing authority name.
+        docType:
+          type: string
+          description: Default mdoc docType this IACA is authoritative for.
+        profile:
+          type: string
+          description: Certificate profile the IACA was minted under (`mdl-us`, `mdl-eu`,
+            `eudi-pid`, `eudi-eaa`).
+        organizationIdentifier:
+          type: string
+          description: EN 319 412-1 organizationIdentifier in the EU DN (EU profiles).
+        certificatePolicyOid:
+          type: string
+          description: certificatePolicies OID carried by every DSC under this IACA (EU
+            profiles).
+        createdAt:
+          type: string
+        notAfter:
+          type: string
+        expiresInDays:
+          type: number
+          description: Whole days until the certificate expires (negative once expired).
+        expired:
+          type: boolean
+          description: True once the certificate is past its notAfter.
+      required:
+        - id
+        - fingerprint
+        - certificateBase64
+        - commonName
+        - country
+        - authorityName
+        - docType
+        - profile
+        - createdAt
+        - notAfter
+        - expiresInDays
+        - expired
+    MdocDscDto:
+      type: object
+      properties:
+        id:
+          type: string
+        fingerprint:
+          type: string
+          description: Hex SHA-256 thumbprint of the DSC certificate.
+        certificateBase64:
+          type: string
+          description: Base64 DER DSC certificate (the leaf placed in the MSO x5chain).
+        iacaId:
+          type: string
+          description: Id of the IACA that signed this DSC.
+        isCurrent:
+          type: boolean
+          description: True for the DSC the issuer currently signs MSOs with.
+        createdAt:
+          type: string
+        notAfter:
+          type: string
+        expiresInDays:
+          type: number
+          description: Whole days until the certificate expires (negative once expired).
+        expired:
+          type: boolean
+          description: True once the certificate is past its notAfter.
+      required:
+        - id
+        - fingerprint
+        - certificateBase64
+        - iacaId
+        - isCurrent
+        - createdAt
+        - notAfter
+        - expiresInDays
+        - expired
+    MdocIssuerDto:
+      type: object
+      properties:
+        iaca:
+          $ref: "#/components/schemas/MdocIacaDto"
+        dscs:
+          type: array
+          items:
+            $ref: "#/components/schemas/MdocDscDto"
+      required:
+        - iaca
+        - dscs
+    SchemeTrustListEntryDto:
+      type: object
+      properties:
+        id:
+          type: string
+          description: List id (path segment under /trust-list)
+          example: eaa-providers
+        loteType:
+          type: string
+          description: TS 119 602 LoTEType URI of the list
+        path:
+          type: string
+          description: Relative location of the signed list
+          example: /trust-list/eaa-providers
+        mimeType:
+          type: string
+          description: Media type of the signed list
+          example: application/jose
+      required:
+        - id
+        - loteType
+        - path
+        - mimeType
+    TrustListPointerDto:
+      type: object
+      properties:
+        location:
+          type: string
+          description: Absolute location of an external list (e.g. a Commission LoTE)
+        loteType:
+          type: string
+          description: LoTEType URI of the pointed list, when known
+        schemeOperatorName:
+          type: string
+          description: Scheme operator of the pointed list, when known
+        signerCertificates:
+          description: Base64 DER certificates the pointed list must be signed by (the
+            consumer pins these)
+          type: array
+          items:
+            type: string
+      required:
+        - location
+        - signerCertificates
+    SchemeTrustListIndexDto:
+      type: object
+      properties:
+        schemeOperator:
+          type: string
+          description: Scheme operator name (the entity vouching for the listed anchors)
+        lists:
+          description: The signed scheme lists served by this service
+          type: array
+          items:
+            $ref: "#/components/schemas/SchemeTrustListEntryDto"
+        pointers:
+          description: Discovery pointers to external lists this scheme recommends
+            consuming directly
+          type: array
+          items:
+            $ref: "#/components/schemas/TrustListPointerDto"
+      required:
+        - schemeOperator
+        - lists
+        - pointers
     ContributorBindingDto:
       type: object
       properties:

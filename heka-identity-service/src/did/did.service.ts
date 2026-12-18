@@ -14,7 +14,6 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common'
 import { ConfigType } from '@nestjs/config'
-import { Mutex } from 'async-mutex'
 
 import { Agent, AGENT_TOKEN, TenantAgent } from 'common/agent'
 import { AuthInfo, Role } from 'common/auth'
@@ -34,6 +33,7 @@ import { InjectLogger, Logger } from 'common/logger'
 import { DidMethod, MAIN_DID_METHOD } from 'common/types'
 import { WalletLockService } from 'common/wallet-lock'
 import { getDidControllerWalletId } from 'utils/auth'
+import { KeyedMutex } from 'utils/keyed-mutex'
 import { withTenantAgent } from 'utils/multi-tenancy'
 
 import AgentConfig from '../config/agent'
@@ -54,7 +54,7 @@ const DID_OPERATION_LOCK_TIMEOUT_SECONDS = 60
 @Injectable()
 export class DidService {
   // One lock per wallet, so main-DID creation for unrelated wallets doesn't wait in one queue
-  private readonly mainDidMutexes = new Map<string, Mutex>()
+  private readonly mainDidLocks = new KeyedMutex()
 
   public constructor(
     @Inject(AGENT_TOKEN)
@@ -165,7 +165,7 @@ export class DidService {
     // Within this instance the main-method DID check, creation and write are serialized per wallet, so concurrent
     // requests cannot both create one
     const didDocument =
-      method === MAIN_DID_METHOD ? await this.runExclusiveForWallet(authInfo.walletId, run) : await run()
+      method === MAIN_DID_METHOD ? await this.mainDidLocks.runExclusive(authInfo.walletId, run) : await run()
 
     const res = new DidDocumentDto(didDocument)
 
@@ -198,21 +198,6 @@ export class DidService {
     }
     if (isDidRecordDeactivated(didRecord)) {
       throw new UnprocessableEntityException(`DID is deactivated: ${did}`)
-    }
-  }
-
-  private async runExclusiveForWallet<T>(walletId: string, operation: () => Promise<T>): Promise<T> {
-    let mutex = this.mainDidMutexes.get(walletId)
-    if (!mutex) {
-      mutex = new Mutex()
-      this.mainDidMutexes.set(walletId, mutex)
-    }
-    try {
-      return await mutex.runExclusive(operation)
-    } finally {
-      if (!mutex.isLocked()) {
-        this.mainDidMutexes.delete(walletId)
-      }
     }
   }
 

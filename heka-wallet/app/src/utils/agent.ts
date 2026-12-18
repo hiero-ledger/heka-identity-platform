@@ -49,6 +49,7 @@ import { NativeAnoncreds } from '@hyperledger/anoncreds-react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Config } from 'react-native-config'
 
+import { agencyProviderURL } from '../config'
 import { OpenId4VcCredentialMetadata, setOpenId4VcCredentialMetadata } from '../credentials/metadata'
 import { IndyBesuConfig, IndyBesuDidResolver } from '../indy-besu'
 import { IndyBesuAnoncredsRegistry } from '../indy-besu/anoncreds'
@@ -56,6 +57,24 @@ import { CredoLogger } from '../logger'
 
 import { getDidKeyVerificationMethodId } from './did'
 import { TailsService } from './revocation/TailsService'
+import {
+  loadCachedTrustSources,
+  refreshTrustSources,
+  TrustSourceCacheLoadResult,
+  TrustSourceRefreshResult,
+  TrustVerifyAgent,
+} from './trust/loteTrustSource'
+import {
+  awaitTrustSourcesRefreshBeforeOffer,
+  bootstrapTrustAnchors,
+  TrustBootstrapResult,
+  TrustSourcesRefreshRun,
+} from './trust/trustBootstrap'
+import { composeTrustedCertificates } from './trust/trustComposition'
+import { loadTrustConfiguration } from './trust/trustConfiguration'
+import { createTrustSourceCache } from './trust/trustSourceCache'
+import { TrustSourceConfig } from './trust/trustSources'
+import { trustSubjectFor, X509VerificationContext } from './trust/trustSubject'
 
 const PUBLIC_DID_KEY = 'PUBLIC_DID'
 
@@ -73,9 +92,37 @@ const agentsWithMediatorSetupInProgress = new WeakSet<Agent>()
 const mediatorSetupAttemptsInProgress = new WeakMap<Agent, Promise<void>>()
 const publicInvitationCreationsInProgress = new WeakMap<Agent, Promise<string>>()
 
-export const TRUSTED_X509_CERTIFICATES = [
-  'MIIBwDCCAWWgAwIBAgIUSMdjaVc1KHI+3o6qJXhSC4sJh+cwCgYIKoZIzj0EAwIwNTEXMBUGA1UEAwwObURMIElzc3VlciBEZXYxDTALBgNVBAoMBEhla2ExCzAJBgNVBAYTAlVTMB4XDTI2MDMyNzIxNDA1NloXDTM2MDMyNDIxNDA1NlowNTEXMBUGA1UEAwwObURMIElzc3VlciBEZXYxDTALBgNVBAoMBEhla2ExCzAJBgNVBAYTAlVTMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1nIrm3O9VX8MdPrKWMhqqV0QMS4UtxKj6uUc8IdGE2fSsWyi7XQN3HoE1Ln9TDtOIHvSyW8Eyr98MlWGBBF/vqNTMFEwHQYDVR0OBBYEFNfkrHxd2nwtni96XrrYhaMgUFImMB8GA1UdIwQYMBaAFNfkrHxd2nwtni96XrrYhaMgUFImMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAP0V5EW7j6Pb+lJktzdWrtEqhI3mYs9Fd+qh0p2kNXJPAiEAqK+q7Wk+t5e2yzvO3b6t3P5nIEnoQt3cvDsaUZY1dT0=',
-] as const
+/**
+ * Parsed once at startup. `agencyProviderURL` replaces the raw setting so the default sources follow the agency the
+ * app uses, the default one included.
+ */
+const TRUST_CONFIGURATION = loadTrustConfiguration({ ...Config, AGENCY_PROVIDER_URL: agencyProviderURL }, (message) =>
+  new CredoLogger('Trust configuration').error(message)
+)
+
+/** Messages of the trust settings that failed to parse at startup (empty when all are valid). */
+export const TRUST_CONFIGURATION_ERRORS: readonly string[] = TRUST_CONFIGURATION.errors
+
+const STATIC_ANCHORS = TRUST_CONFIGURATION.staticAnchors
+
+/** Static mdoc issuer anchors (see `StaticAnchorEnv`); also Credo's global `trustedCertificates`. */
+export const TRUSTED_MDOC_ISSUER_CERTIFICATES: readonly string[] = STATIC_ANCHORS.mdocIssuers
+
+export const TRUST_SOURCES: TrustSourceConfig[] = TRUST_CONFIGURATION.sources
+
+const trustSourceCache = createTrustSourceCache(AsyncStorage)
+
+export type { X509VerificationContext }
+
+/**
+ * Per-verification trusted certificates (see `composeTrustedCertificates`); `undefined` for contexts a
+ * holder never verifies (attestations) → Credo's global set. Shared by the main and DC API agents.
+ */
+export const trustedCertificatesForVerification = (verification: X509VerificationContext): string[] | undefined => {
+  const subject = trustSubjectFor(verification)
+  if (!subject) return undefined
+  return composeTrustedCertificates(TRUST_SOURCES, subject, STATIC_ANCHORS)
+}
 
 const EXAMPLE_CREDENTIAL_VCT = 'ExampleCredential'
 const EXAMPLE_CREDENTIAL_METADATA: OpenId4VcCredentialMetadata = {
@@ -185,11 +232,69 @@ export async function createAgent({ walletSecret, indyLedgers, indyBesuConfig }:
         ],
       }),
       x509: new X509Module({
-        trustedCertificates: [...TRUSTED_X509_CERTIFICATES],
+        trustedCertificates: [...TRUSTED_MDOC_ISSUER_CERTIFICATES],
+        getTrustedCertificatesForVerification: (_agentContext, { verification }) =>
+          trustedCertificatesForVerification(verification),
       }),
       pushNotificationsFcm: new DidCommPushNotificationsFcmModule(),
     },
   })
+}
+
+// The latest refresh of this runtime, at start, daily or before an offer: one before an offer reuses a recent one.
+let latestTrustSourcesRefresh: TrustSourcesRefreshRun | undefined
+
+/** Call after the agent is initialized. The run is recorded, so a refresh before an offer can reuse it. */
+export async function refreshWalletTrustSources(agent: HekaWalletAgent): Promise<TrustSourceRefreshResult[]> {
+  // Credo's stricter KMS and X509 option types don't match `TrustVerifyAgent` structurally
+  const done = refreshTrustSources(agent as unknown as TrustVerifyAgent, TRUST_SOURCES, { cache: trustSourceCache })
+  latestTrustSourcesRefresh = { startedAt: Date.now(), done }
+  return done
+}
+
+/** See `awaitTrustSourcesRefreshBeforeOffer`; a timeout or a failure is only logged. */
+export async function refreshWalletTrustSourcesBeforeOffer(agent: HekaWalletAgent): Promise<void> {
+  const outcome = await awaitTrustSourcesRefreshBeforeOffer(latestTrustSourcesRefresh, () =>
+    refreshWalletTrustSources(agent)
+  )
+  if (outcome === 'timed-out' || outcome === 'failed') {
+    agent.config.logger.warn(`Trust sources not refreshed before the credential request (${outcome}); going on`)
+  }
+}
+
+/** How often the main runtime refreshes the trust sources while the app runs, after the refresh at start. */
+export const TRUST_SOURCES_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000
+
+let trustSourcesRefreshTimer: ReturnType<typeof setInterval> | undefined
+
+/**
+ * A list past its `NextUpdate` counts as absent, so a long-running app has to fetch the next issue. Each call
+ * replaces the previous timer, set for an earlier agent or for this one before a restart.
+ */
+export function scheduleWalletTrustSourcesRefresh(
+  agent: HekaWalletAgent,
+  onRefreshed: (results: TrustSourceRefreshResult[]) => void
+): void {
+  if (trustSourcesRefreshTimer !== undefined) clearInterval(trustSourcesRefreshTimer)
+  trustSourcesRefreshTimer = setInterval(() => {
+    if (!agent.isInitialized) return
+    void refreshWalletTrustSources(agent)
+      .then(onRefreshed)
+      .catch((error: unknown) => agent.config.logger.warn('Trust source refresh failed', { error }))
+  }, TRUST_SOURCES_REFRESH_INTERVAL_MS)
+}
+
+/**
+ * Load the cached trust lists into this runtime's anchor store; call after `initialize()`, before
+ * `refreshWalletTrustSources`.
+ */
+export async function loadWalletTrustCache(agent: HekaWalletAgent): Promise<TrustSourceCacheLoadResult[]> {
+  return loadCachedTrustSources(agent as unknown as TrustVerifyAgent, TRUST_SOURCES, trustSourceCache)
+}
+
+/** Cache-first trust bootstrap for the DC API runtime; see `trust/trustBootstrap.ts`. */
+export async function bootstrapWalletTrust(agent: HekaWalletAgent): Promise<TrustBootstrapResult> {
+  return bootstrapTrustAnchors(agent as unknown as TrustVerifyAgent, TRUST_SOURCES, { cache: trustSourceCache })
 }
 
 export async function createPublicDidOrGetExisting(agent: Agent): Promise<string> {

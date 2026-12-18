@@ -242,23 +242,24 @@ This section is the canonical reference for runtime configuration. Defaults matc
 
 The defaults of the following variables are development/test credentials that are publicly visible in this repository (`src/config/insecure-defaults.ts`). They are convenient for local exploration but **must be replaced in any real deployment**.
 
-| Variable                         | Checked when                                       |
-| -------------------------------- | -------------------------------------------------- |
-| `MIKRO_ORM_PASSWORD`             | Always                                             |
-| `WALLET_POSTGRES_PASSWORD`       | Always                                             |
-| `AGENT_WALLET_KEY`               | Always                                             |
-| `MDL_ISSUER_PRIVATE_KEY`         | Always (`mso_mdoc` issuance is enabled by default) |
-| `INDY_ENDORSER_SEED`             | `DID_METHODS` contains `indy`                      |
-| `INDY_BESU_ENDORSER_PRIVATE_KEY` | `DID_METHODS` contains `indybesu`                  |
-| `HEDERA_OPERATOR_KEY`            | `DID_METHODS` contains `hedera`                    |
-| `FILE_STORAGE_MINIO_SECRET_KEY`  | `FILE_STORAGE_TARGET` is `minio`                   |
+| Variable                         | Checked when                      |
+| -------------------------------- | --------------------------------- |
+| `MIKRO_ORM_PASSWORD`             | Always                            |
+| `WALLET_POSTGRES_PASSWORD`       | Always                            |
+| `AGENT_WALLET_KEY`               | Always                            |
+| `INDY_ENDORSER_SEED`             | `DID_METHODS` contains `indy`     |
+| `INDY_BESU_ENDORSER_PRIVATE_KEY` | `DID_METHODS` contains `indybesu` |
+| `HEDERA_OPERATOR_KEY`            | `DID_METHODS` contains `hedera`   |
+| `FILE_STORAGE_MINIO_SECRET_KEY`  | `FILE_STORAGE_TARGET` is `minio`  |
 
-At startup the service checks whether any of these is unset, empty, or still equal to its default (for `AGENT_WALLET_KEY`, also `<AGENT_LABEL>-wallet-key`). For `MDL_ISSUER_PRIVATE_KEY`, any JWK containing the default private key (`d`) counts as the default, regardless of formatting, member order or `kid`:
+At startup the service checks whether any of these is unset, empty, or still equal to its default (for `AGENT_WALLET_KEY`, also `<AGENT_LABEL>-wallet-key`):
 
 - when `NODE_ENV` is unset, empty, `development` or `test` (case-insensitive, surrounding whitespace ignored), a warning naming the affected variables is logged and the service starts (local development and tests);
 - with any other `NODE_ENV` value, including `production` in any casing, typos such as `prod`, or custom names such as `staging`, the service **refuses to start** and lists the variables that must be set.
 
 Real deployments should set `NODE_ENV=production` explicitly: an unset `NODE_ENV` is treated as local development and only produces the warning.
+
+The same check covers the organisation named in [X.509 request-signing certificates](#x509-request-signing-and-sd-jwt-vc-issuer-certificates), whose defaults are placeholders rather than credentials: `ACCESS_CERTIFICATE_ORGANIZATION_NAME`, `ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER`, `ACCESS_CERTIFICATE_COUNTRY`, `ACCESS_CERTIFICATE_CPS_URI`, and `ACCESS_CERTIFICATE_CONTACT_URI` unless an e-mail or phone contact is set.
 
 ### HTTP server (Express)
 
@@ -493,9 +494,9 @@ When enabled, every problem is reported at startup in one error: the three OAuth
 
 ### Ledger / DID methods
 
-| Variable      | Default           | Description                                                                                         |
-| ------------- | ----------------- | --------------------------------------------------------------------------------------------------- |
-| `DID_METHODS` | `indy,key,hedera` | Comma-separated list of enabled DID methods. Supported values: `key`, `indy`, `hedera`, `indybesu`. |
+| Variable      | Default               | Description                                                                                                |
+| ------------- | --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `DID_METHODS` | `indy,key,jwk,hedera` | Comma-separated list of enabled DID methods. Supported values: `key`, `jwk`, `indy`, `hedera`, `indybesu`. |
 
 **Hyperledger Indy** — when `indy` is enabled:
 
@@ -531,12 +532,115 @@ The DID key is a secp256k1 key in the tenant wallet; the DID's own key signs the
 
 ### mDoc issuance
 
-Required when issuing `mso_mdoc` credentials (mobile driving licences and similar):
+Each tenant provisions its own mdoc issuer PKI through `POST /mdoc-issuers`: a self-signed IACA (published on the scheme trust list) that signs short-lived Document Signer Certificates. The service-wide variables below are the defaults a tenant may override per request (`profile`, `organizationIdentifier`, `certificatePolicyOid`, `country`, `authorityName`, `docType`, `validityDays`). These values apply when the issuer is first provisioned, and `POST /prepare-wallet` provisions it with the service defaults. An issuer can't be replaced: once a tenant has one, a request that names another value is refused with 409.
 
-| Variable                 | Default      | Description                                                                                      |
-| ------------------------ | ------------ | ------------------------------------------------------------------------------------------------ |
-| `MDL_ISSUER_CERTIFICATE` | _(dev cert)_ | Base64-encoded X.509 certificate used as the mDL issuer's IACA. **Replace for non-trivial use.** |
-| `MDL_ISSUER_PRIVATE_KEY` | _(dev key)_  | JSON-encoded JWK private key matching the certificate. **Replace for non-trivial use.**          |
+An mdoc is valid for a year, never beyond the `notAfter` of the DSC that signs it. A DSC signs mdocs while it has at least a year left and is then replaced; it never outlives its IACA, and an IACA lives at least one DSC lifetime (457 days).
+
+| Variable                              | Default                 | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MDOC_ISSUER_COUNTRY`                 | `US`                    | ISO 3166-1 alpha-2 country of the IACA subject and of the trust-list entry.                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `MDOC_ISSUER_AUTHORITY`               | `Heka`                  | Issuing authority name (IACA subject `O`; also the default scheme-operator name of the trust lists).                                                                                                                                                                                                                                                                                                                                                                        |
+| `MDOC_DEFAULT_DOCTYPE`                | `org.iso.18013.5.1.mDL` | Default mdoc `docType` a tenant IACA is authoritative for.                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `MDOC_ISSUER_PROFILE`                 | `mdl`                   | IACA / DSC certificate profile: `mdl` (ISO 18013-5 / AAMVA, US), `mdl-eu` (mDL under the EU profile), `eudi-pid` (ETSI TS 119 412-6 PID Provider sign/seal certificate) or `eudi-eaa` (non-qualified EAA Provider certificate). EU profiles emit the EN 319 412-3 legal-person DN, `certificatePolicies`, an AIA `caIssuers` pointer to `GET /mdoc-issuers/certificates/{fingerprint}` and, for `eudi-pid`, the `id-etsi-qct-pid` QcType. An unknown name refuses to start. |
+| `MDOC_ISSUER_ORGANIZATION_IDENTIFIER` | _(unset)_               | EN 319 412-1 `organizationIdentifier` of the issuing legal person (e.g. `VATDE-0123456789`, `NTRDE-…`, `LEIXG-…`). **Required for EU profiles**; provisioning fails without it. In a multi-tenant deployment every tenant should pass its own value in the provisioning request.                                                                                                                                                                                            |
+| `MDOC_ISSUER_CERTIFICATE_POLICY_OID`  | _(unset)_               | The operator's certificate-policy OID carried in `certificatePolicies` of every EU DSC (EN 319 412-2 §4.3.3). **Required for EU profiles**; provisioning fails without it.                                                                                                                                                                                                                                                                                                  |
+
+The mdoc issuer certificates cannot be revoked, and neither can the mdocs they sign: see [Limits of X.509 signing and trust](#limits-of-x509-signing-and-trust).
+
+### X.509 request signing and SD-JWT VC issuer certificates
+
+Tenants provision X.509 request-signing identities through `POST /x509/signers` (OpenID4VP `x509_hash` / `x509_san_dns` client id schemes). Every signer certificate is issued by the service-wide root CA as an ETSI TS 119 411-8 access certificate (policy `NCP-l-eudiwrp`) that names the operator's organisation, configured below; for `x509_san_dns` it also carries the host of `AGENT_OID4VCI_ENDPOINT` as SAN dNSName, so after that host changes (a new tunnel, for example) the signer has to be rotated (`POST /x509/signers/:id/rotate`) before it can sign a request again. A wallet pins the signer's certificate or trusts the root CA (`GET /x509/signers/root-certificate`). Certificate validity requested through the API is bounded (1 day up to 10 years, and never beyond the root CA's own lifetime).
+
+For HAIP-style SD-JWT VC issuance (`issuerMode: "x5c"`) every OpenID4VCI issuer receives an issuer certificate under the same root CA, with its credential issuer identifier as SAN URI. This needs no configuration. A credential issuer identifier has one holder: when an issuer of another wallet already has a certificate for it, an `x5c` offer is refused with 409.
+
+The service creates its root CA with the first certificate it issues, which can be the trust list signer that the first request for a trust list creates. A lock keeps a second root from being created, but it covers one process only: with several instances of the service, let one instance create the root before starting the others, for example with one `GET /trust-list/wrpac-providers`.
+
+| Variable                                     | Default                                                     | Description                                                                                                                                                                     |
+| -------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACCESS_CERTIFICATE_ORGANIZATION_NAME`       | `Example Organization (placeholder)`                        | Legal name of the operator (`O`).                                                                                                                                               |
+| `ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER` | `NTRXX-PLACEHOLDER`                                         | The operator's `organizationIdentifier`: a semantic identifier per ETSI EN 319 412-1 clause 5.1.4, such as `VATDE-123456789`, `NTRDE-HRB12345` or `LEIXG-529900T8BM49AURSDO55`. |
+| `ACCESS_CERTIFICATE_COUNTRY`                 | `XX`                                                        | ISO 3166-1 alpha-2 country code of the operator (`C`), in upper case.                                                                                                           |
+| `ACCESS_CERTIFICATE_COMMON_NAME`             | the organisation name                                       | Trade or service name that users recognise (`CN`).                                                                                                                              |
+| `ACCESS_CERTIFICATE_CPS_URI`                 | `https://placeholder.invalid/cps`                           | URL of the certification practice statement the certificates refer to.                                                                                                          |
+| `ACCESS_CERTIFICATE_CONTACT_URI`             | `https://placeholder.invalid/support`, if no contact is set | Support website of the operator. One contact of the three is enough.                                                                                                            |
+| `ACCESS_CERTIFICATE_CONTACT_EMAIL`           | _(unset)_                                                   | Support e-mail address of the operator.                                                                                                                                         |
+| `ACCESS_CERTIFICATE_CONTACT_PHONE`           | _(unset)_                                                   | Support phone number in international form, digits only, such as `+4930000000`.                                                                                                 |
+
+The placeholders are for local development: the [startup check](#security-sensitive-variables) refuses them in production. A value of the wrong form stops the service at startup. For what these certificates cannot do, see [Limits of X.509 signing and trust](#limits-of-x509-signing-and-trust).
+
+### Trust lists and verifier trust anchors
+
+The service publishes **Heka scheme trust lists**, ETSI TS 119 602 lists of trusted entities (LoTEs), each a compact JAdES signature served as `application/jose` and signed (ES256, `x5c`) by a list signer certificate under the service root CA. The list signer certificate carries the trusted list signing extended key usage of ETSI TS 119 612 (`id-tsl-kp-tslSigning`, `0.4.0.2231.3.0`), which no other certificate of the service carries, and wallets that trust the root accept a list only from a signer with that key usage. `GET /trust-list/eaa-providers` carries every tenant's issuer certificates (mdoc IACAs and SD-JWT VC issuer certificates) and the certificates of `TRUST_LIST_PARTNER_CERTIFICATES`; `GET /trust-list/wrpac-providers` carries the service root CA, which issues the request-signing access certificates; `GET /trust-list` is their index, with the pointers of `TRUST_LIST_POINTERS`. These routes need no token. A list's `NextUpdate` is seven days after its issue; the service signs a new list when the content changes, and otherwise a day after the last one, so a list it serves has six days or more left. Nothing learned from an upstream (EU) list is ever republished.
+
+In its own relying-party role, the service verifies a credential that is signed under an X.509 certificate chain (an mdoc, an SD-JWT VC with `x5c`) against the issuers of the sources named in `VERIFIER_TRUST_SOURCES`, and against nothing else. A credential whose issuer chain leads to none of them is rejected. Credentials signed with a DID are not affected.
+
+| Source     | Trusted issuers                                                                                                                                                 | Trusted for                                                          |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `registry` | The tenants' own issuers: for an mdoc the IACA of each tenant, for every other credential the service root CA, which the tenants' issuer certificates chain to. | Every credential type.                                               |
+| `config`   | The certificates of `TRUST_LIST_PARTNER_CERTIFICATES`.                                                                                                          | Every credential type.                                               |
+| `lotl`     | The providers of qualified attestations on the national XML lists (ETSI TS 119 612) that the EU List of Trusted Lists points to.                                | Every credential type that is not a PID type.                        |
+| `lote`     | The PID providers and the public sector attestation (Pub-EAA) providers on the lists of `EU_LOTE_SOURCES` (ETSI TS 119 602).                                    | A PID provider: the PID types only. Any other provider: other types. |
+
+The credential type is an mdoc's doctype or an SD-JWT VC's `vct`. The types named in `EU_PID_CREDENTIAL_TYPES` are person identification data: for them, of all issuers on EU lists, only the PID providers count, and a PID provider is trusted for no other type.
+
+Which services of an EU list become issuers is fixed and cannot be configured:
+
+| List                           | Service type                                          | Used as                                             |
+| ------------------------------ | ----------------------------------------------------- | --------------------------------------------------- |
+| TS 119 602 list                | `http://uri.etsi.org/19602/SvcType/PID/Issuance`      | PID provider: issuer certificates                   |
+| TS 119 602 list                | `http://uri.etsi.org/19602/SvcType/PID/Revocation`    | PID provider: status list signer certificates       |
+| TS 119 602 list                | `http://uri.etsi.org/19602/SvcType/PubEAA/Issuance`   | Pub-EAA provider: issuer certificates               |
+| TS 119 602 list                | `http://uri.etsi.org/19602/SvcType/PubEAA/Revocation` | Pub-EAA provider: status list signer certificates   |
+| TS 119 602 list, `schema` only | `http://uri.etsi.org/TrstSvc/Svctype/EAA`             | Attestation provider: issuer certificates           |
+| TS 119 612 national list       | `http://uri.etsi.org/TrstSvc/Svctype/EAA/Q`           | Qualified attestation provider: issuer certificates |
+
+No other service becomes an issuer: not a qualified certificate authority (`CA/QC`), a time stamping service, a wallet provider, or a provider of access or registration certificates. A service counts only while it is active: in a TS 119 602 list it has no status, or `notified` or `granted`; in a national list its status is `granted`. The national lists name a qualified attestation provider only once a Member State has listed one; until then `lotl` contributes no issuer. When a list names revocation services for a provider, the status lists of that provider's credentials have to be signed under those certificates; otherwise under the issuer chain of the credential itself.
+
+The EU lists are loaded at startup and then every `VERIFIER_TRUST_REFRESH_SECONDS`, never inside a verification; only a verification that arrives before the first load has finished waits for it. When a source could load no list at all, for example because the network was not up yet, it is tried again after 15 minutes. Each list is fetched with a 15 s timeout and a size cap (20 MB per XML list, 5 MB per TS 119 602 list). National XML lists are read one at a time, as reading one takes 250 to 390 MB of memory for about a second. A list is accepted only if:
+
+- its signature verifies with the key of a pinned signer certificate. For the EU List of Trusted Lists these are `EU_LOTL_SIGNER_CERTIFICATES`, for a national list the signers that the List of Trusted Lists publishes for it, for a TS 119 602 list the `signerCertificates` of its own source;
+- that signer certificate is within its validity period;
+- the list is not past its `NextUpdate` (with 5 minutes of grace);
+- its sequence number is not below the one of the copy accepted before.
+
+A list that is not accepted keeps its last accepted copy, and the log names the list and the reason. No copy is used past its own `NextUpdate`: from then on the list contributes nothing until it loads again. When the List of Trusted Lists itself is not accepted, or the document at `EU_LOTL_URL` is another list, no national list is read in that run. A certificate in a list that cannot be parsed is left out and logged, and the rest of the list is used.
+
+What verifier trust cannot do is listed under [Limits of X.509 signing and trust](#limits-of-x509-signing-and-trust).
+
+| Variable                          | Default                                       | Description                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TRUST_LIST_SCHEME_OPERATOR`      | _(`MDOC_ISSUER_AUTHORITY`)_                   | Scheme-operator name stated in the published lists.                                                                                                                                                                                                                                                                                                                                             |
+| `TRUST_LIST_PARTNER_CERTIFICATES` | _(unset)_                                     | Operator-curated partner issuer anchors (PEM blocks, or comma/whitespace-separated base64 DER). Listed in `eaa-providers` and used by the `config` verifier source. A value that is not a certificate refuses to start, whichever sources are on.                                                                                                                                               |
+| `TRUST_LIST_POINTERS`             | _(unset)_                                     | JSON array `[{ "location", "signerCertificates": ["<base64 DER>"], "loteType"?, "schemeOperatorName"? }]` of external lists advertised in the `GET /trust-list` index (for example the Commission LoTEs with their OJEU-published signers). An invalid entry refuses to start.                                                                                                                  |
+| `VERIFIER_TRUST_SOURCES`          | `registry,config`                             | Comma-separated sources of the issuers the service trusts when **it** verifies credentials: `registry`, `config`, `lotl`, `lote` (see the table above). `lote` requires `EU_LOTE_SOURCES`; an unknown source refuses to start.                                                                                                                                                                  |
+| `VERIFIER_TRUST_REFRESH_SECONDS`  | `86400`                                       | Refresh interval of the `lotl` and `lote` sources, in seconds, at most `2147483` (about 24 days, the longest delay of a Node.js timer). A larger value refuses to start.                                                                                                                                                                                                                        |
+| `EU_LOTL_URL`                     | `https://ec.europa.eu/tools/lotl/eu-lotl.xml` | URL of the EU List of Trusted Lists (ETSI TS 119 612 XML).                                                                                                                                                                                                                                                                                                                                      |
+| `EU_LOTL_SIGNER_CERTIFICATES`     | _(unset — the set shipped in `@owf/eudi-tl`)_ | The signer certificates of the EU List of Trusted Lists (PEM blocks, or comma/whitespace-separated base64 DER). Unset, the certificates of the European Commission that the `@owf/eudi-tl` package ships are used; a value replaces that set. A value that is not a certificate refuses to start.                                                                                               |
+| `EU_LOTL_SCHEME_TERRITORIES`      | _(unset — all)_                               | Comma-separated Member-State codes whose national lists are read, e.g. `DE,FR`.                                                                                                                                                                                                                                                                                                                 |
+| `EU_LOTE_SOURCES`                 | _(unset)_                                     | JSON array of the TS 119 602 lists to read, required with `lote`. Each entry has `url`; `signerCertificates`, at least one certificate (PEM or base64 DER) that may sign this list and no other; optionally `validation`, `"profile"` (the default) or `"schema"`; and optionally `territories` (see below). An invalid entry, also an unknown property or a URL named twice, refuses to start. |
+| `EU_PID_CREDENTIAL_TYPES`         | `eu.europa.ec.eudi.pid.1,urn:eudi:pid:1`      | Comma-separated credential types (mdoc doctype or SD-JWT VC `vct`, matched exactly) that count as person identification data.                                                                                                                                                                                                                                                                   |
+
+An empty value counts as unset for these variables, and for those of [mDoc issuance](#mdoc-issuance) and [X.509 request signing](#x509-request-signing-and-sd-jwt-vc-issuer-certificates): a Compose file that passes a variable through empty leaves the default in place.
+
+A list of `EU_LOTE_SOURCES` is a compact JAdES signature signed with ES256, ES384, ES512, RS256, RS384, RS512, PS256, PS384 or PS512. Its header names the signer certificate by `x5c`, or by `x5t#S256` or `x5t#o` when it has no `x5c`; the key always comes from the pinned copy of that certificate. The `validation` level says what the list has to be:
+
+- `profile`: an EU PID Providers List or an EU Pub-EAA Providers List as ETSI TS 119 602 profiles them, with the deviations of the lists in use that do not change who is trusted. `territories` names the `SchemeTerritory` values such a list may declare, for example `["DE"]` for a national list; without it the list has to declare `EU`.
+- `schema`: any well-formed TS 119 602 list. Use it for a list that claims no EU profile, such as the scheme list of another Heka deployment, or that does not meet its profile. Only the service types of the table above count, whatever else the list carries.
+
+```bash
+EU_LOTE_SOURCES='[{"url":"https://lists.example.eu/pid-providers.json","signerCertificates":["MIIB..."]},{"url":"https://lists.example.de/pid-provider.jwt","signerCertificates":["MIIC..."],"validation":"schema"}]'
+```
+
+#### Limits of X.509 signing and trust
+
+These limits apply to the request signers, the mdoc and SD-JWT VC issuer certificates, Heka's trust lists and verifier trust:
+
+- **Trust is deployment-wide.** An issuer that a source trusts is trusted in the verifications of every tenant. There is no admission of issuers per tenant or per scheme.
+- **Issuer chains signed with RSA keys cannot be verified.** The key management of the agents (Askar) verifies no RSA signature, so a credential whose issuer certificate chain has an RSA-signed certificate is rejected, also when its issuer is on a list. The lists themselves may be signed with RSA keys.
+- **Certificates the service issued cannot be revoked.** There is no CRL or OCSP, so a request signer or issuer certificate ends when it expires, is replaced by rotation, or leaves the trust lists.
+- **mdocs cannot be revoked.** An mdoc has no status entry: it stays valid until it expires.
+- **Access certificates name the operator, not the tenant.** Every request-signing certificate names the organisation of the deployment (`ACCESS_CERTIFICATE_*`), whichever tenant uses it. There are no registration certificates.
+- **EU formats, not EU recognition.** The certificates and lists follow the EU formats, but a deployment is not a notified or registered party of the EU scheme, so EU wallets and verifiers do not trust it on that ground.
 
 ### Logging
 

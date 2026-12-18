@@ -1,0 +1,186 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+  Param,
+  Post,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common'
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
+} from '@nestjs/swagger'
+
+import { ReqTenantAgent, TenantAgent, TenantAgentInterceptor } from 'common/agent'
+import { JwtAuthGuard, Role } from 'common/auth'
+import { AnyRole, RoleGuard, Roles } from 'common/authz'
+import { InjectLogger, Logger } from 'common/logger'
+
+import {
+  ProvisionX509SignerDto,
+  RotateX509SignerDto,
+  X509RootCertificateDto,
+  X509SignerDto,
+} from './dto/x509-signer.dto'
+import { X509SignerService } from './x509-signer.service'
+
+@ApiTags('X.509 Signers')
+@ApiBearerAuth()
+@Controller('x509/signers')
+@UseGuards(JwtAuthGuard, RoleGuard)
+@UseInterceptors(TenantAgentInterceptor)
+export class X509SignerController {
+  public constructor(
+    private readonly x509SignerService: X509SignerService,
+    @InjectLogger(X509SignerController)
+    private readonly logger: Logger,
+  ) {
+    this.logger.child('constructor').trace('<>')
+  }
+
+  @ApiOperation({ summary: 'Provision an X.509 signer' })
+  @ApiOkResponse({ description: 'Signer', type: X509SignerDto })
+  @ApiBadRequestResponse({ description: 'Bad Request' })
+  @ApiUnauthorizedResponse({ description: 'Unauthorized' })
+  @ApiUnprocessableEntityResponse({ description: 'Unprocessable Entity' })
+  @Post()
+  @HttpCode(HttpStatus.OK)
+  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Verifier)
+  public async provision(
+    @ReqTenantAgent() tenantAgent: TenantAgent,
+    @Body() req: ProvisionX509SignerDto,
+  ): Promise<X509SignerDto> {
+    const logger = this.logger.child('provision', { req })
+    logger.trace('>')
+
+    const identity = await this.x509SignerService.provision(tenantAgent, req)
+
+    logger.trace('<')
+    return X509SignerDto.fromSigner(identity)
+  }
+
+  @ApiOperation({ summary: 'List X.509 signers' })
+  @ApiOkResponse({ description: 'Signers', isArray: true, type: X509SignerDto })
+  @ApiUnauthorizedResponse({ description: 'Unauthorized' })
+  @Get()
+  @AnyRole()
+  public async list(@ReqTenantAgent() tenantAgent: TenantAgent): Promise<X509SignerDto[]> {
+    const logger = this.logger.child('list')
+    logger.trace('>')
+
+    const identities = await this.x509SignerService.list(tenantAgent)
+
+    logger.trace('<')
+    return identities.map((identity) => X509SignerDto.fromSigner(identity))
+  }
+
+  @ApiOperation({ summary: 'Get the service X.509 root CA certificate (the trust anchor of every signer)' })
+  @ApiOkResponse({ description: 'Root CA certificate', type: X509RootCertificateDto })
+  @ApiNotFoundResponse({ description: 'No root CA provisioned yet' })
+  @ApiUnauthorizedResponse({ description: 'Unauthorized' })
+  @Get('root-certificate')
+  @AnyRole()
+  public async getRootCertificate(): Promise<X509RootCertificateDto> {
+    const logger = this.logger.child('getRootCertificate')
+    logger.trace('>')
+
+    const root = await this.x509SignerService.getServiceRootCertificate()
+    if (!root) {
+      throw new NotFoundException('No service root CA has been provisioned yet')
+    }
+
+    logger.trace('<')
+    return root
+  }
+
+  // Declared after the literal `root-certificate` route so it wins over `:id`.
+
+  @ApiOperation({ summary: 'Get an X.509 signer' })
+  @ApiParam({ name: 'id', description: 'Signer id' })
+  @ApiOkResponse({ description: 'Signer', type: X509SignerDto })
+  @ApiNotFoundResponse({ description: 'Not Found' })
+  @ApiUnauthorizedResponse({ description: 'Unauthorized' })
+  @Get(':id')
+  @AnyRole()
+  public async get(@ReqTenantAgent() tenantAgent: TenantAgent, @Param('id') id: string): Promise<X509SignerDto> {
+    const logger = this.logger.child('get', { id })
+    logger.trace('>')
+
+    const identity = await this.x509SignerService.get(tenantAgent, id)
+
+    logger.trace('<')
+    return X509SignerDto.fromSigner(identity)
+  }
+
+  @ApiOperation({ summary: 'Set an X.509 signer as the default for its clientIdPrefix' })
+  @ApiParam({ name: 'id', description: 'Signer id' })
+  @ApiOkResponse({ description: 'Updated signer', type: X509SignerDto })
+  @ApiNotFoundResponse({ description: 'Not Found' })
+  @ApiUnauthorizedResponse({ description: 'Unauthorized' })
+  @Post(':id/default')
+  @HttpCode(HttpStatus.OK)
+  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Verifier)
+  public async setDefault(@ReqTenantAgent() tenantAgent: TenantAgent, @Param('id') id: string): Promise<X509SignerDto> {
+    const logger = this.logger.child('setDefault', { id })
+    logger.trace('>')
+
+    const identity = await this.x509SignerService.setDefault(tenantAgent, id)
+
+    logger.trace('<')
+    return X509SignerDto.fromSigner(identity)
+  }
+
+  @ApiOperation({ summary: 'Rotate an X.509 signer (reissue key + certificate)' })
+  @ApiParam({ name: 'id', description: 'Signer id to rotate' })
+  @ApiOkResponse({ description: 'The new signer', type: X509SignerDto })
+  @ApiBadRequestResponse({ description: 'Bad Request' })
+  @ApiNotFoundResponse({ description: 'Not Found' })
+  @ApiUnauthorizedResponse({ description: 'Unauthorized' })
+  @ApiUnprocessableEntityResponse({ description: 'Unprocessable Entity' })
+  @Post(':id/rotate')
+  @HttpCode(HttpStatus.OK)
+  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Verifier)
+  public async rotate(
+    @ReqTenantAgent() tenantAgent: TenantAgent,
+    @Param('id') id: string,
+    @Body() req: RotateX509SignerDto,
+  ): Promise<X509SignerDto> {
+    const logger = this.logger.child('rotate', { id, req })
+    logger.trace('>')
+
+    const identity = await this.x509SignerService.rotate(tenantAgent, id, req)
+
+    logger.trace('<')
+    return X509SignerDto.fromSigner(identity)
+  }
+
+  @ApiOperation({ summary: 'Delete an X.509 signer' })
+  @ApiParam({ name: 'id', description: 'Signer id' })
+  @ApiNoContentResponse({ description: 'Deleted' })
+  @ApiNotFoundResponse({ description: 'Not Found' })
+  @ApiUnauthorizedResponse({ description: 'Unauthorized' })
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Roles(Role.Admin, Role.OrgAdmin, Role.OrgManager, Role.Verifier)
+  public async delete(@ReqTenantAgent() tenantAgent: TenantAgent, @Param('id') id: string): Promise<void> {
+    const logger = this.logger.child('delete', { id })
+    logger.trace('>')
+
+    await this.x509SignerService.delete(tenantAgent, id)
+
+    logger.trace('<')
+  }
+}

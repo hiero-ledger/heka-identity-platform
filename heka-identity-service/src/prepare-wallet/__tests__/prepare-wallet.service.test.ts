@@ -8,6 +8,7 @@ import { Schema, Wallet } from 'common/entities'
 import { Logger } from 'common/logger'
 import { WalletLockService } from 'common/wallet-lock'
 import { DidService } from 'did/did.service'
+import { MdocIssuerCaService } from 'mdoc-issuer-ca'
 import { OpenId4VcIssuerService } from 'openid4vc/issuer/issuer.service'
 import { OpenId4VcVerifierService } from 'openid4vc/verifier/verifier.service'
 import { SchemaV2Service } from 'schema-v2/schema-v2.service'
@@ -24,6 +25,7 @@ describe('PrepareWalletService', () => {
   let verifierService: OpenId4VcVerifierService
   let schemaV2Service: SchemaV2Service
   let userService: UserService
+  let mdocIssuerCaService: MdocIssuerCaService
   let walletLockService: WalletLockService
   let tenantAgent: TenantAgent
   let em: EntityManager
@@ -47,6 +49,7 @@ describe('PrepareWalletService', () => {
       verifierService,
       schemaV2Service,
       userService,
+      mdocIssuerCaService,
       walletLockService,
       { lockTimeout: 300 },
     )
@@ -60,6 +63,7 @@ describe('PrepareWalletService', () => {
     verifierService = createMock<OpenId4VcVerifierService>({ find: vi.fn().mockResolvedValue([]) })
     schemaV2Service = createMock<SchemaV2Service>()
     userService = createMock<UserService>()
+    mdocIssuerCaService = createMock<MdocIssuerCaService>()
     walletLockService = createMock<WalletLockService>({
       runExclusive: vi.fn((_walletId: string, _timeout: number, operation: () => Promise<unknown>) => operation()),
     })
@@ -295,6 +299,22 @@ describe('PrepareWalletService', () => {
       expect(result.dids[1]).toEqual({ method: 'indy', status: PreparedDidStatus.Failed, error: 'Indy failure' })
       // Only 1 issuer/verifier created (for the key method; indy failed)
       expect(issuerService.createIssuer).toHaveBeenCalledTimes(1)
+    })
+
+    test('logs why the mdoc issuer could not be provisioned and still prepares the wallet', async () => {
+      const childLogger = createMock<Logger>()
+      vi.mocked(logger.child).mockReturnValue(childLogger)
+      vi.mocked(didService.getMethods).mockReturnValue({ methods: ['key'], capabilities: {} })
+      vi.mocked(didService.create).mockResolvedValueOnce({ id: 'did:key:z1' } as any)
+      vi.mocked(mdocIssuerCaService.ensureIssuer).mockRejectedValue(new Error('IACA key creation failed'))
+
+      const result = await prepare()
+
+      expect(mdocIssuerCaService.ensureIssuer).toHaveBeenCalledWith(tenantAgent.context)
+      expect(result.did).toBe('did:key:z1')
+      expect(childLogger.error).toHaveBeenCalledWith(
+        'Failed to provision the mdoc issuer (IACA/DSC) during prepare-wallet: IACA key creation failed',
+      )
     })
   })
 

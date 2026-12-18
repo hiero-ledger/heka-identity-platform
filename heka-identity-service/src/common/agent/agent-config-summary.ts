@@ -8,7 +8,7 @@ import AgentConfig from 'config/agent'
  * This is an allow-list: a field reaches the log only when it is added here and in {@link summarizeAgentConfig}.
  * Never add seeds, private keys, the Askar store key (`AGENT_WALLET_KEY`) or database credentials. Also leave out the
  * Askar store id and `AGENT_LABEL`: without `AGENT_WALLET_KEY` the store key is derived from the label
- * (`${label}-wallet-key`), so either one reveals it.
+ * (`${label}-wallet-key`), so either one reveals it. Certificates are counted, never listed.
  */
 export interface AgentConfigSummary {
   httpPort: number
@@ -24,8 +24,17 @@ export interface AgentConfigSummary {
   indyBesu: { chainId: number; network: string; nodeAddress: string }
   hedera: { network: string; operatorId: string }
   askarStore: { databaseType?: string; host?: string }
-  mdlIssuer: { certificateConfigured: boolean; keyId?: string }
   credentialsConfiguration: Record<string, { credentials: string[]; networks: string[] }>
+  mdocIssuer: { profile: string; country: string; defaultDocType: string }
+  accessCertificate: { organizationName: string; organizationIdentifier: string; country: string }
+  trustLists: { schemeOperator: string; partnerCertificates: number; pointers: number }
+  verifierTrust: {
+    sources: string[]
+    refreshSeconds: number
+    euLotlUrl: string
+    euLoteUrls: string[]
+    euPidCredentialTypes: string[]
+  }
 }
 
 /** Builds the startup log summary field by field; the config is never spread into it. */
@@ -64,16 +73,34 @@ export function summarizeAgentConfig(config: ConfigType<typeof AgentConfig>): Ag
       databaseType: database?.type,
       host: database?.type === 'postgres' ? database.config.host : undefined,
     },
-    mdlIssuer: {
-      certificateConfigured: Boolean(config.mdlIssuerCertificate),
-      keyId: config.mdlIssuerPrivateKeyJwk?.kid,
-    },
     credentialsConfiguration: Object.fromEntries(
       Object.entries(config.credentialsConfiguration).map(([protocol, { credentials, networks }]) => [
         protocol,
         { credentials, networks },
       ]),
     ),
+    mdocIssuer: {
+      profile: config.mdocIssuerProfile,
+      country: config.mdocIssuerCountry,
+      defaultDocType: config.mdocDefaultDocType,
+    },
+    accessCertificate: {
+      organizationName: config.accessCertificate.subject.organizationName,
+      organizationIdentifier: config.accessCertificate.subject.organizationIdentifier,
+      country: config.accessCertificate.subject.countryName,
+    },
+    trustLists: {
+      schemeOperator: config.trustListSchemeOperator,
+      partnerCertificates: config.trustListPartnerCertificates.length,
+      pointers: config.trustListPointers.length,
+    },
+    verifierTrust: {
+      sources: config.verifierTrustSources,
+      refreshSeconds: config.verifierTrustRefreshSeconds,
+      euLotlUrl: config.euLotlUrl,
+      euLoteUrls: config.euLoteSources.map(({ url }) => url),
+      euPidCredentialTypes: config.euPidCredentialTypes,
+    },
   }
 }
 

@@ -1,6 +1,7 @@
 import type { AskarModuleConfigStoreOptions } from '@credo-ts/askar'
 import type { InitConfig } from '@credo-ts/core'
 
+import { X509Certificate } from 'node:crypto'
 import { resolve } from 'path'
 
 import { DidCommModuleConfigOptions } from '@credo-ts/didcomm'
@@ -8,14 +9,243 @@ import { IndyVdrPoolConfig } from '@credo-ts/indy-vdr'
 import { OpenId4VciCredentialFormatProfile } from '@credo-ts/openid4vc'
 import { HederaNetwork } from '@hiero-did-sdk/client'
 import { registerAs } from '@nestjs/config'
+import { parseSemanticIdentifier } from '@owf/eudi-access-certificate'
 import { SigningKey } from 'ethers'
 import express from 'express'
 
 import { AriesCredentialFormat, ProtocolType } from 'common/types'
+import { isProfileName, PROFILE_NAMES } from 'mdoc-issuer-ca/certificate-profiles'
+import {
+  normalizeBase64Certificate,
+  parseConfiguredAnchors,
+  parseSignerCertificates,
+} from 'x509-trust/certificate-list'
 
 import { CredentialsConfiguration } from './credential-configuration'
 import { FileSystemConfig } from './file-storage'
 import { INSECURE_DEFAULTS, normalizeHexPrivateKey, parseDidMethods, walletKeyFromLabel } from './insecure-defaults'
+
+/** A discovery pointer to an external trust list, served verbatim in the `/trust-list` index. */
+export interface TrustListPointer {
+  location: string
+  signerCertificates: string[]
+  loteType?: string
+  schemeOperatorName?: string
+}
+
+function parseTrustListPointers(raw: string): TrustListPointer[] {
+  if (!raw.trim()) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error('TRUST_LIST_POINTERS must be a JSON array')
+  }
+  if (!Array.isArray(parsed)) throw new Error('TRUST_LIST_POINTERS must be a JSON array')
+  return parsed.map((entry, index) => {
+    const pointer = entry as Partial<TrustListPointer>
+    const validLocation = typeof pointer.location === 'string' && /^https?:\/\//.test(pointer.location)
+    const validSigners =
+      Array.isArray(pointer.signerCertificates) &&
+      pointer.signerCertificates.length > 0 &&
+      pointer.signerCertificates.every((certificate) => typeof certificate === 'string' && certificate.trim() !== '')
+    if (!validLocation || !validSigners) {
+      throw new Error(
+        `TRUST_LIST_POINTERS[${index}] must have an http(s) location and a non-empty signerCertificates array`,
+      )
+    }
+    return {
+      location: pointer.location as string,
+      signerCertificates: (pointer.signerCertificates as string[]).map((certificate) => certificate.trim()),
+      ...(typeof pointer.loteType === 'string' ? { loteType: pointer.loteType } : {}),
+      ...(typeof pointer.schemeOperatorName === 'string' ? { schemeOperatorName: pointer.schemeOperatorName } : {}),
+    }
+  })
+}
+
+/** One ETSI TS 119 602 list the verifier reads issuer anchors from. */
+export interface EuLoteSource {
+  url: string
+  /** The certificates the list's signature is pinned to, as base64 DER. They count for this list only. */
+  signerCertificates: string[]
+  /**
+   * `profile`: the list has to be an EU PID Providers List or an EU Pub-EAA Providers List. `schema`: it only has to
+   * be a well-formed list, for one that claims no EU profile (Heka's own) or misses it (the German PID list).
+   */
+  validation: 'profile' | 'schema'
+  /** The `SchemeTerritory` values a `profile` list may declare. Unset, the profiles ask for `EU`. */
+  territories?: string[]
+}
+
+const EU_LOTE_SOURCE_KEYS = ['url', 'signerCertificates', 'validation', 'territories']
+
+/** The longest delay of a Node.js timer, 2^31 - 1 ms, in whole seconds. */
+const MAX_TIMER_SECONDS = 2_147_483
+
+/**
+ * A list signer certificate of the configuration (a PEM block or base64 DER) as base64 DER. A value that isn't a
+ * certificate fails here, at startup: it could never verify a list. Node's parser reads it, not Credo's, which
+ * refuses a certificate whose key the agents can't use, and a list signer may have such a key (RSASSA-PSS).
+ */
+function parseListSignerCertificate(value: string, name: string): string {
+  try {
+    return new X509Certificate(Buffer.from(normalizeBase64Certificate(value), 'base64')).raw.toString('base64')
+  } catch {
+    throw new Error(`${name} holds a value that is not an X.509 certificate (PEM or base64 DER)`)
+  }
+}
+
+/**
+ * The partner issuer anchors as base64 DER. They are issuer anchors of the agents, so Credo's parser reads them, and
+ * they are read here whichever sources are on: the scheme list publishes them too.
+ */
+function parsePartnerCertificates(raw: string): string[] {
+  try {
+    return parseConfiguredAnchors(raw).map((certificate) => certificate.toString('base64'))
+  } catch {
+    throw new Error(
+      'TRUST_LIST_PARTNER_CERTIFICATES holds a value that is not an X.509 certificate (PEM or base64 DER)',
+    )
+  }
+}
+
+function parseEuLoteSources(raw: string): EuLoteSource[] {
+  if (!raw.trim()) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error('EU_LOTE_SOURCES must be a JSON array')
+  }
+  if (!Array.isArray(parsed)) throw new Error('EU_LOTE_SOURCES must be a JSON array')
+
+  const sources = parsed.map((entry: unknown, index): EuLoteSource => {
+    const name = `EU_LOTE_SOURCES[${index}]`
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      throw new Error(`${name} must be an object`)
+    }
+    const unknownKeys = Object.keys(entry).filter((key) => !EU_LOTE_SOURCE_KEYS.includes(key))
+    if (unknownKeys.length > 0) {
+      throw new Error(
+        `${name} has unknown properties: ${unknownKeys.join(', ')} (allowed: ${EU_LOTE_SOURCE_KEYS.join(', ')})`,
+      )
+    }
+    const { url, signerCertificates, validation = 'profile', territories } = entry as Record<string, unknown>
+
+    if (typeof url !== 'string' || !isHttpUrl(url)) throw new Error(`${name}.url must be an http(s) URL`)
+    if (
+      !Array.isArray(signerCertificates) ||
+      signerCertificates.length === 0 ||
+      !signerCertificates.every((certificate) => typeof certificate === 'string' && certificate.trim() !== '')
+    ) {
+      throw new Error(`${name}.signerCertificates must be a non-empty array of certificates (PEM or base64 DER)`)
+    }
+    if (validation !== 'profile' && validation !== 'schema') {
+      throw new Error(`${name}.validation must be "profile" or "schema"`)
+    }
+    if (territories !== undefined) {
+      if (
+        !Array.isArray(territories) ||
+        territories.length === 0 ||
+        !territories.every((territory) => typeof territory === 'string' && /^[A-Z]{2}$/.test(territory))
+      ) {
+        throw new Error(`${name}.territories must be a non-empty array of two-letter codes in upper case`)
+      }
+      // A schema-only list is not checked against a territory, so the value would promise a check that isn't made
+      if (validation === 'schema') throw new Error(`${name}.territories applies to "profile" validation only`)
+    }
+
+    return {
+      url,
+      signerCertificates: (signerCertificates as string[]).map((certificate) =>
+        parseListSignerCertificate(certificate, `${name}.signerCertificates`),
+      ),
+      validation,
+      ...(territories ? { territories: territories as string[] } : {}),
+    }
+  })
+
+  // The accepted copy of a list is kept by its location
+  const duplicate = sources.find((source, index) => sources.findIndex(({ url }) => url === source.url) !== index)
+  if (duplicate) throw new Error(`EU_LOTE_SOURCES names ${duplicate.url} more than once`)
+  return sources
+}
+
+function splitCommaList(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+}
+
+/**
+ * The operator's organisation as X.509 request-signing certificates name it (ETSI TS 119 411-8 access
+ * certificates), with its certification practice statement and contact, in the shape `createAccessCertificate` takes.
+ */
+export interface AccessCertificateIdentity {
+  subject: { commonName: string; organizationName: string; organizationIdentifier: string; countryName: string }
+  cpsUri: string
+  contact: { uris: string[]; emails: string[]; phoneNumbers: string[] }
+}
+
+const isHttpUrl = (value: string): boolean => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol)
+
+/**
+ * Every value is checked here, so that a bad one fails at startup and not when a tenant provisions a signer.
+ * Unset values fall back to placeholders, which `assertSecureConfiguration` refuses in production.
+ */
+function parseAccessCertificateIdentity(env: NodeJS.ProcessEnv): AccessCertificateIdentity {
+  const organizationName =
+    env.ACCESS_CERTIFICATE_ORGANIZATION_NAME || INSECURE_DEFAULTS.ACCESS_CERTIFICATE_ORGANIZATION_NAME
+  const organizationIdentifier =
+    env.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER || INSECURE_DEFAULTS.ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER
+  const countryName = env.ACCESS_CERTIFICATE_COUNTRY || INSECURE_DEFAULTS.ACCESS_CERTIFICATE_COUNTRY
+  const cpsUri = env.ACCESS_CERTIFICATE_CPS_URI || INSECURE_DEFAULTS.ACCESS_CERTIFICATE_CPS_URI
+  const contactEmail = env.ACCESS_CERTIFICATE_CONTACT_EMAIL || undefined
+  const contactPhone = env.ACCESS_CERTIFICATE_CONTACT_PHONE || undefined
+  // The profile asks for one contact of any kind, so the placeholder stands in only when none is set
+  const contactUri =
+    env.ACCESS_CERTIFICATE_CONTACT_URI ||
+    (contactEmail || contactPhone ? undefined : INSECURE_DEFAULTS.ACCESS_CERTIFICATE_CONTACT_URI)
+
+  const problems: string[] = []
+  const identifier = parseSemanticIdentifier(organizationIdentifier)
+  if (!identifier || identifier.countryCode === 'GR') {
+    problems.push(
+      'ACCESS_CERTIFICATE_ORGANIZATION_IDENTIFIER must be a semantic identifier of ETSI EN 319 412-1 clause 5.1.4, ' +
+        'such as VATDE-123456789, NTRDE-HRB12345 or LEIXG-529900T8BM49AURSDO55 (Greece is written EL)',
+    )
+  }
+  if (!/^[A-Z]{2}$/.test(countryName)) {
+    problems.push('ACCESS_CERTIFICATE_COUNTRY must be an ISO 3166-1 alpha-2 country code in upper case')
+  }
+  if (!isHttpUrl(cpsUri)) problems.push('ACCESS_CERTIFICATE_CPS_URI must be an http(s) URL')
+  if (contactUri && !isHttpUrl(contactUri)) problems.push('ACCESS_CERTIFICATE_CONTACT_URI must be an http(s) URL')
+  if (contactEmail && !/^[^\s@]+@[^\s@]+$/.test(contactEmail)) {
+    problems.push('ACCESS_CERTIFICATE_CONTACT_EMAIL must be an e-mail address')
+  }
+  if (contactPhone && !/^\+[0-9]{4,15}$/.test(contactPhone)) {
+    problems.push('ACCESS_CERTIFICATE_CONTACT_PHONE must be an international number in digits, such as +4930000000')
+  }
+  if (problems.length > 0) {
+    throw new Error(`The access certificate configuration is invalid:\n - ${problems.join('\n - ')}`)
+  }
+
+  return {
+    subject: {
+      commonName: env.ACCESS_CERTIFICATE_COMMON_NAME || organizationName,
+      organizationName,
+      organizationIdentifier,
+      countryName,
+    },
+    cpsUri,
+    contact: {
+      uris: contactUri ? [contactUri] : [],
+      emails: contactEmail ? [contactEmail] : [],
+      phoneNumbers: contactPhone ? [contactPhone] : [],
+    },
+  }
+}
 
 export default registerAs('agent', () => {
   const label = process.env.AGENT_LABEL ?? 'Heka'
@@ -78,6 +308,71 @@ export default registerAs('agent', () => {
   // FIXME: Add `indybesu` DID method once we get public network deployed
   const didMethods = parseDidMethods(process.env)
 
+  // For the mdoc, trust list and verifier trust variables an empty value counts as unset: the compose files pass each
+  // of them through, empty when nobody sets it
+  const mdocIssuerCountry = process.env.MDOC_ISSUER_COUNTRY || 'US'
+  const mdocIssuerAuthority = process.env.MDOC_ISSUER_AUTHORITY || 'Heka'
+  const mdocDefaultDocType = process.env.MDOC_DEFAULT_DOCTYPE || 'org.iso.18013.5.1.mDL'
+
+  // An EU profile also needs the organization identifier and the certificate-policy OID below
+  const mdocIssuerProfile = process.env.MDOC_ISSUER_PROFILE || 'mdl'
+  if (!isProfileName(mdocIssuerProfile)) {
+    throw new Error(
+      `MDOC_ISSUER_PROFILE has an unknown value '${mdocIssuerProfile}' (allowed: ${PROFILE_NAMES.join(', ')})`,
+    )
+  }
+  const mdocIssuerOrganizationIdentifier = process.env.MDOC_ISSUER_ORGANIZATION_IDENTIFIER ?? ''
+  const mdocIssuerCertificatePolicyOid = process.env.MDOC_ISSUER_CERTIFICATE_POLICY_OID ?? ''
+
+  const trustListSchemeOperator = process.env.TRUST_LIST_SCHEME_OPERATOR || mdocIssuerAuthority
+  const trustListPartnerCertificates = parsePartnerCertificates(process.env.TRUST_LIST_PARTNER_CERTIFICATES ?? '')
+  const trustListPointers = parseTrustListPointers(process.env.TRUST_LIST_POINTERS ?? '')
+
+  const euLotlUrl = process.env.EU_LOTL_URL || 'https://ec.europa.eu/tools/lotl/eu-lotl.xml'
+  if (!isHttpUrl(euLotlUrl)) throw new Error('EU_LOTL_URL must be an http(s) URL')
+  const euLotlSignerCertificates = parseSignerCertificates(process.env.EU_LOTL_SIGNER_CERTIFICATES ?? '').map(
+    (certificate) => parseListSignerCertificate(certificate, 'EU_LOTL_SIGNER_CERTIFICATES'),
+  )
+  const euLotlSchemeTerritories = splitCommaList(process.env.EU_LOTL_SCHEME_TERRITORIES ?? '')
+
+  const euLoteSources = parseEuLoteSources(process.env.EU_LOTE_SOURCES ?? '')
+
+  // The credential types (mdoc doctype or SD-JWT VC vct, exact match) that count as person identification data: an
+  // EU PID provider is trusted for these types and for no other, and no other EU provider is trusted for them.
+  const euPidCredentialTypes = splitCommaList(
+    process.env.EU_PID_CREDENTIAL_TYPES || 'eu.europa.ec.eudi.pid.1,urn:eudi:pid:1',
+  )
+
+  // registry = the tenants' own issuers, config = TRUST_LIST_PARTNER_CERTIFICATES, lotl / lote = the EU lists above
+  const verifierTrustSources = (process.env.VERIFIER_TRUST_SOURCES || 'registry,config')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean) as ('registry' | 'config' | 'lotl' | 'lote')[]
+  for (const source of verifierTrustSources) {
+    if (!['registry', 'config', 'lotl', 'lote'].includes(source)) {
+      throw new Error(
+        `VERIFIER_TRUST_SOURCES contains an unknown source '${source}' (allowed: registry, config, lotl, lote)`,
+      )
+    }
+  }
+  // Without a list to read, the source would contribute nothing and nobody would notice: refuse to start instead
+  if (verifierTrustSources.includes('lote') && euLoteSources.length === 0) {
+    throw new Error('VERIFIER_TRUST_SOURCES includes lote, which requires EU_LOTE_SOURCES to name at least one list')
+  }
+  // How often the EU sources of the verifier trust set are re-fetched (seconds; default daily).
+  const verifierTrustRefreshSeconds = Number(process.env.VERIFIER_TRUST_REFRESH_SECONDS || '86400')
+  if (!Number.isInteger(verifierTrustRefreshSeconds) || verifierTrustRefreshSeconds <= 0) {
+    throw new Error('VERIFIER_TRUST_REFRESH_SECONDS must be a positive integer number of seconds')
+  }
+  // A longer delay overflows Node's timer, which then fires at once, again and again
+  if (verifierTrustRefreshSeconds > MAX_TIMER_SECONDS) {
+    throw new Error(
+      `VERIFIER_TRUST_REFRESH_SECONDS is at most ${MAX_TIMER_SECONDS} (about 24 days), the longest delay of a Node.js timer`,
+    )
+  }
+
+  const accessCertificate = parseAccessCertificateIdentity(process.env)
+
   const indyEndorserSeed = process.env.INDY_ENDORSER_SEED ?? INSECURE_DEFAULTS.INDY_ENDORSER_SEED
   //const indyEndorserId = process.env.INDY_ENDORSER_ID ?? ''
   const indyEndorserDid = process.env.INDY_ENDORSER_DID ?? 'did:indy:bcovrin:test:4bbYgjU6JbV4DShPbGoQcA'
@@ -138,13 +433,6 @@ export default registerAs('agent', () => {
     },
   }
 
-  const mdlIssuerCertificate =
-    process.env.MDL_ISSUER_CERTIFICATE ??
-    'MIIBwDCCAWWgAwIBAgIUSMdjaVc1KHI+3o6qJXhSC4sJh+cwCgYIKoZIzj0EAwIwNTEXMBUGA1UEAwwObURMIElzc3VlciBEZXYxDTALBgNVBAoMBEhla2ExCzAJBgNVBAYTAlVTMB4XDTI2MDMyNzIxNDA1NloXDTM2MDMyNDIxNDA1NlowNTEXMBUGA1UEAwwObURMIElzc3VlciBEZXYxDTALBgNVBAoMBEhla2ExCzAJBgNVBAYTAlVTMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1nIrm3O9VX8MdPrKWMhqqV0QMS4UtxKj6uUc8IdGE2fSsWyi7XQN3HoE1Ln9TDtOIHvSyW8Eyr98MlWGBBF/vqNTMFEwHQYDVR0OBBYEFNfkrHxd2nwtni96XrrYhaMgUFImMB8GA1UdIwQYMBaAFNfkrHxd2nwtni96XrrYhaMgUFImMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAP0V5EW7j6Pb+lJktzdWrtEqhI3mYs9Fd+qh0p2kNXJPAiEAqK+q7Wk+t5e2yzvO3b6t3P5nIEnoQt3cvDsaUZY1dT0='
-  const mdlIssuerPrivateKeyJwk = JSON.parse(
-    process.env.MDL_ISSUER_PRIVATE_KEY || INSECURE_DEFAULTS.MDL_ISSUER_PRIVATE_KEY,
-  ) as Record<string, string>
-
   const credentialsConfiguration: CredentialsConfiguration = {
     [ProtocolType.Oid4vc]: {
       credentials: [
@@ -173,6 +461,23 @@ export default registerAs('agent', () => {
     oidConfig,
     didCommConfig,
     didMethods,
+    mdocIssuerCountry,
+    mdocIssuerAuthority,
+    mdocDefaultDocType,
+    mdocIssuerProfile,
+    mdocIssuerOrganizationIdentifier,
+    mdocIssuerCertificatePolicyOid,
+    trustListSchemeOperator,
+    trustListPartnerCertificates,
+    trustListPointers,
+    euLotlUrl,
+    euLotlSignerCertificates,
+    euLotlSchemeTerritories,
+    euLoteSources,
+    euPidCredentialTypes,
+    verifierTrustSources,
+    verifierTrustRefreshSeconds,
+    accessCertificate,
     indyEndorserSeed,
     indyEndorserDid,
     indyEndorseDidChanges,
@@ -185,8 +490,6 @@ export default registerAs('agent', () => {
     hederaOperatorId,
     hederaOperatorKey,
     credentialsConfiguration,
-    mdlIssuerCertificate,
-    mdlIssuerPrivateKeyJwk,
   }
 })
 

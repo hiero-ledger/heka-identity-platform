@@ -6,6 +6,7 @@ import {
   OpenId4VcIssuanceSessionRecord,
   OpenId4VcIssuanceSessionRepository,
   OpenId4VcIssuanceSessionState,
+  OpenId4VcIssuerRecord,
   OpenId4VcIssuerService,
 } from '@credo-ts/openid4vc'
 import {
@@ -21,6 +22,8 @@ import { ConfigType } from '@nestjs/config'
 import { TenantAgent } from 'common/agent'
 import { InjectLogger, Logger } from 'common/logger'
 import AgentConfig from 'config/agent'
+import { MdocIssuerCaService } from 'mdoc-issuer-ca'
+import { SdJwtVcIssuerService } from 'sdjwt-vc-issuer'
 
 import { AuthInfo } from '../../common/auth'
 import { resolveActiveDidDocument, selectSigningKey } from '../../common/did-registrar'
@@ -30,7 +33,7 @@ import {
   TokenStatusListService,
   TokenStatusListSignerIdentity,
 } from '../../revocation/token-status-list/token-status-list.service'
-import { CredentialIssuanceMetadata } from '../../utils/oid4vc'
+import { CredentialIssuanceMetadata, IssuerMode, PinnedIssuerSigner } from '../../utils/oid4vc'
 
 import {
   GetIssuanceSessionByQueryDto,
@@ -55,6 +58,8 @@ export class OpenId4VcIssuanceSessionService {
     private readonly tokenStatusListService: TokenStatusListService,
     @InjectLogger(OpenId4VcIssuanceSessionService)
     private readonly logger: Logger,
+    private readonly mdocIssuerCaService: MdocIssuerCaService,
+    private readonly sdJwtVcIssuerService: SdJwtVcIssuerService,
   ) {}
 
   public async offer(
@@ -111,9 +116,13 @@ export class OpenId4VcIssuanceSessionService {
         )
       }
 
-      // MsoMdoc uses X.509 certificates, not DIDs — skip DID resolution
+      const isX5cSdJwt =
+        credential.format === OpenId4VciCredentialFormatProfile.SdJwtVc &&
+        (credential as { issuerMode?: IssuerMode }).issuerMode === 'x5c'
+
+      // MsoMdoc and x5c SD-JWT VCs use X.509 certificates, not DIDs — skip DID resolution
       let issuerDidUrl: string | undefined
-      if (credential.format !== OpenId4VciCredentialFormatProfile.MsoMdoc) {
+      if (credential.format !== OpenId4VciCredentialFormatProfile.MsoMdoc && !isX5cSdJwt) {
         const issuerCredential = credential as { issuer: { did: string; keyId?: string } }
         const didDocument = await issuerDocument(issuerCredential.issuer.did)
         const purposes: Array<'assertionMethod' | 'authentication'> =
@@ -131,9 +140,14 @@ export class OpenId4VcIssuanceSessionService {
               : `DID ${issuerCredential.issuer.did} has no ${key} for signing credentials (a verification method referenced from ${purposes.join(' and ')})`,
           )
         }
+      } else if (credential.format === OpenId4VciCredentialFormatProfile.MsoMdoc) {
+        // Fail fast (400) if the tenant has no provisioned mdoc issuer, instead of in the credential mapper
+        // when the wallet requests the credential.
+        await this.mdocIssuerCaService.requireProvisioned(tenantAgent.context)
       }
 
       let credentialStatus: CredentialIssuanceMetadata['credentialStatus']
+      let issuerSigner: PinnedIssuerSigner | undefined
 
       // mso_mdoc does not support revocation
       if (statusList && isW3cFormat(credential.format)) {
@@ -145,8 +159,8 @@ export class OpenId4VcIssuanceSessionService {
           index: credentialIndex,
         }
         credentialIndex += 1
-      } else if (credential.format === OpenId4VciCredentialFormatProfile.SdJwtVc && issuerDidUrl) {
-        const signer = await this.resolveSdJwtSigningIdentity(tenantAgent, issuerDidUrl)
+      } else if (credential.format === OpenId4VciCredentialFormatProfile.SdJwtVc && (issuerDidUrl || isX5cSdJwt)) {
+        const signer = await this.resolveSdJwtSigningIdentity(tenantAgent, issuer, isX5cSdJwt, issuerDidUrl)
         // One entry per credential the wallet may request in a batch. The entries are reserved before the offer
         // exists: if creating the offer fails, they stay allocated and unused, which only costs list capacity.
         const reference = await this.tokenStatusListService.reserveIndexes(
@@ -160,6 +174,10 @@ export class OpenId4VcIssuanceSessionService {
           location: reference.uri,
           index: reference.indexes[0],
           indexes: reference.indexes,
+        }
+        // x5c: pin the identity the entries were allocated under (see `CredentialIssuanceMetadata.issuerSigner`).
+        if (signer.signer.method === 'x5c') {
+          issuerSigner = { keyId: signer.keyId, x5c: signer.signer.x5c, issuer: signer.issuer }
         }
       }
 
@@ -183,8 +201,8 @@ export class OpenId4VcIssuanceSessionService {
           namespaces: credential.namespaces,
         }
       } else {
-        // `keyId` is resolved into `didUrl`
-        const { keyId: _keyId, ...issuer } = credential.issuer
+        // `keyId` is resolved into `didUrl`; an x5c SD-JWT VC may come without `issuer`
+        const { keyId: _keyId, ...issuer } = credential.issuer ?? {}
         credentialIssuanceMeta = {
           ...credential,
           type,
@@ -193,6 +211,7 @@ export class OpenId4VcIssuanceSessionService {
             didUrl: issuerDidUrl,
           },
           credentialStatus,
+          ...(issuerSigner ? { issuerSigner } : {}),
           payload: (credential as { payload?: SdJwtVcPayload }).payload,
         }
       }
@@ -410,13 +429,35 @@ export class OpenId4VcIssuanceSessionService {
 
   /**
    * The key Credo will sign this SD-JWT VC with, as the status-list signer: Credo verifies a status list with
-   * the credential's issuer key only. Resolved exactly as Credo resolves it for signing
-   * (`resolveSigningPublicJwkFromDidUrl`), legacy key id fallback included.
+   * the credential's issuer key only. x5c: the leaf of this issuer, whose `iss` is the issuer's credential issuer
+   * identifier. DID: resolved exactly as Credo resolves it for signing (`resolveSigningPublicJwkFromDidUrl`),
+   * legacy key id fallback included.
    */
   private async resolveSdJwtSigningIdentity(
     tenantAgent: TenantAgent,
-    issuerDidUrl: string,
+    issuer: OpenId4VcIssuerRecord,
+    isX5c: boolean,
+    issuerDidUrl: string | undefined,
   ): Promise<TokenStatusListSignerIdentity> {
+    if (isX5c) {
+      const { credentialIssuer } = await tenantAgent.dependencyManager
+        .resolve(OpenId4VcIssuerService)
+        .getIssuerMetadata(tenantAgent.context, issuer)
+      const { certificateChain, issuerUrl } = await this.sdJwtVcIssuerService.loadIssuerCertificateChain(
+        tenantAgent.context,
+        credentialIssuer.credential_issuer,
+      )
+      const leafJwk = certificateChain[0].publicJwk
+      if (!leafJwk.hasKeyId)
+        throw new UnprocessableEntityException('SD-JWT VC issuer certificate has no signing key bound')
+      return {
+        issuer: issuerUrl,
+        keyId: leafJwk.keyId,
+        signer: { method: 'x5c', x5c: certificateChain.map((certificate) => certificate.toString('base64')) },
+      }
+    }
+
+    if (!issuerDidUrl) throw new UnprocessableEntityException('SD-JWT VC issuer DID is missing')
     let keyId: string
     try {
       const { publicJwk } = await tenantAgent.dids.resolveVerificationMethodFromCreatedDidRecord(issuerDidUrl)

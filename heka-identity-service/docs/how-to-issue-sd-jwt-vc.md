@@ -129,6 +129,7 @@ This produces the credential offer URL the wallet consumes.
 - `credentialSupportedId` — must match the `id` you set in Step 2.
 - `format` — must match the format from Step 2 (`vc+sd-jwt`).
 - `issuer.didUrl` — a DID URL of an issuer key. Typically the verification method of the public DID created in Step 1. The DID method must be one of those listed in `cryptographic_binding_methods_supported`.
+- `issuerMode` — `did` (default) or `x5c`. With `x5c` the credential is signed with the X.509 certificate of the OpenID4VCI issuer (HAIP) instead of a DID: `iss` becomes the issuer's credential issuer identifier (`credential_issuer` in its metadata), which the certificate carries as SAN URI; the `issuer` object may be omitted; `exp` is set no later than the certificate's expiry; and the credential's token status list is signed with the same key. The certificate is issued under the service root CA and needs no configuration (see [setup](setup.md#x509-request-signing-and-sd-jwt-vc-issuer-certificates)).
 - `payload` — the actual claims to include in the credential. The `vct` claim is added automatically; if you include it explicitly it must match Step 2. Do not include `status`: the service adds it (see [Revocation](#revocation)), and an offer that sets it is rejected with `400`.
 - `disclosureFrame._sd` — claim paths that should be **selectively disclosable**. Holders can prove these claims individually without revealing the rest. `status` cannot be listed here.
 

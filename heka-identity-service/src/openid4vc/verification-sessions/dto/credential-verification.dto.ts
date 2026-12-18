@@ -1,8 +1,21 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { Type } from 'class-transformer'
-import { IsBoolean, IsEnum, IsNotEmpty, IsObject, IsOptional, IsString, ValidateNested } from 'class-validator'
+import {
+  IsBoolean,
+  IsEnum,
+  IsIn,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  Matches,
+  registerDecorator,
+  ValidateIf,
+  ValidateNested,
+  ValidationArguments,
+} from 'class-validator'
 
-import { CredentialIssuer } from '../../issuance-sessions/dto/credential-offer.dto'
+import { X509_CLIENT_ID_PREFIXES, X509ClientIdPrefix } from 'x509-signing/x509-signer.types'
 
 import { DcqlQueryDto } from './dcql-query.dto'
 import { DifPresentationExchangeDefinitionV2 } from './presentation-exchange-definition.dto'
@@ -14,13 +27,74 @@ export enum VerificationSessionVersion {
   V1Draft24 = 'v1.draft24',
 }
 
+/** `none` asks for an unsigned request, so a signing `did` beside it is a contradiction, not a fallback. */
+function IsNotNoneWithDid() {
+  return (object: object, propertyName: string) =>
+    registerDecorator({
+      name: 'isNotNoneWithDid',
+      target: object.constructor,
+      propertyName,
+      options: { message: 'method "none" asks for an unsigned request and cannot be combined with a did' },
+      validator: {
+        validate: (method: unknown, { object: signer }: ValidationArguments) =>
+          method !== 'none' || (signer as RequestSignerDto).did == null,
+      },
+    })
+}
+
+/**
+ * How the OpenID4VP authorization request is signed.
+ * - `did`  — sign with `did` (the default).
+ * - `x5c`  — sign with the tenant's X.509 signer (`clientIdPrefix` / `certificateId`).
+ * - `none` — unsigned: only with the DC API response modes, and without a `did`.
+ */
+export class RequestSignerDto {
+  @ApiProperty({ enum: ['did', 'x5c', 'none'] })
+  @IsIn(['did', 'x5c', 'none'])
+  @IsNotNoneWithDid()
+  public method!: 'did' | 'x5c' | 'none'
+
+  @ApiPropertyOptional({ description: 'Signing DID. Required when method is "did"; not allowed with "none".' })
+  @ValidateIf((o: RequestSignerDto) => o.method === 'did')
+  @IsString()
+  @IsNotEmpty()
+  public did?: string
+
+  /**
+   * Relative id of the DID's verification method to sign the request with (method "did").
+   * Defaults to the first one referenced from `authentication`.
+   * @example #key-1
+   */
+  @ApiPropertyOptional({ example: '#key-1' })
+  @IsOptional()
+  @Matches(/^#.+/, { message: 'keyId must be a relative DID URL, e.g. #key-1' })
+  public keyId?: string
+
+  @ApiPropertyOptional({
+    enum: [...X509_CLIENT_ID_PREFIXES],
+    description: 'X.509 client_id prefix (method "x5c"). Defaults to x509_hash.',
+  })
+  @ValidateIf((o: RequestSignerDto) => o.method === 'x5c')
+  @IsOptional()
+  @IsIn(X509_CLIENT_ID_PREFIXES)
+  public clientIdPrefix?: X509ClientIdPrefix
+
+  @ApiPropertyOptional({
+    description: 'Specific X.509 signer id (method "x5c"). Defaults to the tenant default for the prefix.',
+  })
+  @ValidateIf((o: RequestSignerDto) => o.method === 'x5c')
+  @IsOptional()
+  @IsString()
+  public certificateId?: string
+}
+
 /**
  * @example
  * {
  *   "publicVerifierId": "1ab30c0e-1adb-4f01-90e8-cfd425c0a311",
  *   "requestSigner": {
  *     "method": "did",
- *     "didUrl": "did:key:z6MkgViwfstCL1L9i8tgsdAYEu5A62W5mA9DcmSygVVVLFuU#z6MkgViwfstCL1L9i8tgsdAYEu5A62W5mA9DcmSygVVVLFuU"
+ *     "did": "did:key:z6MkgViwfstCL1L9i8tgsdAYEu5A62W5mA9DcmSygVVVLFuU"
  *   },
  *   "presentationExchange": {
  *     "definition": {
@@ -57,12 +131,12 @@ export class OpenId4VcVerificationSessionCreateRequestDto {
   public publicVerifierId!: string
 
   @ApiPropertyOptional({
-    type: CredentialIssuer,
+    type: RequestSignerDto,
   })
   @IsOptional()
   @ValidateNested()
-  @Type(() => CredentialIssuer)
-  public requestSigner?: CredentialIssuer
+  @Type(() => RequestSignerDto)
+  public requestSigner?: RequestSignerDto
 
   @ApiPropertyOptional()
   @IsOptional()

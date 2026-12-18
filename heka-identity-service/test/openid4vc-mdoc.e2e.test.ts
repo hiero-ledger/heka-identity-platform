@@ -6,10 +6,11 @@ import { MikroORM } from '@mikro-orm/core'
 import { PostgreSqlDriver, SchemaGenerator } from '@mikro-orm/postgresql'
 import { INestApplication } from '@nestjs/common'
 import request from 'supertest'
+import { vi } from 'vitest'
 
 import { Role } from 'src/common/auth'
 import { uuid } from 'src/utils/misc'
-import AgentConfig from 'test/config/agent'
+import { VerifierTrustAnchorService } from 'src/x509-trust'
 
 import { initializeMikroOrm, startTestApp, waitUntil } from './helpers'
 import { createAuthToken } from './helpers/jwt'
@@ -18,12 +19,18 @@ import { createAgent, TestAgentModulesMap } from './helpers/test-agent'
 const MDL_DOCTYPE = 'org.iso.18013.5.1.mDL'
 const MDL_NAMESPACE = 'org.iso.18013.5.1'
 
+interface MdocIssuerResponse {
+  iaca: { certificateBase64: string }
+  dscs: { certificateBase64: string; isCurrent: boolean }[]
+}
+
 /**
  * Issues an `mso_mdoc` credential through the service over OID4VCI and checks that a holder on the same
  * Credo version can decode and verify it (and rejects it against an untrusted certificate), then presents it
- * back to the service verifier over OID4VP (DCQL) with selective disclosure. Issuer, holder and verifier share
- * one Credo copy, so this covers the service's mdoc mapping and the same-version round trip, not wire-format
- * compatibility between Credo releases.
+ * back to the service verifier over OID4VP (DCQL) with selective disclosure. As in a deployment, each issuing
+ * wallet provisions its mdoc issuer (`POST /mdoc-issuers`) and the holder trusts that wallet's IACA; the service's
+ * verifier trusts it through its trust hook. Issuer, holder and verifier share one Credo copy, so this covers the
+ * service's mdoc mapping and the same-version round trip, not wire-format compatibility between Credo releases.
  */
 describe('E2E mso_mdoc issuance and presentation', () => {
   let ormSchemaGenerator: SchemaGenerator
@@ -32,25 +39,21 @@ describe('E2E mso_mdoc issuance and presentation', () => {
   let nestApp: INestApplication
   let app: Server
   let holder: Agent<TestAgentModulesMap>
-  let mdlIssuerCertificate: string
 
   beforeAll(async () => {
     orm = await initializeMikroOrm()
     ormSchemaGenerator = orm.schema
     await ormSchemaGenerator.refresh()
 
-    mdlIssuerCertificate = AgentConfig().mdlIssuerCertificate
-
     holder = createAgent()
     await holder.initialize()
-    // The holder verifies the mdoc against its trusted certificates when it receives it.
-    holder.dependencyManager.resolve(X509ModuleConfig).addTrustedCertificate(mdlIssuerCertificate)
 
     nestApp = await startTestApp()
     app = nestApp.getHttpServer() as Server
   })
 
   afterAll(async () => {
+    vi.restoreAllMocks()
     await nestApp?.close()
     await holder?.shutdown()
 
@@ -59,9 +62,21 @@ describe('E2E mso_mdoc issuance and presentation', () => {
   })
 
   /**
-   * Issues an mDL from a new DID of the service to the holder over OID4VCI (not stored yet)
+   * Provisions the wallet's mdoc issuer, lets the holder trust its IACA, and issues an mDL from a new DID of the
+   * service to the holder over OID4VCI (not stored yet)
    */
   async function issueMdl(authToken: string) {
+    const provisionResponse = await request(app)
+      .post('/mdoc-issuers')
+      .auth(authToken, { type: 'bearer' })
+      .send({})
+      .expect(200)
+    const mdocIssuer = provisionResponse.body as MdocIssuerResponse
+    const iaca = mdocIssuer.iaca.certificateBase64
+    const dsc = mdocIssuer.dscs.find((entry) => entry.isCurrent)?.certificateBase64
+    // The holder verifies the mdoc against the certificates it trusts when it receives it
+    holder.dependencyManager.resolve(X509ModuleConfig).addTrustedCertificate(iaca)
+
     const postDidResponse = await request(app).post('/dids').auth(authToken, { type: 'bearer' }).send({})
     expect(postDidResponse.statusCode).toBe(201)
     const publicId = postDidResponse.body.id as string
@@ -107,12 +122,27 @@ describe('E2E mso_mdoc issuance and presentation', () => {
       ...tokenResponse,
       credentialBindingResolver: () => ({ method: 'jwk', keys: [holderPublicJwk] }),
     })
-    return { postDidResponse, publicId, holderPublicJwk, credentialResponse }
+    return { postDidResponse, publicId, holderPublicJwk, credentialResponse, iaca, dsc }
   }
 
   test('issue mso_mdoc over OID4VCI, verify it on the holder and present it over OID4VP DCQL', async () => {
     const authToken = await createAuthToken(uuid(), Role.Admin)
-    const { postDidResponse, publicId, holderPublicJwk, credentialResponse } = await issueMdl(authToken)
+    const { postDidResponse, publicId, holderPublicJwk, credentialResponse, iaca, dsc } = await issueMdl(authToken)
+
+    // The issuer exists: the same values return it, another value is refused, and the issuer stays as it was
+    await request(app)
+      .post('/mdoc-issuers')
+      .auth(authToken, { type: 'bearer' })
+      .send({ profile: 'mdl', docType: MDL_DOCTYPE })
+      .expect(200)
+    const changed = await request(app)
+      .post('/mdoc-issuers')
+      .auth(authToken, { type: 'bearer' })
+      .send({ profile: 'eudi-eaa' })
+      .expect(409)
+    expect(changed.body.message).toMatch(/an issuer can't be changed: its profile is 'mdl-us'/)
+    const unchanged = await request(app).get('/mdoc-issuers/iaca').auth(authToken, { type: 'bearer' }).expect(200)
+    expect(unchanged.body).toMatchObject({ certificateBase64: iaca, profile: 'mdl-us' })
 
     expect(credentialResponse.credentials).toHaveLength(1)
     const record = credentialResponse.credentials[0].record
@@ -126,12 +156,11 @@ describe('E2E mso_mdoc issuance and presentation', () => {
       [MDL_NAMESPACE]: { given_name: 'John', family_name: 'Doe', age_over_18: true },
     })
     expect(mdoc.deviceKey.fingerprint).toBe(holderPublicJwk.fingerprint)
-    expect(TypedArrayEncoder.toBase64(mdoc.signingCertificate)).toBe(mdlIssuerCertificate)
+    // Signed with the wallet's current document signer certificate, which its IACA issued
+    expect(TypedArrayEncoder.toBase64(mdoc.signingCertificate)).toBe(dsc)
     expect(mdoc.validityInfo.validUntil.getTime()).toBeGreaterThan(Date.now())
 
-    await expect(holder.mdoc.verify(mdoc, { trustedCertificates: [mdlIssuerCertificate] })).resolves.toEqual({
-      isValid: true,
-    })
+    await expect(holder.mdoc.verify(mdoc, { trustedCertificates: [iaca] })).resolves.toEqual({ isValid: true })
 
     // The same mdoc must be rejected when only an unrelated certificate is trusted.
     const untrustedKey = await holder.kms.createKey({ type: { kty: 'EC', crv: 'P-256' } })
@@ -145,7 +174,8 @@ describe('E2E mso_mdoc issuance and presentation', () => {
 
     await holder.mdoc.store({ record: mdocRecord })
 
-    // Present
+    // Present. The service holds no static trust list, so the IACA can only come from its trust hook.
+    const trustHook = vi.spyOn(nestApp.get(VerifierTrustAnchorService), 'getTrustedIssuersForVerification')
     const verifierResponse = await request(app)
       .post('/openid4vc/verifier')
       .auth(authToken, { type: 'bearer' })
@@ -200,6 +230,19 @@ describe('E2E mso_mdoc issuance and presentation', () => {
 
     // Only the requested elements are disclosed.
     expect(sessionResponse.body.sharedAttributes).toEqual({ given_name: 'John', age_over_18: true })
+    expect(sessionResponse.body.presentedCredentials).toEqual([
+      { credentialQueryId: 'mdl', format: 'mso_mdoc', docType: MDL_DOCTYPE },
+    ])
+
+    // Credo's OpenID4VP verifier asked the hook about the presented mdoc, and the hook answered with the IACA
+    const presentedMdocCall = trustHook.mock.calls.findIndex(
+      ([, { signer, verification }]) => signer.method === 'x509' && verification.type === 'openId4VpCredential',
+    )
+    expect(presentedMdocCall).not.toBe(-1)
+    await expect(trustHook.mock.results[presentedMdocCall].value).resolves.toEqual({
+      trustedIssuers: expect.arrayContaining([{ method: 'x509', issuance: [iaca] }]),
+    })
+    trustHook.mockRestore()
   })
 
   // The body the web UI sends for an mdoc request (`buildMsoMdocPresentationRequest`): the doctype and

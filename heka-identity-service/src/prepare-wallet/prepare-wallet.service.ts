@@ -10,6 +10,7 @@ import { credentialFormatToCredentialRegistrationFormat, MAIN_DID_METHOD } from 
 import { WalletLockService } from 'common/wallet-lock'
 import PrepareWalletConfig from 'config/prepare-wallet'
 import { DidService } from 'did/did.service'
+import { MdocIssuerCaService } from 'mdoc-issuer-ca'
 import { OpenId4VcIssuerService } from 'openid4vc/issuer/issuer.service'
 import { OpenId4VcVerifierService } from 'openid4vc/verifier/verifier.service'
 import {
@@ -38,6 +39,7 @@ export class PrepareWalletService {
     private readonly openId4VcVerifierService: OpenId4VcVerifierService,
     private readonly schemaV2Service: SchemaV2Service,
     private readonly userService: UserService,
+    private readonly mdocIssuerCaService: MdocIssuerCaService,
     private readonly walletLockService: WalletLockService,
     @Inject(PrepareWalletConfig.KEY)
     private readonly config: ConfigType<typeof PrepareWalletConfig>,
@@ -106,6 +108,13 @@ export class PrepareWalletService {
         },
         userLogo,
       )
+    }
+
+    // The mdoc issuer (IACA + DSC); a failure must not block wallet preparation
+    try {
+      await this.mdocIssuerCaService.ensureIssuer(tenantAgent.context)
+    } catch (error) {
+      logger.error(`Failed to provision the mdoc issuer (IACA/DSC) during prepare-wallet: ${errorMessage(error)}`)
     }
 
     if (req.schemas) {

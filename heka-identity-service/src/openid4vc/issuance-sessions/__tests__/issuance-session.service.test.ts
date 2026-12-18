@@ -10,6 +10,8 @@ import { TenantAgent } from 'common/agent'
 import { AuthInfo, Role } from 'common/auth'
 import { Logger } from 'common/logger'
 import AgentConfig from 'config/agent'
+import { MdocIssuerCaService } from 'mdoc-issuer-ca'
+import { SdJwtVcIssuerService } from 'sdjwt-vc-issuer'
 
 import {
   didRecordStub,
@@ -46,16 +48,23 @@ describe('OpenId4VcIssuanceSessionService', () => {
   let statusListService: StatusListService
   let tokenStatusListService: TokenStatusListService
   let logger: Logger
+  let mdocIssuerCaService: MdocIssuerCaService
+  let sdJwtVcIssuerService: SdJwtVcIssuerService
   let agencyConfig: ConfigType<typeof AgentConfig>
   let authInfo: AuthInfo
 
   const mockFindIssuanceSessionsByQuery = vi.fn()
+  const mockGetIssuerMetadata = vi.fn()
   const mockDeleteById = vi.fn()
 
   beforeEach(() => {
     statusListService = createMock<StatusListService>()
     tokenStatusListService = createMock<TokenStatusListService>()
     logger = createMock<Logger>()
+    mdocIssuerCaService = createMock<MdocIssuerCaService>()
+    // Default: tenant has a provisioned mdoc issuer (the offer() require-provisioning guard passes).
+    vi.mocked(mdocIssuerCaService.requireProvisioned).mockResolvedValue({ id: 'iaca-1' } as never)
+    sdJwtVcIssuerService = createMock<SdJwtVcIssuerService>()
     agencyConfig = {
       credentialsConfiguration: {
         OpenId4VC: {
@@ -70,7 +79,14 @@ describe('OpenId4VcIssuanceSessionService', () => {
       },
     } as any
 
-    service = new OpenId4VcIssuanceSessionService(agencyConfig, statusListService, tokenStatusListService, logger)
+    service = new OpenId4VcIssuanceSessionService(
+      agencyConfig,
+      statusListService,
+      tokenStatusListService,
+      logger,
+      mdocIssuerCaService,
+      sdJwtVcIssuerService,
+    )
 
     mockFindIssuanceSessionsByQuery.mockReset()
     mockDeleteById.mockReset()
@@ -87,7 +103,10 @@ describe('OpenId4VcIssuanceSessionService', () => {
         resolve: vi.fn().mockImplementation((token: any) => {
           // Return different mocks depending on which class is being resolved
           if (token?.name === 'OpenId4VcIssuerService' || token?.prototype?.findIssuanceSessionsByQuery) {
-            return { findIssuanceSessionsByQuery: mockFindIssuanceSessionsByQuery }
+            return {
+              findIssuanceSessionsByQuery: mockFindIssuanceSessionsByQuery,
+              getIssuerMetadata: mockGetIssuerMetadata,
+            }
           }
           return { deleteById: mockDeleteById }
         }),
@@ -797,6 +816,137 @@ describe('OpenId4VcIssuanceSessionService', () => {
           },
         }),
       )
+      // DID mode pins no x5c signer
+      const [{ issuanceMetadata }] = vi.mocked(tenantAgent.openid4vc.issuer.createCredentialOffer).mock.calls[0]
+      const [credential] = (issuanceMetadata as { credentials: Record<string, unknown>[] }).credentials
+      expect(credential.issuerSigner).toBeUndefined()
+    })
+
+    describe('x5c-mode SdJwtVc', () => {
+      const issuerUrl = 'https://heka.example/oid4vci/issuer-1'
+      const issuerRecord = issuerRecordStub({
+        issuerId: 'issuer-1',
+        credentialConfigurationsSupported: {
+          'cred-sd-1': { format: 'vc+sd-jwt', vct: 'https://example.com/vct' },
+        },
+      })
+
+      beforeEach(() => {
+        vi.mocked(tenantAgent.openid4vc.issuer.getIssuerByIssuerId).mockResolvedValue(issuerRecord)
+        mockGetIssuerMetadata.mockReset().mockResolvedValue({ credentialIssuer: { credential_issuer: issuerUrl } })
+        // The chain carries the leaf only: the service root is a trust anchor and stays out of every x5c
+        vi.mocked(sdJwtVcIssuerService.loadIssuerCertificateChain).mockImplementation((_agentContext, url) =>
+          Promise.resolve({
+            issuerUrl: url,
+            certificateChain: [{ publicJwk: { hasKeyId: true, keyId: 'leaf-key' }, toString: () => 'LEAF' }] as never,
+          }),
+        )
+        vi.mocked(tokenStatusListService.reserveIndexes).mockResolvedValue({
+          id: 'tsl-1',
+          uri: 'https://example.com/token-status-lists/tsl-1',
+          indexes: [42],
+        })
+        vi.mocked(tenantAgent.openid4vc.issuer.createCredentialOffer).mockResolvedValue({
+          credentialOffer: 'openid-credential-offer://...',
+          issuanceSession: issuanceSessionRecordStub({ id: 'session-x5c', issuerId: 'issuer-1' }),
+        })
+      })
+
+      test('should sign the token status list of an x5c-mode SdJwtVc with the tenant issuer certificate key', async () => {
+        await service.offer(authInfo, tenantAgent, {
+          publicIssuerId: 'issuer-1',
+          credentials: [
+            {
+              credentialSupportedId: 'cred-sd-1',
+              format: OpenId4VciCredentialFormatProfile.SdJwtVc,
+              issuerMode: 'x5c',
+              issuer: {},
+              payload: { some: 'payload' },
+            },
+          ],
+          baseUri: 'https://example.com',
+        } as any)
+
+        expect(tenantAgent.dids.resolve).not.toHaveBeenCalled()
+        // the certificate is that of the offering issuer: asked for by its credential issuer identifier
+        expect(mockGetIssuerMetadata).toHaveBeenCalledWith(tenantAgent.context, issuerRecord)
+        expect(sdJwtVcIssuerService.loadIssuerCertificateChain).toHaveBeenCalledWith(tenantAgent.context, issuerUrl)
+        expect(tokenStatusListService.reserveIndexes).toHaveBeenCalledWith(
+          tenantAgent.context,
+          authInfo,
+          {
+            issuer: issuerUrl,
+            keyId: 'leaf-key',
+            signer: { method: 'x5c', x5c: ['LEAF'] },
+          },
+          1,
+        )
+        // the identity the entry was allocated under is pinned to the session for the credential request
+        expect(tenantAgent.openid4vc.issuer.createCredentialOffer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            issuanceMetadata: {
+              credentials: [
+                expect.objectContaining({
+                  issuerMode: 'x5c',
+                  issuerSigner: { keyId: 'leaf-key', x5c: ['LEAF'], issuer: issuerUrl },
+                  credentialStatus: {
+                    type: 'token-status-list',
+                    location: 'https://example.com/token-status-lists/tsl-1',
+                    index: 42,
+                    indexes: [42],
+                  },
+                }),
+              ],
+            },
+          }),
+        )
+      })
+
+      test('accepts an x5c-mode offer without an issuer object', async () => {
+        const result = await service.offer(authInfo, tenantAgent, {
+          publicIssuerId: 'issuer-1',
+          credentials: [
+            {
+              credentialSupportedId: 'cred-sd-1',
+              format: OpenId4VciCredentialFormatProfile.SdJwtVc,
+              issuerMode: 'x5c',
+              payload: { some: 'payload' },
+            },
+          ],
+          baseUri: 'https://example.com',
+        } as any)
+
+        expect(result.issuanceSession.revocable).toBe(true)
+        expect(tenantAgent.openid4vc.issuer.createCredentialOffer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            issuanceMetadata: {
+              credentials: [expect.objectContaining({ issuerMode: 'x5c', issuer: { didUrl: undefined } })],
+            },
+          }),
+        )
+      })
+
+      test('rejects an issuer certificate without a signing key bound, before reserving an entry', async () => {
+        vi.mocked(sdJwtVcIssuerService.loadIssuerCertificateChain).mockResolvedValue({
+          issuerUrl,
+          certificateChain: [{ publicJwk: { hasKeyId: false }, toString: () => 'LEAF' }] as never,
+        })
+
+        await expect(
+          service.offer(authInfo, tenantAgent, {
+            publicIssuerId: 'issuer-1',
+            credentials: [
+              {
+                credentialSupportedId: 'cred-sd-1',
+                format: OpenId4VciCredentialFormatProfile.SdJwtVc,
+                issuerMode: 'x5c',
+                payload: {},
+              },
+            ],
+          } as any),
+        ).rejects.toThrow('SD-JWT VC issuer certificate has no signing key bound')
+        expect(tokenStatusListService.reserveIndexes).not.toHaveBeenCalled()
+      })
     })
 
     test('should reject an SdJwtVc offer whose issuer DID was not created in this wallet (422)', async () => {
@@ -1340,6 +1490,8 @@ describe('OpenId4VcIssuanceSessionService', () => {
         statusListService,
         tokenStatusListService,
         logger,
+        mdocIssuerCaService,
+        sdJwtVcIssuerService,
       )
 
       const mockIssuer = issuerRecordStub({

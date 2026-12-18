@@ -17,6 +17,7 @@ import { NativeAnoncreds } from '@hyperledger/anoncreds-nodejs'
 import { indyVdr } from '@hyperledger/indy-vdr-nodejs'
 import { INestApplication } from '@nestjs/common'
 import { ConfigType } from '@nestjs/config'
+import { ModuleRef } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
 import { NativeAskar } from '@openwallet-foundation/askar-nodejs'
 
@@ -82,8 +83,12 @@ export async function startTestApp(options: TestAppOptions = {}): Promise<INestA
     })
     .overrideProvider(AGENT_MODULES_TOKEN)
     .useFactory({
-      factory: (appConfig: ConfigType<typeof AppConfig>, agencyConfig: ConfigType<typeof AgentConfig>) => {
-        const agencyModules = getAgencyModulesMap(appConfig, agencyConfig)
+      factory: (
+        appConfig: ConfigType<typeof AppConfig>,
+        agencyConfig: ConfigType<typeof AgentConfig>,
+        moduleRef: ModuleRef,
+      ) => {
+        const agencyModules = getAgencyModulesMap(appConfig, agencyConfig, moduleRef)
 
         return {
           ...agencyModules,
@@ -151,7 +156,7 @@ export async function startTestApp(options: TestAppOptions = {}): Promise<INestA
           }),
         }
       },
-      inject: [AppConfig.KEY, AgentConfig.KEY],
+      inject: [AppConfig.KEY, AgentConfig.KEY, ModuleRef],
     })
     .compile()
   const app = moduleRef.createNestApplication({ bufferLogs: true })

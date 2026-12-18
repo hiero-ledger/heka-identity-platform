@@ -13,6 +13,7 @@ import {
   ProtocolType,
 } from '@/entities/Schema/model/types/schema';
 import { USER_ID } from '@/entities/User/model/const';
+import { X509Signer } from '@/entities/X509Signer';
 import { makeSchema } from '@/pages/VerifyCredential/testUtils';
 import { PresentationRequestStep } from '@/pages/VerifyCredential/VerifyCredential.config';
 import { isDcApiSupported } from '@/shared/lib/dcApi';
@@ -69,7 +70,7 @@ const mockCredentialsGet = (impl: (options: unknown) => Promise<unknown>) => {
   return get;
 };
 
-const stubVerifier = (api: MockApi) => {
+const stubVerifier = (api: MockApi, signers: Array<X509Signer> = []) => {
   api.post.mockImplementation((url: string) => {
     if (url === '/openid4vc/verification-session/request') {
       return Promise.resolve({
@@ -90,6 +91,10 @@ const stubVerifier = (api: MockApi) => {
     }
     return Promise.resolve({ data: undefined });
   });
+  // The Digital Credentials API step lists the verifier's X.509 signers; none are provisioned by default
+  api.get.mockImplementation((url: string) =>
+    Promise.resolve({ data: url === '/x509/signers' ? signers : undefined }),
+  );
 };
 
 const renderRequest = (
@@ -356,6 +361,53 @@ describe('OpenIdVerificationRequest', () => {
       expect(screen.getByText('Yes')).toBeInTheDocument();
     });
 
+    test('offers the X.509 signers by fingerprint and signs the request with the chosen one', async () => {
+      const user = userEvent.setup();
+      const api = createMockApi();
+      const signer: X509Signer = {
+        id: 'signer-1',
+        clientIdPrefix: 'x509_hash',
+        fingerprint: 'abcdef0123456789',
+        isDefault: true,
+        expiresInDays: 200,
+        expired: false,
+      };
+      stubVerifier(api, [signer]);
+      mockCredentialsGet(() =>
+        Promise.resolve(new DigitalCredential({ vp_token: 'token' })),
+      );
+      renderRequest(context, { api });
+
+      await user.click(
+        screen.getByRole('button', { name: 'Digital Credentials API' }),
+      );
+      await user.click(
+        await screen.findByRole('button', { name: /Verifier default/ }),
+      );
+      await user.click(
+        screen.getByRole('option', {
+          name: 'X.509 · x509_hash · abcdef012345… (default)',
+        }),
+      );
+      await user.click(
+        screen.getByRole('button', { name: 'Present credential' }),
+      );
+
+      expect(
+        await screen.findByText('Credential verified'),
+      ).toBeInTheDocument();
+      expect(api.post).toHaveBeenCalledWith(
+        '/openid4vc/verification-session/request',
+        expect.objectContaining({
+          requestSigner: {
+            method: 'x5c',
+            clientIdPrefix: 'x509_hash',
+            certificateId: 'signer-1',
+          },
+        }),
+      );
+    });
+
     test.each([
       ['NotAllowedError', 'Presentation cancelled. No credential was shared.'],
       [
@@ -443,7 +495,9 @@ describe('OpenIdVerificationRequest', () => {
 
     test('rejects an incomplete context and can go back to the method choice', async () => {
       const user = userEvent.setup();
-      const { api } = renderRequest({ ...context, credentialType: undefined });
+      const api = createMockApi();
+      stubVerifier(api);
+      renderRequest({ ...context, credentialType: undefined }, { api });
 
       await user.click(
         screen.getByRole('button', { name: 'Digital Credentials API' }),

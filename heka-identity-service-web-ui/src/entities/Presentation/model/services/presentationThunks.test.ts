@@ -318,6 +318,47 @@ describe('requestPresentation — DC API errors', () => {
     expect(action.payload).toBe('failed');
   });
 
+  test('a request signer the service refuses (422) is reported inline as refused without a toast', async () => {
+    jest.spyOn(tokenUtils, 'getUserId').mockReturnValue('did:key:user');
+    const api = createMockApi();
+    api.post.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 422, data: { message: 'signer expired' } },
+    });
+    const store = createTestStore({}, api);
+
+    const action = await store.dispatch(
+      requestPresentation({
+        protocolType: ProtocolType.Oid4vc,
+        credentialType: Openid4CredentialFormat.SdJwt,
+        schema,
+        useDcApi: true,
+      }),
+    );
+
+    expect(action.payload).toBe('refused');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  test('any other refusal of the request takes the general error path with the server message', async () => {
+    jest.spyOn(tokenUtils, 'getUserId').mockReturnValue('did:key:user');
+    const api = createMockApi();
+    api.post.mockRejectedValue(apiError('verifier missing'));
+    const store = createTestStore({}, api);
+
+    const action = await store.dispatch(
+      requestPresentation({
+        protocolType: ProtocolType.Oid4vc,
+        credentialType: Openid4CredentialFormat.SdJwt,
+        schema,
+        useDcApi: true,
+      }),
+    );
+
+    expect(action.payload).toBe('verifier missing');
+    expect(toast.error).toHaveBeenCalledWith('verifier missing');
+  });
+
   test('does not open the picker when the user has no DID yet', async () => {
     jest.spyOn(tokenUtils, 'getUserId').mockReturnValue(null);
     const api = createMockApi();
