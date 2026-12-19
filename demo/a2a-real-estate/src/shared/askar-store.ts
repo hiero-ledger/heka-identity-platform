@@ -14,9 +14,9 @@
  * temp directory is just as disposable and survives reconnection.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 export function ephemeralSqliteStore(id: string, key: string) {
   const directory = mkdtempSync(join(tmpdir(), 'a2a-real-estate-'))
@@ -38,5 +38,18 @@ export function ephemeralSqliteStore(id: string, key: string) {
       // only a way to keep SQLite locking trivial in a demo with no concurrency to speak of.
       config: { path: join(directory, 'store.db'), maxConnections: 1, minConnections: 1 },
     },
+  }
+}
+
+/**
+ * A store that outlives the process, for keys that must not be lost: a publisher's DID key signs
+ * its later updates and everything published under the DID.
+ */
+export function persistentSqliteStore(id: string, key: string, path: string) {
+  mkdirSync(dirname(path), { recursive: true })
+  return {
+    id,
+    key,
+    database: { type: 'sqlite' as const, config: { path, maxConnections: 1, minConnections: 1 } },
   }
 }

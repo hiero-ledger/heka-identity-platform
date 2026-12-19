@@ -11,29 +11,18 @@
  * the credential's `resource_did` against the catalog's trustManifest identity.
  */
 
-import { Agent, ConsoleLogger, DidKey, DidsModule, Kms, LogLevel, SdJwtVcRecord } from '@credo-ts/core'
+import { Agent, ConsoleLogger, DidKey, Kms, LogLevel, SdJwtVcRecord } from '@credo-ts/core'
 import { agentDependencies } from '@credo-ts/node'
 import { AskarModule } from '@credo-ts/askar'
-import { HederaDidResolver, HederaModule } from '@credo-ts/hedera'
 import { OpenId4VcModule } from '@credo-ts/openid4vc'
 import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 
 import { ephemeralSqliteStore } from './askar-store'
+import { Ledger, ledgerFromEnv, ledgerModules } from './ledger'
 
 export type HolderAgent = Agent<{ openid4vc: OpenId4VcModule }>
 
-/** Hedera network config shared by the holder and anything else resolving did:hedera. */
-export function hederaNetworksFromEnv() {
-  const network = process.env.HEDERA_NETWORK ?? 'testnet'
-  const operatorId = process.env.HEDERA_OPERATOR_ID
-  const operatorKey = process.env.HEDERA_OPERATOR_KEY
-  if (!operatorId || !operatorKey) {
-    throw new Error('HEDERA_OPERATOR_ID and HEDERA_OPERATOR_KEY must be set (see .env.example)')
-  }
-  return [{ network, operatorId, operatorKey }] as never
-}
-
-export function createHolderAgent(label = 'seed-holder'): HolderAgent {
+export function createHolderAgent(label = 'seed-holder', ledger: Ledger = ledgerFromEnv()): HolderAgent {
   return new Agent({
     config: {
       logger: new ConsoleLogger(process.env.CREDO_LOG_DEBUG === '1' ? LogLevel.Debug : LogLevel.Error),
@@ -47,11 +36,10 @@ export function createHolderAgent(label = 'seed-holder'): HolderAgent {
       }),
       openid4vc: new OpenId4VcModule(),
       // Credo verifies the issuer signature as part of claiming, so the holder must be able
-      // to resolve the issuer's did:hedera.
-      hedera: new HederaModule({ networks: hederaNetworksFromEnv() }),
-      dids: new DidsModule({ resolvers: [new HederaDidResolver()] }),
+      // to resolve the issuer's DID on the run's ledger.
+      ...ledgerModules(ledger, { write: false }),
     },
-  }) as HolderAgent
+  }) as unknown as HolderAgent
 }
 
 /**

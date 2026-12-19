@@ -2,16 +2,27 @@
  * Seed state, persisted so re-running is idempotent.
  *
  * Anchoring DIDs and issuance sessions here means catalogs and hosted credentials stay valid
- * across restarts; `--reset` is what deliberately re-issues everything.
+ * across restarts; `--reset` is what deliberately re-issues everything. There is one state per
+ * ledger (`CHAIN_NETWORK`): DIDs of one ledger mean nothing on the other.
  */
 
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+export interface PublisherKeyRef {
+  /** The signing key in the publishers' store (src/shared/publisher-did.ts). */
+  kmsKeyId: string
+  verificationMethodId: string
+  /** The origin its `LinkedDomains` service names. */
+  origin: string
+}
+
 export interface SeedState {
   issuerDid?: string
-  /** did:hedera per resource key. */
+  /** The publisher's own DID per resource key, held in the publishers' store. */
   dids: Partial<Record<'acmeAgent' | 'pro', string>>
+  /** The signing key of each publisher DID. */
+  publisherKeys?: Partial<Record<'acmeAgent' | 'pro', PublisherKeyRef>>
   /**
    * Heka issuance session per hosted credential. Revocation goes through the session: Heka sets
    * the token status list entries of the credentials it issued in it.
@@ -21,9 +32,16 @@ export interface SeedState {
   seededAt?: string
 }
 
+const network = () => process.env.CHAIN_NETWORK || 'hederaTestnet'
+
 /** Resolved per call, from the directory the process (or a test) runs in. */
 export function statePath(): string {
-  return resolve(process.cwd(), '.seed-state.json')
+  return resolve(process.cwd(), `.seed-state.${network()}.json`)
+}
+
+/** The publishers' key store of the run's ledger; it outlives `--reset` only if the DIDs do. */
+export function publisherStorePath(): string {
+  return resolve(process.cwd(), '.data', network(), 'publishers.db')
 }
 
 export function loadState(): SeedState {

@@ -1,8 +1,9 @@
 .env
 dist/
 
-.seed-state.json
-.seed-state.json.tmp
+.seed-state.*.json
+.seed-state.*.json.tmp
+.data/
 certs/
 .logs/
 

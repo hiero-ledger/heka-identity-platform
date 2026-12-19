@@ -13,7 +13,7 @@ import { dirname, resolve } from 'node:path'
 
 import * as dotenv from 'dotenv'
 
-import { identityServiceFromEnv } from '../shared/identity-service'
+import { identityServiceFor } from '../shared/identity-service'
 import { officerPresentationDefinition } from '../shared/presented-credential'
 import { SimulatedWallet } from '../shared/simulated-wallet'
 
@@ -27,25 +27,26 @@ const OFFICER_PRESENTATION_DEFINITION = officerPresentationDefinition(
 )
 
 async function main() {
-  const identityService = identityServiceFromEnv()
-  const verifierDid = await identityService.prepareWallet()
+  // The seller agent's wallet verifies, as in the demo; the officer credential comes from the registrar's.
+  const verifier = identityServiceFor('seller-one')
+  const verifierDid = await verifier.prepareWallet()
 
-  const { verificationSession, authorizationRequest } = await identityService.createVerificationSession({
+  const { verificationSession, authorizationRequest } = await verifier.createVerificationSession({
     publicVerifierId: verifierDid,
     requestSigner: { method: 'did', did: verifierDid },
     presentationExchange: { definition: OFFICER_PRESENTATION_DEFINITION },
   })
   console.log(`[capture] session ${verificationSession.id}`)
 
-  const wallet = new SimulatedWallet(identityService)
+  const wallet = new SimulatedWallet(identityServiceFor('registrar'))
   await wallet.initialize()
   await wallet.present(authorizationRequest)
 
   // Verification is asynchronous on Heka's side; poll briefly rather than trust the submit.
-  let record = await identityService.getVerificationSession(verificationSession.id)
+  let record = await verifier.getVerificationSession(verificationSession.id)
   for (let attempt = 0; attempt < 20 && record.state !== 'ResponseVerified'; attempt++) {
     await new Promise((resolveWait) => setTimeout(resolveWait, 500))
-    record = await identityService.getVerificationSession(verificationSession.id)
+    record = await verifier.getVerificationSession(verificationSession.id)
   }
   if (record.state !== 'ResponseVerified') throw new Error(`session did not verify (state ${record.state})`)
 

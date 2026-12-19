@@ -1,23 +1,23 @@
 /**
  * Credo-backed implementations of the verification engine's external capabilities:
- * resolving did:hedera and verifying SD-JWT VC signatures.
+ * resolving DIDs of the run's ledger and verifying SD-JWT VC signatures and status.
  *
  * Kept out of src/core so the decision logic stays dependency-light and unit-testable.
  */
 
-import { Agent, ConsoleLogger, DidsModule, LogLevel } from '@credo-ts/core'
+import { Agent, ConsoleLogger, LogLevel } from '@credo-ts/core'
 import { AskarModule } from '@credo-ts/askar'
-import { HederaDidResolver, HederaModule } from '@credo-ts/hedera'
 import { agentDependencies } from '@credo-ts/node'
 import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 
 import { SdJwtVerification, VerifierDependencies } from '../core/verify'
 import { ephemeralSqliteStore } from './askar-store'
-import { hederaNetworksFromEnv } from './holder'
+import { Ledger, ledgerFromEnv, ledgerModules } from './ledger'
 
-export type VerifierAgent = Agent<{ askar: AskarModule; hedera: HederaModule; dids: DidsModule }>
+export type VerifierAgent = Agent<{ askar: AskarModule }>
 
-export function createVerifierAgent(label = 'user-agent-verifier'): VerifierAgent {
+/** Resolves and verifies only: it writes nothing to the ledger, so it holds no endorser key. */
+export function createVerifierAgent(label = 'user-agent-verifier', ledger: Ledger = ledgerFromEnv()): VerifierAgent {
   return new Agent({
     config: {
       logger: new ConsoleLogger(process.env.CREDO_LOG_DEBUG === '1' ? LogLevel.Debug : LogLevel.Error),
@@ -29,10 +29,9 @@ export function createVerifierAgent(label = 'user-agent-verifier'): VerifierAgen
         askar: askarNodeJS,
         store: ephemeralSqliteStore(label, 'user-agent-verifier'),
       }),
-      hedera: new HederaModule({ networks: hederaNetworksFromEnv() }),
-      dids: new DidsModule({ resolvers: [new HederaDidResolver()] }),
+      ...ledgerModules(ledger, { write: false }),
     },
-  })
+  }) as unknown as VerifierAgent
 }
 
 /**

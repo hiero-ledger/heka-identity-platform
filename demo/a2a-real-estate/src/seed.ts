@@ -1,8 +1,11 @@
 /**
  * Idempotent demo seed.
  *
- * Produces everything the demo needs before anything is served:
- *  - a did:hedera per party (TrustCo issuer + the two published resources)
+ * Produces everything the demo needs before anything is served, on the ledger of the run
+ * (`CHAIN_NETWORK`, src/shared/ledger.ts):
+ *  - the issuer's DID, in its Heka wallet (the registrar's client)
+ *  - a DID per published resource, in the publishers' own store, with a signing key and a
+ *    `LinkedDomains` service naming the publisher's origin
  *  - a TrustCo OID4VC issuer offering Resource Passport and Finance Data Officer credentials
  *  - every credential gets its own token status list entry from Heka, so anything can be revoked
  *    independently (through its issuance session)
@@ -17,7 +20,7 @@
  * Usage: yarn seed [--check | --reset]
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 import * as dotenv from 'dotenv'
@@ -25,7 +28,7 @@ import * as dotenv from 'dotenv'
 import { sha256Digest } from './core/digest'
 import { RESOURCE_PASSPORT_VCT, ROLE_CREDENTIAL_VCT } from './core/types'
 import { buildCard, buildCatalog, buildCatalogEntry } from './seed/cards'
-import { clearState, loadState, saveState, statePath, SeedState } from './seed/state'
+import { clearState, loadState, publisherStorePath, saveState, statePath, SeedState } from './seed/state'
 import {
   ACME_DOMAIN,
   DEMO_RESOURCES,
@@ -36,8 +39,10 @@ import {
   cardUrl,
 } from './shared/demo-config'
 import { claimCredentialOffer, createHolderAgent, HolderAgent } from './shared/holder'
-import { IdentityServiceClient, identityServiceFromEnv } from './shared/identity-service'
+import { IdentityServiceClient, identityServiceFor } from './shared/identity-service'
+import { Ledger, ledgerFromEnv } from './shared/ledger'
 import { createOfficerOffer } from './shared/officer-offer'
+import { createPublisherAgent, createPublisherDid } from './shared/publisher-did'
 
 dotenv.config()
 
@@ -51,22 +56,38 @@ function writeStatic(site: string, relativePath: string, content: string): strin
   return target
 }
 
-async function ensureDids(identityService: IdentityServiceClient, state: SeedState) {
+async function ensureDids(identityService: IdentityServiceClient, ledger: Ledger, state: SeedState) {
   if (!state.issuerDid) {
-    console.log('  creating TrustCo issuer DID on Hedera...')
-    state.issuerDid = (await identityService.createDid('hedera')).id
+    console.log(`  creating the TrustCo issuer DID (did:${ledger.didMethod})...`)
+    state.issuerDid = (await identityService.createDid(ledger.didMethod)).id
     saveState(state)
   }
   console.log(`  TrustCo: ${state.issuerDid}`)
 
-  for (const resource of DEMO_RESOURCES) {
-    if (!state.dids[resource.key]) {
-      console.log(`  creating DID for ${resource.displayName}...`)
-      state.dids[resource.key] = (await identityService.createDid('hedera')).id
-      saveState(state)
+  const missing = DEMO_RESOURCES.filter((resource) => !state.dids[resource.key])
+  if (missing.length) {
+    const publishers = createPublisherAgent(ledger, publisherStorePath())
+    await publishers.initialize()
+    try {
+      for (const resource of missing) {
+        console.log(`  creating the publisher DID of ${resource.displayName}...`)
+        const created = await createPublisherDid(publishers, ledger, `https://${resource.domain}`)
+        state.dids[resource.key] = created.did
+        state.publisherKeys = {
+          ...state.publisherKeys,
+          [resource.key]: {
+            kmsKeyId: created.kmsKeyId,
+            verificationMethodId: created.verificationMethodId,
+            origin: created.origin,
+          },
+        }
+        saveState(state)
+      }
+    } finally {
+      await publishers.shutdown()
     }
-    console.log(`  ${resource.displayName}: ${state.dids[resource.key]}`)
   }
+  for (const resource of DEMO_RESOURCES) console.log(`  ${resource.displayName}: ${state.dids[resource.key]}`)
 }
 
 async function ensureIssuer(identityService: IdentityServiceClient, state: SeedState) {
@@ -135,11 +156,12 @@ async function issueResourcePassport(
 }
 
 async function seed() {
-  const identityService = identityServiceFromEnv()
+  const ledger = ledgerFromEnv()
+  const identityService = identityServiceFor('registrar')
   const state = loadState()
 
-  console.log('\n== identities ==')
-  await ensureDids(identityService, state)
+  console.log(`\n== identities (${ledger.network}) ==`)
+  await ensureDids(identityService, ledger, state)
 
   console.log('\n== issuer ==')
   await ensureIssuer(identityService, state)
@@ -154,7 +176,7 @@ async function seed() {
   }
 
   console.log('\n== resource passports ==')
-  const holder = createHolderAgent()
+  const holder = createHolderAgent('seed-holder', ledger)
   await holder.initialize()
 
   const attestationDigests = new Map<string, string>()
@@ -226,6 +248,8 @@ async function main() {
   if (process.argv.includes('--reset')) {
     console.log('resetting seed state — identities and credentials will be re-issued')
     clearState()
+    // The keys of the abandoned publisher DIDs go with them: nothing will update those DIDs again.
+    rmSync(publisherStorePath(), { force: true })
   }
 
   await seed()

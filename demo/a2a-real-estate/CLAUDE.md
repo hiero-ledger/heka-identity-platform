@@ -56,6 +56,13 @@ State what you ran and what it printed. If something is unverified, say which pa
 
 - Tests never need the network or a ledger. Unset `HEDERA_*` and `OPERATOR_*` in the shell before
   running anything that could create DIDs.
+- **Ledgers:** `CHAIN_NETWORK=hederaTestnet|indybesu` (src/shared/ledger.ts). Every `did:hedera` write
+  is paid by the operator account, and the default one is shared: create DIDs only when a step needs
+  them. `src/vendor/indy-besu` is a copy of the Identity Service's module; keep it to the changes its
+  README lists, so it can be synced again.
+- **Heka authentication:** no static tokens. Each party fetches its own short-lived token
+  (src/shared/heka-auth.ts) and acts in its own wallet; never use the shared demo tenant
+  (`GET /demo/token`) for a party.
 - The Askar store must not be in-memory: a pooled in-memory SQLite connection loses its schema.
   `src/shared/askar-store.ts` uses a per-process temp file instead.
 - `scripts/patch-esm-exports.mjs` runs on postinstall and adds a missing `default` export to

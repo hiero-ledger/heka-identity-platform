@@ -18,7 +18,7 @@ import { AiCatalog, AiCatalogEntry, Verdict } from '../core/types'
 import { verifyEntry } from '../core/verify'
 import { createVerifierAgent, verifierDependencies, VerifierAgent } from '../shared/credential-verifier'
 import { ACME_DOMAIN, PRO_DOMAIN, TRUSTCO } from '../shared/demo-config'
-import { identityServiceFromEnv } from '../shared/identity-service'
+import { identityServiceFor } from '../shared/identity-service'
 import { listenOrExit } from '../shared/listen'
 import { loadState } from '../seed/state'
 import { TaskTracker } from './tasks'
@@ -136,7 +136,8 @@ function main() {
   if (!state.issuerDid) throw new Error('no seed state — run `yarn seed` first')
 
   const audit = new AuditLog()
-  const tasks = new TaskTracker(audit, identityServiceFromEnv(), { agentUrl: AGENT_URL })
+  // The simulated holder gets its officer credential from the registrar's wallet.
+  const tasks = new TaskTracker(audit, identityServiceFor('registrar'), { agentUrl: AGENT_URL })
   let verifierReady: Promise<VerifierAgent> | undefined
 
   /** Read per use: `yarn seed --reset` mints a new issuer, and a cached one would refuse everything. */

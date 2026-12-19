@@ -1,0 +1,153 @@
+# The platform part of the A2A real estate demo: Keycloak with the demo's clients, Heka Identity
+# Service with its Postgres, and with the `indybesu` profile a local Indy Besu node. The demo's own
+# services (seed, publisher sites, agents) run on the host with yarn; see README.md.
+#
+#   docker compose up -d --build                       # CHAIN_NETWORK=hederaTestnet
+#   docker compose --profile indybesu up -d --build    # CHAIN_NETWORK=indybesu
+#
+# The Identity Service creates its tenants' DIDs with the methods in IDENTITY_SERVICE_DID_METHODS:
+# `hedera,key` (the default) for Hedera testnet, `indybesu,key` for the local node.
+
+name: a2a-real-estate
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: heka
+      POSTGRES_PASSWORD: heka1
+      POSTGRES_DB: heka-identity-service
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -d heka-identity-service -U heka']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Writes the realm Keycloak imports: the platform realm of heka-sso-service/keycloak (as in the root
+  # Compose) plus the demo's clients, one per party (keycloak/). Keycloak imports a realm only when it does
+  # not exist yet and keeps no data in dev mode, so recreate both after changing an input:
+  # `docker compose up -d --force-recreate keycloak-realm keycloak`.
+  keycloak-realm:
+    image: node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5
+    environment:
+      HEKA_CLIENT_SECRET_REGISTRAR: ${HEKA_CLIENT_SECRET_REGISTRAR:-}
+      HEKA_CLIENT_SECRET_BANK: ${HEKA_CLIENT_SECRET_BANK:-}
+      HEKA_CLIENT_SECRET_SELLER_ONE: ${HEKA_CLIENT_SECRET_SELLER_ONE:-}
+      HEKA_CLIENT_SECRET_SELLER_TWO: ${HEKA_CLIENT_SECRET_SELLER_TWO:-}
+      HEKA_CLIENT_SECRET_SELLER_THREE: ${HEKA_CLIENT_SECRET_SELLER_THREE:-}
+      HEKA_CLIENT_SECRET_SELLER_FOUR: ${HEKA_CLIENT_SECRET_SELLER_FOUR:-}
+    volumes:
+      - ../../heka-sso-service/keycloak/realm-heka-platform.json:/platform/realm-heka-platform.json:ro
+      - ./keycloak:/demo:ro
+      - keycloak-realms:/realms
+    command:
+      - node
+      - /demo/prepare-realm.mjs
+      - /platform/realm-heka-platform.json
+      - /demo/demo-realm.json
+      - /realms/realm-heka-platform.json
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.1
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # The issuer (`iss`) of every token, also of those fetched from the host at http://localhost.
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8080}
+      KC_HEALTH_ENABLED: 'true'
+    volumes:
+      - keycloak-realms:/opt/keycloak/data/import:ro
+    ports:
+      - '${KEYCLOAK_PORT:-8080}:8080'
+    healthcheck:
+      # The image has no curl; the management port (9000) answers /health/ready once the realm is imported.
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000
+          && printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          && grep -q '"UP"' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    depends_on:
+      keycloak-realm:
+        condition: service_completed_successfully
+
+  heka-identity-service:
+    build:
+      context: ../../heka-identity-service
+    environment:
+      MIKRO_ORM_HOST: postgres
+      WALLET_POSTGRES_HOST: postgres
+      EXPRESS_PORT: '3000'
+      # Tokens of the demo's Keycloak: the issuer is the URL the host uses (KC_HOSTNAME), the signing keys
+      # are fetched inside Compose.
+      OIDC_ISSUER_URL: http://localhost:${KEYCLOAK_PORT:-8080}/realms/heka-platform
+      OIDC_JWKS_URI: http://keycloak:8080/realms/heka-platform/protocol/openid-connect/certs
+      OIDC_AUDIENCE: heka-identity-service
+      # Off, as in the root Compose: the parties' roles then name their wallets and restrict nothing.
+      ROLE_MODEL_ENABLED: 'false'
+      DID_METHODS: ${IDENTITY_SERVICE_DID_METHODS:-hedera,key}
+      INDY_BESU_NODE_ADDRESS: http://indy-besu:8545
+      HEDERA_NETWORK: testnet
+      # Empty: the service's built-in, shared testnet operator. Set your own account for anything beyond a
+      # quick try (heka-identity-service/docs/hedera.md).
+      HEDERA_OPERATOR_ID: ${HEDERA_OPERATOR_ID:-}
+      HEDERA_OPERATOR_KEY: ${HEDERA_OPERATOR_KEY:-}
+      # What a phone must reach: offers, requests and token status lists. Use the host's LAN address or a
+      # tunnel for Heka Wallet.
+      APP_ENDPOINT: ${IDENTITY_SERVICE_APP_ENDPOINT:-http://localhost:${IDENTITY_SERVICE_PORT:-3000}}
+      AGENT_OID4VCI_ENDPOINT: ${IDENTITY_SERVICE_AGENT_OID4VCI_ENDPOINT:-http://localhost:${IDENTITY_SERVICE_OID4VC_PORT:-3003}}
+      AGENT_HTTP_ENDPOINT: http://localhost:${IDENTITY_SERVICE_DIDCOMM_HTTP_PORT:-3001}
+      AGENT_WS_ENDPOINT: ws://localhost:${IDENTITY_SERVICE_DIDCOMM_WS_PORT:-3002}
+    # Other ports than the root Compose's when both run (set IDENTITY_SERVICE_URL to match).
+    ports:
+      - '${IDENTITY_SERVICE_PORT:-3000}:3000'
+      - '${IDENTITY_SERVICE_DIDCOMM_HTTP_PORT:-3001}:3001'
+      - '${IDENTITY_SERVICE_DIDCOMM_WS_PORT:-3002}:3002'
+      - '${IDENTITY_SERVICE_OID4VC_PORT:-3003}:3003'
+    healthcheck:
+      test: ['CMD-SHELL', 'curl --fail http://localhost:3000/health || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+
+  # The local Indy Besu network of the root Compose (docker/indy-besu): one QBFT validator with RPC whose
+  # genesis pre-deploys the DID registry and makes well-known development accounts Trustees.
+  indy-besu:
+    profiles: [indybesu]
+    image: hyperledger/besu:24.12.2
+    restart: on-failure
+    environment:
+      BESU_GENESIS_FILE: /config/genesis.json
+      BESU_NODE_PRIVATE_KEY_FILE: /config/nodekey
+      BESU_DATA_PATH: /opt/besu/data
+      BESU_DISCOVERY_ENABLED: 'false'
+      BESU_MIN_GAS_PRICE: '0'
+      BESU_REVERT_REASON_ENABLED: 'true'
+      BESU_PERMISSIONS_ACCOUNTS_CONTRACT_ENABLED: 'true'
+      BESU_PERMISSIONS_ACCOUNTS_CONTRACT_ADDRESS: '0x0000000000000000000000000000000000008888'
+      BESU_RPC_HTTP_ENABLED: 'true'
+      BESU_RPC_HTTP_HOST: 0.0.0.0
+      BESU_RPC_HTTP_API: ETH,NET,WEB3
+      BESU_HOST_ALLOWLIST: '*'
+    volumes:
+      - ../../docker/indy-besu:/config:ro
+    # Published on all interfaces so a phone wallet on the LAN can reach it (Heka Wallet's INDY_BESU_RPC_URL).
+    ports:
+      - '8545:8545'
+
+volumes:
+  postgres-data:
+  keycloak-realms:

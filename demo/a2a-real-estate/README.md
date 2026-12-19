@@ -26,19 +26,41 @@ Work in progress. What runs today:
   client side (task tracking, the simulated holder) and the LLM adapter, with an API but no page
   yet.
 - `src/seed.ts`, `src/sites.ts` — publisher identities, credentials and catalogs, served over HTTPS.
+- `src/shared/ledger.ts`, `src/shared/publisher-did.ts` — the DIDs on Hedera testnet or a local Indy
+  Besu node (`CHAIN_NETWORK`). A seller's DID carries a signing key and a `LinkedDomains` service
+  naming its origin.
+- `src/shared/heka-auth.ts` — every party (registrar, bank, seller agents) is a client of the
+  platform's OIDC provider with its own Heka wallet.
 
 The cast, the catalog format (ARD v1.0 / AI Catalog), the negotiation and the chat page are being
 reworked for the flow above.
 
 ## Development
 
-Requires Node.js 22 and the Yarn release in `.yarn/releases`.
+Requires Node.js 22, the Yarn release in `.yarn/releases` and Docker.
 
 ```bash
 yarn install
 yarn typecheck
 yarn test
 ```
+
+The platform runs in Docker: Keycloak with the platform realm plus a client per party
+([`keycloak/`](keycloak/)), Heka Identity Service, and for `CHAIN_NETWORK=indybesu` a local Indy Besu
+node.
+
+```bash
+cp .env.example .env    # CHAIN_NETWORK and, for Indy Besu, IDENTITY_SERVICE_DID_METHODS=indybesu,key
+docker compose up -d --build                      # Hedera testnet
+docker compose --profile indybesu up -d --build   # or the local Indy Besu node
+yarn check:platform     # every party gets a token the Identity Service accepts; the ledger answers
+yarn seed
+```
+
+The root Compose project uses the same host ports (8080, 3000–3003, 8545). Run one of the two, or move
+this one with `KEYCLOAK_PORT` and `IDENTITY_SERVICE_PORT`, `IDENTITY_SERVICE_DIDCOMM_HTTP_PORT`,
+`IDENTITY_SERVICE_DIDCOMM_WS_PORT`, `IDENTITY_SERVICE_OID4VC_PORT`, and point `OIDC_TOKEN_URL` and
+`IDENTITY_SERVICE_URL` at them.
 
 ## License
 

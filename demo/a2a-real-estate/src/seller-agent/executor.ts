@@ -134,6 +134,9 @@ export class TaskCancelled extends Error {
   }
 }
 
+/** The Identity Service closes the notification socket with this code when its access token expires. */
+const TOKEN_EXPIRED_CLOSE_CODE = 4001
+
 export interface ExecutorOptions {
   /** Long enough for a human to pick up a phone, scan and consent. */
   authorizationTimeoutMs: number
@@ -168,14 +171,22 @@ export class InvoiceAgentExecutor implements AgentExecutor {
   }
 
   /**
-   * Heka pushes verification-session state changes over a WebSocket. The socket does not
-   * survive a restart of the Identity Service (re-creating its container to change the
-   * advertised OID4VC address is a documented step), so reconnect rather than go deaf — and
-   * `waitForVerifiedPresentation` also asks Heka directly, in case a state change fell into the gap.
+   * Heka pushes verification-session state changes over a WebSocket, authenticated with this party's
+   * access token. Heka closes the socket when that token expires (code 4001), and the socket does not
+   * survive a restart of the Identity Service either, so it reconnects with a fresh token rather than go
+   * deaf — and `waitForVerifiedPresentation` also asks Heka directly, in case a state change fell into
+   * the gap.
    */
   private connectNotifications(): void {
+    this.identityService.accessToken().then(
+      (token) => this.openNotifications(token),
+      (error: Error) => this.reconnectNotifications(`no access token: ${error.message}`)
+    )
+  }
+
+  private openNotifications(token: string): void {
     const socket = new WebSocket(this.identityService.notificationsUrl(), {
-      headers: { Authorization: `Bearer ${process.env.IDENTITY_SERVICE_ACCESS_TOKEN}` },
+      headers: { Authorization: `Bearer ${token}` },
     })
     socket.on('open', () => {
       this.reconnects = 0
@@ -186,10 +197,20 @@ export class InvoiceAgentExecutor implements AgentExecutor {
     })
     socket.on('message', (raw: Buffer) => this.onNotification(raw))
     socket.on('close', (code: number) => {
-      const delay = Math.min(30_000, 3_000 * 2 ** this.reconnects++)
-      console.log(`[seller-agent] notification channel closed (${code}); reconnecting in ${delay / 1000}s`)
-      setTimeout(() => this.connectNotifications(), delay)
+      // An expired token is the normal end of a socket, not a failure: reconnect at once with a new one.
+      if (code === TOKEN_EXPIRED_CLOSE_CODE) {
+        console.log('[seller-agent] notification token expired; reconnecting')
+        this.connectNotifications()
+        return
+      }
+      this.reconnectNotifications(`closed (${code})`)
     })
+  }
+
+  private reconnectNotifications(reason: string): void {
+    const delay = Math.min(30_000, 3_000 * 2 ** this.reconnects++)
+    console.log(`[seller-agent] notification channel ${reason}; reconnecting in ${delay / 1000}s`)
+    setTimeout(() => this.connectNotifications(), delay)
   }
 
   private onNotification(raw: Buffer): void {

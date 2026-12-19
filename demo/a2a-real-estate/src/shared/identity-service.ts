@@ -5,7 +5,9 @@
  * Token Status List) that the service sets itself; revocation goes through the issuance session.
  */
 
-import axios, { AxiosInstance } from 'axios'
+import axios, { AxiosError, AxiosInstance, InternalAxiosRequestConfig } from 'axios'
+
+import { clientCredentialsTokenSource, HekaParty, partyCredentialsFromEnv, TokenSource } from './heka-auth'
 
 export interface DidDocument {
   id: string
@@ -55,25 +57,53 @@ const INTERACTIVE_TIMEOUT_MS = 15_000
 /** Ledger writes really are slow: a did:hedera is anchored on testnet. */
 const LEDGER = { timeout: 120_000 }
 
+type RetriedRequest = InternalAxiosRequestConfig & { tokenRetried?: boolean }
+
 export class IdentityServiceClient {
   private readonly api: AxiosInstance
 
   public constructor(
     private readonly baseUrl: string,
-    accessToken: string
+    private readonly tokens: TokenSource
   ) {
-    this.api = axios.create({
-      baseURL: baseUrl,
-      headers: { Authorization: `Bearer ${accessToken}` },
-      timeout: INTERACTIVE_TIMEOUT_MS,
+    this.api = axios.create({ baseURL: baseUrl, timeout: INTERACTIVE_TIMEOUT_MS })
+    this.api.interceptors.request.use(async (config) => {
+      config.headers.set('Authorization', `Bearer ${await this.tokens.get()}`)
+      return config
     })
+    // A token can be refused before its `exp` (the provider revoked it, the clocks differ): fetch a new one and
+    // repeat the request once.
+    this.api.interceptors.response.use(undefined, async (error: AxiosError) => {
+      const config = error.config as RetriedRequest | undefined
+      if (error.response?.status !== 401 || !config || config.tokenRetried) throw error
+      config.tokenRetried = true
+      this.tokens.invalidate()
+      return this.api.request(config)
+    })
+  }
+
+  /** A current access token of this party, for the notification WebSocket. */
+  public accessToken(): Promise<string> {
+    return this.tokens.get()
   }
 
   // ---------- DIDs ----------
 
-  /** Create a public DID. `hedera` anchors it on the Hedera network (see docs/hedera.md). */
-  public async createDid(method: 'hedera' | 'key' | 'indy'): Promise<DidDocument> {
+  /** Create a public DID in this party's wallet; a ledger method anchors it on the ledger. */
+  public async createDid(method: 'hedera' | 'indybesu' | 'key'): Promise<DidDocument> {
     const { data } = await this.api.post<DidDocument>('/dids', { method }, LEDGER)
+    return data
+  }
+
+  /** The DID methods this Identity Service creates DIDs with (its `DID_METHODS`). */
+  public async didMethods(): Promise<string[]> {
+    const { data } = await this.api.get<{ methods: string[] }>('/dids/methods')
+    return data.methods
+  }
+
+  /** The DIDs of this party's wallet. */
+  public async ownDids(): Promise<DidDocument[]> {
+    const { data } = await this.api.get<DidDocument[]>('/dids', { params: { own: true } })
     return data
   }
 
@@ -140,11 +170,8 @@ export class IdentityServiceClient {
   }
 }
 
-export function identityServiceFromEnv(): IdentityServiceClient {
-  const url = process.env.IDENTITY_SERVICE_URL
-  const token = process.env.IDENTITY_SERVICE_ACCESS_TOKEN
-  if (!url || !token) {
-    throw new Error('IDENTITY_SERVICE_URL and IDENTITY_SERVICE_ACCESS_TOKEN must be set (see .env.example)')
-  }
-  return new IdentityServiceClient(url, token)
+/** The Identity Service as one party of the demo: its client, its token and so its wallet. */
+export function identityServiceFor(party: HekaParty, env: NodeJS.ProcessEnv = process.env): IdentityServiceClient {
+  const url = env.IDENTITY_SERVICE_URL || 'http://localhost:3000'
+  return new IdentityServiceClient(url, clientCredentialsTokenSource(partyCredentialsFromEnv(party, env)))
 }

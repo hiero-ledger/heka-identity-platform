@@ -16,7 +16,7 @@ import {
 import { agentCardHandler, jsonRpcHandler, UserBuilder } from '@a2a-js/sdk/server/express'
 import * as dotenv from 'dotenv'
 
-import { identityServiceFromEnv } from '../shared/identity-service'
+import { identityServiceFor } from '../shared/identity-service'
 import { listenOrExit } from '../shared/listen'
 import { agentCard, InvoiceAgentExecutor } from './executor'
 
@@ -32,7 +32,7 @@ const PUBLIC_URL = process.env.SELLER_AGENT_PUBLIC_URL ?? `http://localhost:${PO
 const AUTHORIZATION_TIMEOUT_MS = Number(process.env.AGENT_AUTH_TIMEOUT_MS ?? 180_000)
 
 async function main() {
-  const executor = new InvoiceAgentExecutor(identityServiceFromEnv(), {
+  const executor = new InvoiceAgentExecutor(identityServiceFor('seller-one'), {
     authorizationTimeoutMs: AUTHORIZATION_TIMEOUT_MS,
   })
   await executor.initialize()
