@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { AuditLog } from '../../core/audit'
-import { ChatGate, ChatSession, ChatTools, MAX_TOOL_TURNS } from '../chat'
+import { AuthorizationDecision, ChatGate, ChatSession, ChatTools, MAX_TOOL_TURNS, McpTool, ToolOutcome } from '../chat'
 import { Llm, LlmTurn } from '../llm'
-import { AuthorizationDecision, McpTool, ToolOutcome } from '../mcp-client'
 
 const TOOLS: McpTool[] = [
   { name: 'invoices-list', description: 'List invoices.', requiredScope: null, inputSchema: { type: 'object' } },
@@ -62,20 +61,11 @@ class FakeTools implements ChatTools {
   }
 }
 
-const pending = {
-  requestId: 'req-1',
-  authorizationRequest: 'openid4vp://x',
-  authorizeOrigin: 'http://as',
-  codeVerifier: 'v',
-  scope: 'suppliers:export',
-  resource: 'http://mcp/mcp',
-  startedAt: 'now',
-}
 const ok = (rows: unknown[], authorizedBy?: typeof OFFICER): ToolOutcome => ({
   ok: true,
   result: { rows, authorizedBy },
 })
-const challenge: ToolOutcome = { ok: false, status: 401, requiredScope: 'suppliers:export', pending }
+const challenge: ToolOutcome = { ok: false, status: 401, requiredScope: 'suppliers:export' }
 
 function session(
   llmTurns: LlmTurn[],

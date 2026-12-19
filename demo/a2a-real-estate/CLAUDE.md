@@ -32,9 +32,10 @@ rather than working around it.
 1. **Verification runs in the orchestrator, never in the registry.**
 2. **No verdict may depend on registry-held data** — re-fetch from the publisher.
 3. **Relevance is never trust.** Keep the ARD §7.2 wording next to any score.
-4. **The relying party checks revocation itself — of the credential that was presented.** Heka's
-   verifier does not, and does not constrain the issuer. A new protocol path without its own check
-   has a decorative kill switch.
+4. **Revocation is checked on the credential that was presented.** For SD-JWT VCs Heka's verifier
+   checks the token status list; it does not constrain the issuer or the type, so the relying party
+   checks those and requires a status pointer at the issuer's service. A new protocol path that
+   skips the status check has a decorative kill switch.
 5. **Fail closed** — unreadable status list, unresolvable DID, unreachable card all mean refuse.
 6. **Refusals are audited**, not silently dropped.
 7. **Simulation is labelled.** Who presented a credential is the subject of the demo.

@@ -8,7 +8,7 @@ import { PresentedCredential } from '../presented-credential'
 
 const TRUSTCO = 'did:hedera:testnet:trustco_0.0.1'
 const HOLDER = 'did:key:z6MkHolder#key-1'
-const STATUS_LIST_URL = 'http://localhost:3000/credentials/status/list-1'
+const STATUS_LIST_URL = 'http://localhost:3000/token-status-lists/list-1'
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const digest = (disclosure: string) => createHash('sha256').update(disclosure, 'ascii').digest('base64url')
@@ -16,12 +16,12 @@ const digest = (disclosure: string) => createHash('sha256').update(disclosure, '
 /** What readPresentedCredential returns for the officer credential, with a real compact token. */
 function presentedOfficer(): PresentedCredential {
   const disclosures = [b64(['salt-role', 'role', 'Finance Data Officer']), b64(['salt-org', 'org', 'TrustCo'])]
-  const credentialStatus = { statusListCredential: STATUS_LIST_URL, statusListIndex: 3 }
+  const status = { status_list: { idx: 3, uri: STATUS_LIST_URL } }
   const payload = {
     vct: ROLE_CREDENTIAL_VCT,
     iss: TRUSTCO,
     cnf: { kid: HOLDER },
-    credentialStatus,
+    status,
     _sd_alg: 'sha-256',
     _sd: disclosures.map(digest),
   }
@@ -33,15 +33,15 @@ function presentedOfficer(): PresentedCredential {
     issuer: TRUSTCO,
     holder: HOLDER,
     claims: { ...payload, role: 'Finance Data Officer', org: 'TrustCo' },
-    credentialStatus,
+    status,
     vpToken: `${issuerJwt}~${disclosures.join('~')}~${kbJwt}`,
     verifiedAt: '2026-09-28T10:00:00.000Z',
   }
 }
 
 const LIVE = {
-  statusListCredential: STATUS_LIST_URL,
-  statusListIndex: 3,
+  uri: STATUS_LIST_URL,
+  idx: 3,
   revoked: false,
   checkedAt: '2026-09-28T10:00:01.000Z',
 }
@@ -105,7 +105,7 @@ describe('deniedResult', () => {
 
     expect(result.claims).toBeUndefined()
     expect(result).toMatchObject({ outcome: 'denied', reason, issuer: TRUSTCO, holder: HOLDER })
-    expect(result.status).toMatchObject({ statusListIndex: 3, revoked: true })
+    expect(result.status).toMatchObject({ uri: STATUS_LIST_URL, idx: 3, revoked: true })
     expect(result.vpToken).toBeTruthy()
   })
 

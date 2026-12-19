@@ -24,11 +24,10 @@
  */
 
 import { verifyDigest } from './digest'
-import { checkCredentialStatus } from './status-list'
 import {
   AiCatalogEntry,
-  CredentialStatusClaim,
   ResourcePassportClaims,
+  TokenStatusClaim,
   Verdict,
   VerificationEvidence,
   VerificationResult,
@@ -45,8 +44,13 @@ export interface SdJwtVerification {
 export interface VerifierDependencies {
   /** Resolve a DID; reject/throw when it cannot be resolved. */
   resolveDid(did: string): Promise<{ id: string }>
-  /** Verify an SD-JWT VC's issuer signature and validity window. */
+  /** Verify an SD-JWT VC's issuer signature and validity window, without its status. */
   verifySdJwt(compact: string): Promise<SdJwtVerification>
+  /**
+   * Check the credential's token status list entry right now: `true` when it is revoked. Throws
+   * when the list cannot be fetched or verified, which the engine treats as a refusal.
+   */
+  checkStatus(compact: string, status: TokenStatusClaim): Promise<boolean>
   fetchFn?: typeof fetch
 }
 
@@ -198,15 +202,15 @@ export async function verifyEntry(
   }
 
   // 6. Revocation is live state, so it is checked last and never cached.
-  const status = claims.credentialStatus as CredentialStatusClaim | undefined
-  evidence.statusPointerPresent = Boolean(status)
-  if (!status) {
+  const status = claims.status as TokenStatusClaim | undefined
+  evidence.statusPointerPresent = Boolean(status?.status_list)
+  if (!status?.status_list) {
     // A credential nobody can revoke is not one this relying party will rely on.
     return decided(Verdict.NoStatus, evidence, 'passport carries no status pointer and can never be revoked')
   }
 
   try {
-    evidence.statusRevoked = await checkCredentialStatus(status, fetchFn)
+    evidence.statusRevoked = await options.checkStatus(compact, status)
     evidence.statusListChecked = true
   } catch (error) {
     // Fail closed: an unreadable status list means we cannot claim the credential is live.

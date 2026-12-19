@@ -17,11 +17,13 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { AgentCard, Message, TaskStatusUpdateEvent, TextPart } from '@a2a-js/sdk'
-import { AgentExecutor, ExecutionEventBus, RequestContext } from '@a2a-js/sdk/server'
+import { A2A_PROTOCOL_VERSION, AgentCard, Message, Task, TaskState } from '@a2a-js/sdk'
+import { AgentEvent, AgentExecutor, ExecutionEventBus, RequestContext } from '@a2a-js/sdk/server'
 import { WebSocket } from 'ws'
 
+import { agentMessage, partsToText, stateName, statusUpdate } from '../shared/a2a'
 import { loadState } from '../seed/state'
+import { OFFICER_CREDENTIAL } from '../shared/demo-config'
 import { IdentityServiceClient } from '../shared/identity-service'
 import {
   authorizedResult,
@@ -34,6 +36,7 @@ import {
   officerPresentationDefinition,
   PresentationRefused,
   PresentedCredential,
+  refusalForFailedSession,
   StatusCheck,
 } from '../shared/presented-credential'
 import { retryUntil } from '../shared/retry'
@@ -75,14 +78,15 @@ export function agentCard(publicUrl: string): AgentCard {
   return {
     name: 'Acme Invoice Agent',
     description: 'Autonomous supplier invoice reconciliation and payment preparation.',
-    url: publicUrl,
+    supportedInterfaces: [
+      { protocolBinding: 'JSONRPC', protocolVersion: A2A_PROTOCOL_VERSION, url: publicUrl, tenant: '' },
+    ],
     provider: { organization: 'Acme Corp GmbH', url: 'https://acme-invoices.example' },
     version: '1.0.0',
-    protocolVersion: '1.0',
     capabilities: {
       streaming: true,
       pushNotifications: false,
-      stateTransitionHistory: false,
+      extendedAgentCard: false,
       extensions: [
         {
           uri: IN_TASK_OID4VP_EXTENSION_URI,
@@ -92,8 +96,6 @@ export function agentCard(publicUrl: string): AgentCard {
         } satisfies InTaskOpenId4VpExtension,
       ],
     },
-    securitySchemes: undefined,
-    security: undefined,
     defaultInputModes: ['text'],
     defaultOutputModes: ['text'],
     skills: [
@@ -105,9 +107,12 @@ export function agentCard(publicUrl: string): AgentCard {
         examples: ['Reconcile May supplier invoices and prepare the payment export'],
         inputModes: ['text'],
         outputModes: ['text'],
+        securityRequirements: [],
       },
     ],
-    supportsAuthenticatedExtendedCard: false,
+    securitySchemes: {},
+    securityRequirements: [],
+    signatures: [],
   }
 }
 
@@ -221,13 +226,7 @@ export class InvoiceAgentExecutor implements AgentExecutor {
   public cancelTask = async (taskId: string, eventBus: ExecutionEventBus): Promise<void> => {
     this.cancelled.add(taskId)
     const contextId = this.state.tasks.get(taskId)?.contextId ?? ''
-    eventBus.publish({
-      kind: 'status-update',
-      taskId,
-      contextId,
-      status: { state: 'canceled', timestamp: new Date().toISOString() },
-      final: true,
-    })
+    eventBus.publish(AgentEvent.statusUpdate(statusUpdate(taskId, contextId, TaskState.TASK_STATE_CANCELED, undefined)))
     this.state.taskStep(taskId, contextId, 'canceled', 'Cancelled by the client.')
     this.state.cancelPendingAuthorization(taskId)
   }
@@ -248,57 +247,54 @@ export class InvoiceAgentExecutor implements AgentExecutor {
 
   public async execute(context: RequestContext, eventBus: ExecutionEventBus): Promise<void> {
     const userMessage = context.userMessage
-    // The SDK's id: it keys the task's event bus by it, so `tasks/cancel` finds the running task.
+    // The SDK's ids: it keys the task's event bus by the task id, so `CancelTask` finds the running task.
     const taskId = context.taskId
-    const contextId = userMessage.contextId ?? context.task?.contextId ?? randomUUID()
+    const contextId = context.contextId || randomUUID()
 
-    if (!context.task) {
-      eventBus.publish({
-        kind: 'task',
-        id: taskId,
-        contextId,
-        status: { state: 'submitted', timestamp: new Date().toISOString() },
-        history: [userMessage],
-        metadata: userMessage.metadata,
-      })
-      this.state.taskStep(taskId, contextId, 'submitted')
+    // The client declares the extension in the `A2A-Extensions` header; without it, it cannot answer
+    // an authorization request, so the request is not made (see below).
+    const extensionActive = context.context.requestedExtensions?.includes(IN_TASK_OID4VP_EXTENSION_URI) ?? false
+    if (extensionActive) context.context.addActivatedExtension(IN_TASK_OID4VP_EXTENSION_URI)
+
+    // A2A 1.x: every execution starts with the task (or a message), follow-up turns included.
+    const task: Task = context.task ?? {
+      id: taskId,
+      contextId,
+      status: { state: TaskState.TASK_STATE_SUBMITTED, message: undefined, timestamp: new Date().toISOString() },
+      artifacts: [],
+      history: [userMessage],
+      metadata: userMessage.metadata,
     }
+    eventBus.publish(AgentEvent.task(task))
+    if (!context.task) this.state.taskStep(taskId, contextId, 'submitted')
 
-    const say = (state: 'working' | 'auth-required' | 'completed' | 'failed', text: string, extra?: object) => {
-      // `tasks/cancel` already published the final `canceled`; anything after it would reopen the task.
+    const say = (state: TaskState, text: string, metadata?: Record<string, unknown>) => {
+      // `CancelTask` already published the final `canceled`; anything after it would reopen the task.
       if (this.cancelled.has(taskId)) throw new TaskCancelled()
-      const update: TaskStatusUpdateEvent = {
-        kind: 'status-update',
-        taskId,
-        contextId,
-        status: {
-          state,
-          message: {
-            kind: 'message',
-            role: 'agent',
-            messageId: randomUUID(),
-            parts: [{ kind: 'text', text }],
-            taskId,
-            contextId,
-            ...(extra ?? {}),
-          },
-          timestamp: new Date().toISOString(),
-        },
-        final: state === 'completed' || state === 'failed',
-      }
-      eventBus.publish(update)
-      this.state.taskStep(taskId, contextId, state, text)
+      const extensions = metadata ? [IN_TASK_OID4VP_EXTENSION_URI] : []
+      const message = agentMessage(taskId, contextId, text, { metadata, extensions })
+      eventBus.publish(AgentEvent.statusUpdate(statusUpdate(taskId, contextId, state, message)))
+      this.state.taskStep(taskId, contextId, stateName(state), text)
     }
 
     // Set only when this task ran the authorization itself; a context authorized earlier has none.
     let result: InTaskOpenId4VpAuthorizationResult | undefined
 
     try {
-      say('working', 'Reconciling supplier invoices for the period…')
+      say(TaskState.TASK_STATE_WORKING, 'Reconciling supplier invoices for the period…')
 
       // Routine work needs no authorization; only the export does.
       if (!this.state.authorizedContexts.has(contextId)) {
-        say('working', `Reconciliation complete. ${SENSITIVE_STEP} requires authorization.`)
+        if (!extensionActive) {
+          // Declining at once beats waiting out the authorization timeout for an answer that cannot come.
+          say(
+            TaskState.TASK_STATE_REJECTED,
+            `${SENSITIVE_STEP} requires in-task authorization via ${IN_TASK_OID4VP_EXTENSION_URI}, which this ` +
+              'client did not declare in the `A2A-Extensions` header.'
+          )
+          return
+        }
+        say(TaskState.TASK_STATE_WORKING, `Reconciliation complete. ${SENSITIVE_STEP} requires authorization.`)
 
         const { request, sessionId, expiresAt } = await this.requestAuthorization(taskId, contextId)
         const statusOf = (state: string): InTaskOpenId4VpAuthorizationStatus => ({
@@ -308,18 +304,20 @@ export class InvoiceAgentExecutor implements AgentExecutor {
           requested: OFFICER_REQUESTED,
         })
 
-        say('auth-required', 'Present a Finance Data Officer credential to authorize the payment export.', {
-          metadata: withExtension({ authorizationRequest: request, authorizationStatus: statusOf('RequestCreated') }),
-        })
+        say(
+          TaskState.TASK_STATE_AUTH_REQUIRED,
+          'Present a Finance Data Officer credential to authorize the payment export.',
+          withExtension({ authorizationRequest: request, authorizationStatus: statusOf('RequestCreated') })
+        )
 
         const { presented, status } = await this.awaitAuthorization(taskId, sessionId, expiresAt, (state) => {
           const text = SESSION_STATE_TEXT[state]
-          if (text) say('working', text, { metadata: withExtension({ authorizationStatus: statusOf(state) }) })
+          if (text) say(TaskState.TASK_STATE_WORKING, text, withExtension({ authorizationStatus: statusOf(state) }))
         })
         result = authorizedResult(presented, status)
         this.state.authorizationDecided(result)
         console.log(`[agent] context ${contextId.slice(0, 8)} authorized`)
-        say('working', 'Authorization accepted. Preparing the payment export…')
+        say(TaskState.TASK_STATE_WORKING, 'Authorization accepted. Preparing the payment export…')
       }
 
       // Cancelled while waiting: `canceled` was already published; anything more would reopen the task.
@@ -329,7 +327,7 @@ export class InvoiceAgentExecutor implements AgentExecutor {
         this.state.llmFallback(taskId, contextId, reason)
       )
       if (this.cancelled.has(taskId)) return
-      say('completed', report, result ? { metadata: withExtension({ authorizationResult: result }) } : undefined)
+      say(TaskState.TASK_STATE_COMPLETED, report, result ? withExtension({ authorizationResult: result }) : undefined)
     } catch (error) {
       if (error instanceof TaskCancelled || this.cancelled.has(taskId)) return
       const denied = error instanceof AuthorizationDenied
@@ -337,9 +335,9 @@ export class InvoiceAgentExecutor implements AgentExecutor {
       const message = (error as Error).message
       if (denied && error.result) this.state.authorizationDecided(error.result)
       say(
-        'failed',
+        TaskState.TASK_STATE_FAILED,
         denied ? `Authorization denied: ${message}` : `Agent error: ${message}`,
-        denied && error.result ? { metadata: withExtension({ authorizationResult: error.result }) } : undefined
+        denied && error.result ? withExtension({ authorizationResult: error.result }) : undefined
       )
     } finally {
       this.cancelled.delete(taskId)
@@ -390,7 +388,7 @@ export class InvoiceAgentExecutor implements AgentExecutor {
     try {
       // The session is verified; one failed read of it must not fail a task whose presentation was good.
       const session = await retryUntil(() => this.identityService.getVerificationSession(sessionId), deadline)
-      const evaluated = await evaluateOfficerPresentation(session, {
+      const evaluated = evaluateOfficerPresentation(session, {
         trustedIssuer: loadState().issuerDid,
         statusListOrigin: this.identityService.baseOrigin,
         log: (line) => console.log(`[agent] ${line}`),
@@ -443,6 +441,21 @@ export class InvoiceAgentExecutor implements AgentExecutor {
           resolve()
           return
         }
+        if (state === 'Error') {
+          // Heka's verifier rejected the presentation (a revoked credential among others); its reason
+          // is on the session, not in the notification.
+          clearInterval(poll)
+          const session = await this.identityService.getVerificationSession(sessionId).catch(() => undefined)
+          const refusal = refusalForFailedSession(session ?? { id: sessionId, state }, OFFICER_CREDENTIAL.role)
+          console.log(`[agent] presentation refused by the verifier (${refusal.reason}): ${refusal.message}`)
+          reject(
+            new AuthorizationDenied(
+              refusal.message,
+              deniedResult(sessionId, refusal.message, undefined, refusal.reason)
+            )
+          )
+          return
+        }
         if (Date.now() > deadline) {
           clearInterval(poll)
           reject(new AuthorizationDenied(NO_PRESENTATION_IN_TIME, deniedResult(sessionId, NO_PRESENTATION_IN_TIME)))
@@ -471,7 +484,5 @@ function collectText(context: RequestContext): string {
     ? history
     : [...history, context.userMessage]
 
-  return messages
-    .flatMap((message: Message) => message.parts.filter((p): p is TextPart => p.kind === 'text').map((p) => p.text))
-    .join('\n')
+  return messages.map((message: Message) => partsToText(message.parts)).join('\n')
 }

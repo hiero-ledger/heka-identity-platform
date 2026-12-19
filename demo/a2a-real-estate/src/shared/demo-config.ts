@@ -20,7 +20,7 @@ export const TRUSTCO = {
 
 export interface DemoResource {
   /** Key in the seed state file. */
-  key: 'acmeAgent' | 'acmeMcp' | 'pro'
+  key: 'acmeAgent' | 'pro'
   site: 'acme-site' | 'pro-site'
   domain: string
   namespace: string
@@ -30,7 +30,7 @@ export interface DemoResource {
   tags: string[]
   capabilities: string[]
   representativeQueries: string[]
-  resourceType: 'a2a-agent' | 'mcp-server'
+  resourceType: 'a2a-agent'
   /** IANA media type used by the catalog entry. */
   mediaType: string
   /** File served under /.well-known/ for the resource card. */
@@ -73,23 +73,6 @@ export const DEMO_RESOURCES: DemoResource[] = [
     mediaType: 'application/a2a-agent-card+json',
     cardFile: 'agent-card.json',
     attestationFile: 'agent-passport.sd-jwt',
-    operator: ACME_OPERATOR,
-  },
-  {
-    key: 'acmeMcp',
-    site: 'acme-site',
-    domain: ACME_DOMAIN,
-    namespace: 'finance',
-    name: 'invoice-data',
-    displayName: 'Acme Invoice Data',
-    description: 'Supplier invoice intake, validation and reconciliation data via MCP.',
-    tags: ['finance', 'invoices', 'mcp'],
-    capabilities: ['invoice-data', 'supplier-data'],
-    representativeQueries: ['look up a supplier invoice', 'supplier bank details'],
-    resourceType: 'mcp-server',
-    mediaType: 'application/mcp-server-card+json',
-    cardFile: 'mcp-server-card.json',
-    attestationFile: 'mcp-passport.sd-jwt',
     operator: ACME_OPERATOR,
   },
   {

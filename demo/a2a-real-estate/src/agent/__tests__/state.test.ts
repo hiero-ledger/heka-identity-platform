@@ -4,8 +4,8 @@ import { NO_PRESENTATION_IN_TIME } from '../../shared/authorization-result'
 import { AgentState } from '../state'
 
 const STATUS = {
-  statusListCredential: 'http://localhost:3000/credentials/status/list-1',
-  statusListIndex: 3,
+  uri: 'http://localhost:3000/token-status-lists/list-1',
+  idx: 3,
   revoked: false,
   checkedAt: '2026-09-28T10:00:05.000Z',
 }
@@ -99,11 +99,7 @@ describe('AgentState authorizations', () => {
     expect(state.authorizedContexts.has('c1')).toBe(true)
     expect(state.isDecided('sess-1')).toBe(true)
     expect(types(state).slice(0, 2)).toEqual(['auth.authorized', 'status.checked'])
-    expect(state.journal.list()[1].data).toEqual({
-      statusListCredential: STATUS.statusListCredential,
-      statusListIndex: 3,
-      revoked: false,
-    })
+    expect(state.journal.list()[1].data).toEqual({ uri: STATUS.uri, idx: 3, revoked: false })
     expect(state.counts()).toEqual({ tasks: 1, authorized: 1, denied: 0, contexts: 1 })
   })
 

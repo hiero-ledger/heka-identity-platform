@@ -1,9 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { gzipSync } from 'node:zlib'
-
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { ROLE_CREDENTIAL_VCT } from '../../core/types'
 import { VerificationSessionRecord } from '../identity-service'
@@ -13,10 +11,12 @@ import {
   PresentationPolicy,
   PresentationRefused,
   readPresentedCredential,
+  refusalForFailedSession,
 } from '../presented-credential'
 
 const TRUSTCO = 'did:hedera:testnet:trustco_0.0.1'
-const STATUS_LIST_URL = 'http://localhost:3000/credentials/status/list-1'
+const STATUS_LIST_URL = 'http://localhost:3000/token-status-lists/list-1'
+const STATUS = { status_list: { idx: 3, uri: STATUS_LIST_URL } }
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const digest = (disclosure: string) => createHash('sha256').update(disclosure, 'ascii').digest('base64url')
@@ -31,7 +31,7 @@ function token(
     vct: ROLE_CREDENTIAL_VCT,
     iss: TRUSTCO,
     cnf: { kid: 'did:key:z6MkHolder#key-1' },
-    credentialStatus: { statusListCredential: STATUS_LIST_URL, statusListIndex: 3 },
+    status: STATUS,
     _sd_alg: 'sha-256',
     _sd: disclosures.map(digest),
     ...overrides,
@@ -61,20 +61,19 @@ const policy = (over: Partial<PresentationPolicy> = {}): PresentationPolicy => (
   ...over,
 })
 
-/** A status list response where only `revokedIndex` is set. */
-const statusList = (revokedIndex?: number) => {
-  const bytes = Buffer.alloc(125)
-  if (revokedIndex !== undefined) bytes[Math.floor(revokedIndex / 8)] |= 1 << (7 - (revokedIndex % 8))
-  return {
-    ok: true,
-    json: async () => ({ credentialSubject: { encodedList: `u${gzipSync(bytes).toString('base64url')}` } }),
-  }
-}
-const fetchStub = (revokedIndex?: number) => vi.fn(async () => statusList(revokedIndex)) as unknown as typeof fetch
-
 const refusal = async (promise: Promise<unknown>) => {
   try {
     await promise
+  } catch (error) {
+    return error as PresentationRefused
+  }
+  throw new Error('expected a refusal')
+}
+
+/** The refusal a synchronous call throws. */
+const thrown = (call: () => unknown) => {
+  try {
+    call()
   } catch (error) {
     return error as PresentationRefused
   }
@@ -90,7 +89,7 @@ describe('readPresentedCredential', () => {
       vct: ROLE_CREDENTIAL_VCT,
       issuer: TRUSTCO,
       holder: 'did:key:z6MkHolder#key-1',
-      credentialStatus: { statusListCredential: STATUS_LIST_URL, statusListIndex: 3 },
+      status: STATUS,
     })
     expect(presented.claims.role).toBe('Finance Data Officer')
     expect(presented.vpToken).toBe(token())
@@ -135,97 +134,90 @@ describe('readPresentedCredential', () => {
 })
 
 describe('assertPresentedCredentialValid', () => {
-  it('returns the status check for a live credential from the trusted issuer', async () => {
-    const check = await assertPresentedCredentialValid(readPresentedCredential(session()), policy(), fetchStub())
+  it('returns the status entry Heka checked for a credential from the trusted issuer', () => {
+    const presented = readPresentedCredential(session())
+    const check = assertPresentedCredentialValid(presented, policy())
 
-    expect(check).toMatchObject({ statusListCredential: STATUS_LIST_URL, statusListIndex: 3, revoked: false })
-    expect(check.checkedAt).toMatch(/^\d{4}-/)
+    expect(check).toEqual({ uri: STATUS_LIST_URL, idx: 3, revoked: false, checkedAt: presented.verifiedAt })
   })
 
-  it('refuses a revoked credential with the message the demo shows', async () => {
-    const error = await refusal(
-      assertPresentedCredentialValid(readPresentedCredential(session()), policy(), fetchStub(3))
-    )
-    expect(error.reason).toBe('revoked')
-    expect(error.message).toBe('the Finance Data Officer credential has been revoked by its issuer')
-  })
-
-  it('refuses an unreadable status list (fail closed)', async () => {
-    const fetchFn = vi.fn(async () => ({ ok: false, status: 503 })) as unknown as typeof fetch
-    const error = await refusal(assertPresentedCredentialValid(readPresentedCredential(session()), policy(), fetchFn))
-    expect(error.reason).toBe('status-unavailable')
-    expect(error.message).toMatch(/^status list unavailable, refusing to assume valid: /)
-  })
-
-  it('does not repeat the "status list unavailable" prefix when the list cannot be reached', async () => {
-    const fetchFn = vi.fn(async () => {
-      throw new Error('connect ECONNREFUSED')
-    }) as unknown as typeof fetch
-    const error = await refusal(assertPresentedCredentialValid(readPresentedCredential(session()), policy(), fetchFn))
-    expect(error.reason).toBe('status-unavailable')
-    expect(error.message).toBe(
-      `status list unavailable, refusing to assume valid: connect ECONNREFUSED for ${STATUS_LIST_URL}`
-    )
-  })
-
-  it('refuses an issuer this relying party does not trust', async () => {
-    const fetchFn = fetchStub()
+  it('refuses an issuer this relying party does not trust', () => {
     const presented = readPresentedCredential(session({}, token({ iss: 'did:hedera:testnet:someone_0.0.9' })))
-    const error = await refusal(assertPresentedCredentialValid(presented, policy(), fetchFn))
+    const error = thrown(() => assertPresentedCredentialValid(presented, policy()))
     expect(error.reason).toBe('untrusted-issuer')
     expect(error.message).toBe(
       'credential issued by did:hedera:testnet:someone_0.0.9, which this relying party does not trust'
     )
-    expect(fetchFn).not.toHaveBeenCalled()
   })
 
-  it('refuses a credential without a status pointer', async () => {
-    const fetchFn = vi.fn() as unknown as typeof fetch
-    const presented = readPresentedCredential(session({}, token({ credentialStatus: undefined })))
-    const error = await refusal(assertPresentedCredentialValid(presented, policy(), fetchFn))
+  it('refuses a credential without a status pointer', () => {
+    const presented = readPresentedCredential(session({}, token({ status: undefined })))
+    const error = thrown(() => assertPresentedCredentialValid(presented, policy()))
     expect(error.reason).toBe('no-status')
     expect(error.message).toBe('credential carries no status pointer and cannot be revoked')
-    expect(fetchFn).not.toHaveBeenCalled()
   })
 
-  it('refuses a status pointer outside the issuer service', async () => {
-    const fetchFn = fetchStub()
+  it('refuses a status pointer outside the issuer service', () => {
     const presented = readPresentedCredential(
-      session({}, token({ credentialStatus: { statusListCredential: 'http://evil.example/list', statusListIndex: 3 } }))
+      session({}, token({ status: { status_list: { idx: 3, uri: 'http://evil.example/list' } } }))
     )
-    const error = await refusal(assertPresentedCredentialValid(presented, policy(), fetchFn))
+    const error = thrown(() => assertPresentedCredentialValid(presented, policy()))
     expect(error.reason).toBe('foreign-status-list')
-    expect(fetchFn).not.toHaveBeenCalled()
   })
 
-  it('refuses a status pointer that is not a URL as foreign, without fetching', async () => {
-    const fetchFn = fetchStub()
+  it('refuses a status pointer that is not a URL as foreign', () => {
     const presented = readPresentedCredential(
-      session({}, token({ credentialStatus: { statusListCredential: 'not a url', statusListIndex: 3 } }))
+      session({}, token({ status: { status_list: { idx: 3, uri: 'not a url' } } }))
     )
-    const error = await refusal(assertPresentedCredentialValid(presented, policy(), fetchFn))
+    const error = thrown(() => assertPresentedCredentialValid(presented, policy()))
     expect(error.reason).toBe('foreign-status-list')
     expect(error.message).toBe("credential points at a status list outside the issuer's service")
-    expect(fetchFn).not.toHaveBeenCalled()
   })
 
-  it('refuses a credential whose disclosed role is not the required one', async () => {
-    const fetchFn = fetchStub()
+  it('refuses a credential whose disclosed role is not the required one', () => {
     const presented = readPresentedCredential(session({}, token({}, { role: 'Warehouse Clerk', org: 'TrustCo' })))
-    const error = await refusal(assertPresentedCredentialValid(presented, policy(), fetchFn))
+    const error = thrown(() => assertPresentedCredentialValid(presented, policy()))
     expect(error).toBeInstanceOf(PresentationRefused)
     expect(error.reason).toBe('wrong-role')
     expect(error.message).toBe('credential claim "role" is "Warehouse Clerk", expected "Finance Data Officer"')
-    expect(fetchFn).not.toHaveBeenCalled()
   })
 
-  it('refuses a credential of the wrong type', async () => {
-    const fetchFn = vi.fn() as unknown as typeof fetch
+  it('refuses a credential of the wrong type', () => {
     const presented = readPresentedCredential(session({}, token({ vct: 'urn:heka:resource-passport:v1' })))
-    const error = await refusal(assertPresentedCredentialValid(presented, policy(), fetchFn))
+    const error = thrown(() => assertPresentedCredentialValid(presented, policy()))
     expect(error.reason).toBe('wrong-type')
     expect(error.message).toBe(`credential is not a ${ROLE_CREDENTIAL_VCT}`)
-    expect(fetchFn).not.toHaveBeenCalled()
+  })
+})
+
+describe('refusalForFailedSession', () => {
+  const failed = (errorMessage?: string) => session({ state: 'Error', errorMessage })
+
+  it('names a revoked credential with the message the demo shows', () => {
+    const error = refusalForFailedSession(failed('Status is not valid'), 'Finance Data Officer')
+    expect(error.reason).toBe('revoked')
+    expect(error.message).toBe('the Finance Data Officer credential has been revoked by its issuer')
+  })
+
+  it('names an unreadable status list (fail closed)', () => {
+    const error = refusalForFailedSession(
+      failed('Status verification failed: Received invalid response with status 503 when fetching status list'),
+      'Finance Data Officer'
+    )
+    expect(error.reason).toBe('status-unavailable')
+    expect(error.message).toMatch(/^status list unavailable, refusing to assume valid: /)
+  })
+
+  it('passes any other verifier error on as not verified', () => {
+    const error = refusalForFailedSession(failed('Invalid key binding JWT'), 'Finance Data Officer')
+    expect(error.reason).toBe('not-verified')
+    expect(error.message).toBe('presentation rejected by the verifier: Invalid key binding JWT')
+  })
+
+  it('says so when the verifier gave no reason', () => {
+    expect(refusalForFailedSession(failed(), 'Finance Data Officer').message).toBe(
+      'presentation rejected by the verifier: the verifier rejected the presentation'
+    )
   })
 })
 
@@ -233,31 +225,33 @@ describe('evaluateOfficerPresentation', () => {
   const deps = (over: Partial<Parameters<typeof evaluateOfficerPresentation>[1]> = {}) => ({
     trustedIssuer: TRUSTCO,
     statusListOrigin: 'http://localhost:3000',
-    fetchFn: fetchStub(),
     log: () => undefined,
     ...over,
   })
 
-  it('returns what was presented and the live status check', async () => {
-    const { presented, status } = await evaluateOfficerPresentation(session(), deps())
+  it('returns what was presented and the status entry that was checked', () => {
+    const { presented, status } = evaluateOfficerPresentation(session(), deps())
     expect(presented.claims.role).toBe('Finance Data Officer')
-    expect(status).toMatchObject({ statusListIndex: 3, revoked: false })
+    expect(status).toMatchObject({ idx: 3, revoked: false })
   })
 
-  it('refuses when no trusted issuer is configured, without reading the presentation', async () => {
-    const error = await refusal(evaluateOfficerPresentation(session(), deps({ trustedIssuer: undefined })))
+  it('refuses when no trusted issuer is configured, without reading the presentation', () => {
+    const error = thrown(() => evaluateOfficerPresentation(session(), deps({ trustedIssuer: undefined })))
     expect(error.reason).toBe('untrusted-issuer')
     expect(error.presented).toBeUndefined()
   })
 
-  it('logs the status pointer a revoked credential was judged on, and attaches what was presented', async () => {
+  it('attaches what was presented to a refusal, and logs a foreign status list', () => {
     const lines: string[] = []
-    const error = await refusal(
-      evaluateOfficerPresentation(session(), deps({ fetchFn: fetchStub(3), log: (line) => lines.push(line) }))
+    const error = thrown(() =>
+      evaluateOfficerPresentation(
+        session({}, token({ status: { status_list: { idx: 3, uri: 'http://evil.example/list' } } })),
+        deps({ log: (line) => lines.push(line) })
+      )
     )
-    expect(error.reason).toBe('revoked')
+    expect(error.reason).toBe('foreign-status-list')
     expect(error.presented?.issuer).toBe(TRUSTCO)
-    expect(lines.join(' ')).toMatch(/index 3 on .* -> revoked/)
+    expect(lines.join(' ')).toMatch(/http:\/\/evil\.example is not http:\/\/localhost:3000/)
   })
 })
 
@@ -268,23 +262,21 @@ describe('against a real presentation', () => {
     'utf8'
   ).trim()
 
-  it('accepts the captured officer presentation against an all-clear status list', async () => {
+  // Captured before Heka issued token status lists: the credential carries the old app-layer
+  // `credentialStatus` claim and no `status`. Recapture it with `yarn capture:presentation` from a
+  // credential issued with a token status list.
+  it('refuses the captured officer presentation, which predates token status lists, as unrevocable', () => {
     const presented = readPresentedCredential(session({}, FIXTURE))
-    const fetchFn = fetchStub()
-
-    const check = await assertPresentedCredentialValid(
-      presented,
-      {
+    const error = thrown(() =>
+      assertPresentedCredentialValid(presented, {
         trustedIssuers: [presented.issuer],
         requiredVct: ROLE_CREDENTIAL_VCT,
         statusListOrigin: 'http://localhost:3000',
         credentialLabel: 'Finance Data Officer',
         requiredClaims: { role: 'Finance Data Officer' },
-      },
-      fetchFn
+      })
     )
 
-    expect(check).toMatchObject({ statusListIndex: 3, revoked: false })
-    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(error.reason).toBe('no-status')
   })
 })

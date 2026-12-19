@@ -60,7 +60,9 @@ export function verifierDependencies(agent: VerifierAgent): VerifierDependencies
 
     async verifySdJwt(compact: string): Promise<SdJwtVerification> {
       try {
-        const result = await agent.sdJwtVc.verify({ compactSdJwtVc: compact })
+        // The status is the engine's last step (checkStatus below), so a revoked credential is still
+        // checked for issuer and subject first and its verdict says what is wrong with it.
+        const result = await agent.sdJwtVc.verify({ compactSdJwtVc: compact, disableStatusValidation: true })
 
         if (!result.isValid) {
           return { valid: false, error: describeVerificationError(result) }
@@ -71,6 +73,19 @@ export function verifierDependencies(agent: VerifierAgent): VerifierDependencies
       } catch (error) {
         return { valid: false, error: error instanceof Error ? error.message : String(error) }
       }
+    },
+
+    async checkStatus(compact: string): Promise<boolean> {
+      // Credo fetches the status list token from the credential's `status` claim, verifies it with
+      // the issuer's key (Heka signs the list with the credential's key) and reads the entry. The
+      // signature was checked already; this call is about the status only.
+      const result = await agent.sdJwtVc.verify({ compactSdJwtVc: compact })
+      if (result.isValid) return false
+      const message = describeVerificationError(result)
+      // @sd-jwt/sd-jwt-vc reports a non-zero entry as "Status is not valid". Anything else is a list
+      // that could not be fetched or verified: thrown, so the engine refuses rather than assumes.
+      if (message.includes('Status is not valid')) return true
+      throw new Error(message)
     },
   }
 }

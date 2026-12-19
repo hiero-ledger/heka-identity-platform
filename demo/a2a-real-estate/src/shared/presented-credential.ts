@@ -1,18 +1,18 @@
 /**
  * What a relying party decides about a presented credential — the part Heka does not do.
  *
- * Heka's verifier confirms a presentation is cryptographically sound: issuer signature, key
- * binding, nonce. It does not decide whose credentials this relying party accepts, what type it
- * expected, or whether the credential is still live — and it does not constrain the issuer at
- * all. Both relying parties in this demo (the A2A agent and the authorization server) make those
- * decisions here, against the presented token itself. Nothing is read from the seed state except
- * the trust anchor, and nothing here ever answers "unknown": every failure to evaluate is a
- * refusal with a reason.
+ * Heka's verifier confirms a presentation is cryptographically sound (issuer signature, key
+ * binding, nonce) and, for an SD-JWT VC, that its token status list entry is still valid: a
+ * revoked credential never reaches `ResponseVerified`, the session ends in `Error`. It does not
+ * decide whose credentials this relying party accepts or what type it expected, and it does not
+ * constrain the issuer at all. The relying party makes those decisions here, against the presented
+ * token itself, and requires a status pointer at the issuer's service so the credential can be
+ * revoked at all. Nothing is read from the seed state except the trust anchor, and nothing here
+ * ever answers "unknown": every failure to evaluate is a refusal with a reason.
  */
 
 import { decodeSdJwtPresentation, DecodedSdJwtPresentation, holderBindingOf } from '../core/sd-jwt'
-import { checkCredentialStatus } from '../core/status-list'
-import { CredentialStatusClaim, ROLE_CREDENTIAL_VCT } from '../core/types'
+import { ROLE_CREDENTIAL_VCT, TokenStatusClaim } from '../core/types'
 import { OFFICER_CREDENTIAL } from './demo-config'
 import { VerificationSessionRecord } from './identity-service'
 
@@ -21,9 +21,9 @@ export interface PresentedCredential {
   vct: string
   issuer: string
   holder?: string
-  /** Disclosed and non-selectively-disclosable claims together (role, org, credentialStatus, …). */
+  /** Disclosed and non-selectively-disclosable claims together (role, org, status, …). */
   claims: Record<string, unknown>
-  credentialStatus?: CredentialStatusClaim
+  status?: TokenStatusClaim
   /** The compact SD-JWT presentation as verified by Heka — the holder's own signature over the claim. */
   vpToken: string
   verifiedAt: string
@@ -43,9 +43,11 @@ export interface PresentationPolicy {
   requiredClaims: Record<string, string>
 }
 
+/** The token status list entry of the presented credential, as Heka's verifier checked it. */
 export interface StatusCheck {
-  statusListCredential: string
-  statusListIndex: number
+  /** URL of the status list token. */
+  uri: string
+  idx: number
   revoked: boolean
   checkedAt: string
 }
@@ -112,7 +114,7 @@ export function readPresentedCredential(session: VerificationSessionRecord): Pre
     // Heka accepted the token, so this should not happen — and if it does, it is still a refusal.
     throw malformed((error as Error).message)
   }
-  const status = decoded.claims.credentialStatus as CredentialStatusClaim | undefined
+  const status = decoded.claims.status as TokenStatusClaim | undefined
 
   return {
     sessionId: session.id,
@@ -120,30 +122,29 @@ export function readPresentedCredential(session: VerificationSessionRecord): Pre
     issuer: String(decoded.issuerJwt.payload.iss ?? ''),
     holder: holderBindingOf(decoded),
     claims: decoded.claims,
-    credentialStatus: status,
+    status,
     vpToken,
     verifiedAt: new Date().toISOString(),
   }
 }
 
 /** Origin of a status pointer, or undefined when it is not a URL. Exported so refusals can log it. */
-export function statusListOriginOf(status: CredentialStatusClaim): string | undefined {
+export function statusListOriginOf(status: TokenStatusClaim): string | undefined {
   try {
-    return new URL(String(status.statusListCredential)).origin
+    return new URL(String(status.status_list.uri)).origin
   } catch {
     return undefined
   }
 }
 
 /**
- * Policy plus live status. Resolves with the status check that was performed; rejects with a
- * `PresentationRefused` naming why. Never resolves without having read the status list.
+ * Policy on a presentation Heka verified, status included. Returns the status entry that was
+ * checked; throws a `PresentationRefused` naming why the credential is not accepted.
  */
-export async function assertPresentedCredentialValid(
+export function assertPresentedCredentialValid(
   presented: PresentedCredential,
-  policy: PresentationPolicy,
-  fetchFn: typeof fetch = fetch
-): Promise<StatusCheck> {
+  policy: PresentationPolicy
+): StatusCheck {
   if (presented.vct !== policy.requiredVct) {
     throw new PresentationRefused('wrong-type', `credential is not a ${policy.requiredVct}`)
   }
@@ -162,8 +163,8 @@ export async function assertPresentedCredentialValid(
     }
   }
 
-  const status = presented.credentialStatus
-  if (!status) {
+  const status = presented.status
+  if (!status?.status_list) {
     throw new PresentationRefused('no-status', 'credential carries no status pointer and cannot be revoked')
   }
 
@@ -174,24 +175,26 @@ export async function assertPresentedCredentialValid(
     )
   }
 
-  let revoked: boolean
-  try {
-    revoked = await checkCredentialStatus(status, fetchFn)
-  } catch (error) {
-    // checkCredentialStatus already says "status list unavailable: …" for a failed fetch; keep the cause only.
-    const cause = (error as Error).message.replace(/^status list unavailable: /, '')
-    throw new PresentationRefused('status-unavailable', `status list unavailable, refusing to assume valid: ${cause}`)
-  }
-  if (revoked) {
-    throw new PresentationRefused('revoked', `the ${policy.credentialLabel} credential has been revoked by its issuer`)
-  }
+  // Heka's verifier read this entry before it set ResponseVerified, so the credential was live then.
+  return { uri: status.status_list.uri, idx: status.status_list.idx, revoked: false, checkedAt: presented.verifiedAt }
+}
 
-  return {
-    statusListCredential: status.statusListCredential,
-    statusListIndex: status.statusListIndex,
-    revoked: false,
-    checkedAt: new Date().toISOString(),
+/**
+ * Why Heka's verifier ended a session in `Error`. A revoked credential and an unreadable status list
+ * end there, not in `ResponseVerified`; @sd-jwt/sd-jwt-vc words a non-zero entry "Status is not valid".
+ */
+export function refusalForFailedSession(
+  session: VerificationSessionRecord,
+  credentialLabel: string
+): PresentationRefused {
+  const detail = session.errorMessage ?? 'the verifier rejected the presentation'
+  if (detail.includes('Status is not valid')) {
+    return new PresentationRefused('revoked', `the ${credentialLabel} credential has been revoked by its issuer`)
   }
+  if (/status list/i.test(detail)) {
+    return new PresentationRefused('status-unavailable', `status list unavailable, refusing to assume valid: ${detail}`)
+  }
+  return new PresentationRefused('not-verified', `presentation rejected by the verifier: ${detail}`)
 }
 
 /** The officer credential, disclosing role and organisation only — what both relying parties ask for. */
@@ -219,19 +222,17 @@ export function officerPresentationDefinition(purpose: string) {
 }
 
 /**
- * The relying party's decision on a presentation Heka verified: issuer, type, role and live status,
- * judged on the presented token. One implementation for the agent and the AS, so the two paths
- * cannot drift apart on what they accept. A refusal carries what was presented, when it was read.
+ * The relying party's decision on a presentation Heka verified: issuer, type, role and the status
+ * pointer, judged on the presented token. A refusal carries what was presented, when it was read.
  */
-export async function evaluateOfficerPresentation(
+export function evaluateOfficerPresentation(
   session: VerificationSessionRecord,
   deps: {
     trustedIssuer: string | undefined
     statusListOrigin: string
-    fetchFn?: typeof fetch
     log: (line: string) => void
   }
-): Promise<{ presented: PresentedCredential; status: StatusCheck }> {
+): { presented: PresentedCredential; status: StatusCheck } {
   if (!deps.trustedIssuer) {
     throw new PresentationRefused('untrusted-issuer', 'no trusted issuer configured — run `yarn seed`')
   }
@@ -239,25 +240,18 @@ export async function evaluateOfficerPresentation(
   let presented: PresentedCredential | undefined
   try {
     presented = readPresentedCredential(session)
-    const status = await assertPresentedCredentialValid(
-      presented,
-      {
-        trustedIssuers: [deps.trustedIssuer],
-        requiredVct: ROLE_CREDENTIAL_VCT,
-        statusListOrigin: deps.statusListOrigin,
-        credentialLabel: OFFICER_CREDENTIAL.role,
-        requiredClaims: { role: OFFICER_CREDENTIAL.role },
-      },
-      deps.fetchFn ?? fetch
-    )
-    deps.log(`status checked: index ${status.statusListIndex} on ${status.statusListCredential} -> live`)
+    const status = assertPresentedCredentialValid(presented, {
+      trustedIssuers: [deps.trustedIssuer],
+      requiredVct: ROLE_CREDENTIAL_VCT,
+      statusListOrigin: deps.statusListOrigin,
+      credentialLabel: OFFICER_CREDENTIAL.role,
+      requiredClaims: { role: OFFICER_CREDENTIAL.role },
+    })
+    deps.log(`status checked by the verifier: index ${status.idx} on ${status.uri} -> live`)
     return { presented, status }
   } catch (error) {
     if (!(error instanceof PresentationRefused)) throw error
-    const pointer = presented?.credentialStatus
-    if (error.reason === 'revoked' && pointer) {
-      deps.log(`status checked: index ${pointer.statusListIndex} on ${pointer.statusListCredential} -> revoked`)
-    }
+    const pointer = presented?.status
     if (error.reason === 'foreign-status-list' && pointer) {
       deps.log(`status list origin ${statusListOriginOf(pointer) ?? '(not a URL)'} is not ${deps.statusListOrigin}`)
     }

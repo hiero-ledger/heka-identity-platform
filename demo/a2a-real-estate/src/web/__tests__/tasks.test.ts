@@ -1,7 +1,8 @@
-import { TaskStatusUpdateEvent } from '@a2a-js/sdk'
+import { TaskState, TaskStatusUpdateEvent } from '@a2a-js/sdk'
 import { describe, expect, it } from 'vitest'
 
 import { AuditLog } from '../../core/audit'
+import { agentMessage, statusUpdate as a2aStatusUpdate } from '../../shared/a2a'
 import { IdentityServiceClient } from '../../shared/identity-service'
 
 import { IN_TASK_OID4VP_EXTENSION_URI, InTaskOpenId4VpMessageMetadata } from '../../agent/extension'
@@ -13,28 +14,23 @@ const REQUESTED = {
   claims: ['role', 'org'],
 }
 
+const STATES: Record<string, TaskState> = {
+  working: TaskState.TASK_STATE_WORKING,
+  'auth-required': TaskState.TASK_STATE_AUTH_REQUIRED,
+  completed: TaskState.TASK_STATE_COMPLETED,
+  failed: TaskState.TASK_STATE_FAILED,
+}
+
 function update(
-  state: TaskStatusUpdateEvent['status']['state'],
+  state: 'working' | 'auth-required' | 'completed' | 'failed',
   text: string,
   metadata?: InTaskOpenId4VpMessageMetadata
 ): TaskStatusUpdateEvent {
-  return {
-    kind: 'status-update',
-    taskId: 'agent-task',
-    contextId: 'agent-context',
-    final: state === 'completed' || state === 'failed',
-    status: {
-      state,
-      timestamp: '2026-09-28T10:00:00.000Z',
-      message: {
-        kind: 'message',
-        role: 'agent',
-        messageId: 'm1',
-        parts: [{ kind: 'text', text }],
-        ...(metadata ? { metadata: { [IN_TASK_OID4VP_EXTENSION_URI]: metadata } } : {}),
-      },
-    },
-  }
+  const message = agentMessage('agent-task', 'agent-context', text, {
+    metadata: metadata ? { [IN_TASK_OID4VP_EXTENSION_URI]: metadata } : undefined,
+  })
+  const event = a2aStatusUpdate('agent-task', 'agent-context', STATES[state], message)
+  return { ...event, status: { ...event.status!, timestamp: '2026-09-28T10:00:00.000Z' } }
 }
 
 const fresh = (): TrackedTask => ({
@@ -92,13 +88,13 @@ describe('applyStatusUpdate', () => {
   it('keeps the source the Trust Lens set', () => {
     const task = fresh()
     applyStatusUpdate(task, authRequired())
-    task.authorization!.source = 'wallet'
+    task.authorization!.source = 'simulated'
     applyStatusUpdate(
       task,
       statusUpdate('ResponseVerified', 'Presentation verified; checking the credential’s status.')
     )
 
-    expect(task.authorization).toMatchObject({ state: 'verified', source: 'wallet' })
+    expect(task.authorization).toMatchObject({ state: 'verified', source: 'simulated' })
   })
 
   it('settles as authorized with the presentation on completed', () => {
@@ -189,7 +185,7 @@ describe('TaskTracker.start', () => {
     const used: unknown[] = []
     const tasks = new TaskTracker(new AuditLog(), {} as IdentityServiceClient, {
       agentUrl: 'http://agent',
-      client: (card) => {
+      client: async (card) => {
         used.push(card)
         return {
           // A stand-in for the SDK's stream: records the request and ends at once.
@@ -207,7 +203,9 @@ describe('TaskTracker.start', () => {
     await tasks.start(target, 'Run it again', undefined, 'ctx-1')
     await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(sent[0]).toMatchObject({ message: { contextId: 'ctx-1', parts: [{ text: 'Run it again' }] } })
+    expect(sent[0]).toMatchObject({
+      message: { contextId: 'ctx-1', parts: [{ content: { $case: 'text', value: 'Run it again' } }] },
+    })
   })
 
   it('talks to the verified card when it has one, and to the configured URL otherwise', async () => {

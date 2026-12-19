@@ -12,20 +12,7 @@ const PRO_AGENT_DID = 'did:hedera:testnet:proagent_0.0.3'
 
 const CARD = '{"name":"Acme Invoice Agent"}'
 const ATTESTATION = 'eyJhbGciOiJFZERTQSJ9.payload.signature~'
-const STATUS_LIST_URL = 'http://localhost:3000/credentials/status/list-1'
-
-/** A status list where only index 7 is revoked. */
-const statusListResponse = (revokedIndex?: number) => {
-  const bytes = Buffer.alloc(125)
-  if (revokedIndex !== undefined) bytes[Math.floor(revokedIndex / 8)] |= 1 << (7 - (revokedIndex % 8))
-  const { gzipSync } = require('node:zlib')
-  return {
-    ok: true,
-    json: async () => ({
-      credentialSubject: { encodedList: `u${gzipSync(bytes).toString('base64url')}` },
-    }),
-  }
-}
+const STATUS = { status_list: { idx: 3, uri: 'http://localhost:3000/token-status-lists/list-1' } }
 
 const passportClaims = (overrides: Record<string, unknown> = {}) => ({
   vct: RESOURCE_PASSPORT_VCT,
@@ -36,7 +23,7 @@ const passportClaims = (overrides: Record<string, unknown> = {}) => ({
   resource_card_url: `https://${ACME_DOMAIN}/.well-known/agent-card.json`,
   resource_card_digest: sha256Digest(CARD),
   operator: { legal_name: 'Acme Corp GmbH', domain: ACME_DOMAIN },
-  credentialStatus: { statusListCredential: STATUS_LIST_URL, statusListIndex: 3 },
+  status: STATUS,
   ...overrides,
 })
 
@@ -59,15 +46,11 @@ const entry = (overrides: Partial<AiCatalogEntry> = {}): AiCatalogEntry => ({
   ...overrides,
 })
 
-/** Fetch stub: attestation, card and status list, keyed by URL shape. */
-const fetchStub = (opts: { attestation?: string; card?: string; revokedIndex?: number; statusFails?: boolean } = {}) =>
+/** Fetch stub: attestation and card, keyed by URL shape. */
+const fetchStub = (opts: { attestation?: string; card?: string } = {}) =>
   vi.fn(async (url: string) => {
     if (url.includes('/attestations/')) return { ok: true, text: async () => opts.attestation ?? ATTESTATION }
     if (url.includes('agent-card.json')) return { ok: true, text: async () => opts.card ?? CARD }
-    if (url.includes('/credentials/status/')) {
-      if (opts.statusFails) return { ok: false, status: 503 }
-      return statusListResponse(opts.revokedIndex)
-    }
     return { ok: false, status: 404 }
   }) as unknown as typeof fetch
 
@@ -79,6 +62,7 @@ const options = (over: Partial<VerifierOptions> = {}): VerifierOptions => ({
     issuer: TRUSTCO,
     payload: passportClaims() as never,
   }),
+  checkStatus: async () => false,
   fetchFn: fetchStub(),
   ...over,
 })
@@ -211,43 +195,12 @@ describe('verifyEntry', () => {
   })
 
   it('returns REVOKED when the issuer has revoked that credential', async () => {
-    const result = await verifyEntry(
-      entry(),
-      acme,
-      options({
-        fetchFn: fetchStub({ revokedIndex: 7 }),
-        verifySdJwt: async () => ({
-          valid: true,
-          issuer: TRUSTCO,
-          payload: passportClaims({
-            credentialStatus: { statusListCredential: STATUS_LIST_URL, statusListIndex: 7 },
-          }) as never,
-        }),
-      })
-    )
+    const checkStatus = vi.fn(async () => true)
+    const result = await verifyEntry(entry(), acme, options({ checkStatus }))
 
     expect(result.verdict).toBe(Verdict.Revoked)
     expect(result.evidence.statusRevoked).toBe(true)
-  })
-
-  it('stays VERIFIED when a different index on the same status list is revoked', async () => {
-    const result = await verifyEntry(
-      entry(),
-      acme,
-      options({
-        fetchFn: fetchStub({ revokedIndex: 7 }),
-        verifySdJwt: async () => ({
-          valid: true,
-          issuer: TRUSTCO,
-          payload: passportClaims({
-            credentialStatus: { statusListCredential: STATUS_LIST_URL, statusListIndex: 3 },
-          }) as never,
-        }),
-      })
-    )
-
-    expect(result.verdict).toBe(Verdict.Verified)
-    expect(result.evidence.statusRevoked).toBe(false)
+    expect(checkStatus).toHaveBeenCalledWith(ATTESTATION, STATUS)
   })
 
   it('fails closed to REVOKED when the status list cannot be read', async () => {
@@ -255,14 +208,9 @@ describe('verifyEntry', () => {
       entry(),
       acme,
       options({
-        fetchFn: fetchStub({ statusFails: true }),
-        verifySdJwt: async () => ({
-          valid: true,
-          issuer: TRUSTCO,
-          payload: passportClaims({
-            credentialStatus: { statusListCredential: STATUS_LIST_URL, statusListIndex: 3 },
-          }) as never,
-        }),
+        checkStatus: async () => {
+          throw new Error('Received invalid response with status 503')
+        },
       })
     )
 
@@ -278,7 +226,7 @@ describe('verifyEntry', () => {
         verifySdJwt: async () => ({
           valid: true,
           issuer: TRUSTCO,
-          payload: passportClaims({ credentialStatus: undefined }) as never,
+          payload: passportClaims({ status: undefined }) as never,
         }),
       })
     )

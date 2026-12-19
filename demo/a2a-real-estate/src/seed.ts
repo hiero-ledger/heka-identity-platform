@@ -2,9 +2,10 @@
  * Idempotent demo seed.
  *
  * Produces everything the demo needs before anything is served:
- *  - a did:hedera per party (TrustCo issuer + the three published resources)
+ *  - a did:hedera per party (TrustCo issuer + the two published resources)
  *  - a TrustCo OID4VC issuer offering Resource Passport and Finance Data Officer credentials
- *  - a status list, one index per credential, so anything can be revoked independently
+ *  - every credential gets its own token status list entry from Heka, so anything can be revoked
+ *    independently (through its issuance session)
  *  - resource cards, then Resource Passports pinning those cards, then catalogs pinning
  *    those passports — each layer digest-bound to the one below
  *  - a credential offer for the operator's Finance Data Officer credential (scan with Heka Wallet)
@@ -42,10 +43,6 @@ dotenv.config()
 
 const STATIC_ROOT = resolve(process.cwd(), 'static')
 const AGENT_URL = process.env.ACME_AGENT_URL ?? `http://localhost:${process.env.ACME_AGENT_PORT ?? 10003}/`
-/** Where the MCP card says the server is. Under Docker the seed runs with MCP_PUBLIC_URL=http://trustlens-mcp:4400. */
-const MCP_URL = process.env.MCP_PUBLIC_URL ?? `http://localhost:${process.env.MCP_PORT ?? 4400}`
-
-const STATUS_INDEXES = { acmeAgent: 0, acmeMcp: 1, pro: 2, officer: 3 } as const
 
 function writeStatic(site: string, relativePath: string, content: string): string {
   const target = resolve(STATIC_ROOT, site, relativePath)
@@ -72,7 +69,7 @@ async function ensureDids(identityService: IdentityServiceClient, state: SeedSta
   }
 }
 
-async function ensureIssuerAndStatusList(identityService: IdentityServiceClient, state: SeedState) {
+async function ensureIssuer(identityService: IdentityServiceClient, state: SeedState) {
   const issuerDid = state.issuerDid as string
 
   try {
@@ -86,13 +83,6 @@ async function ensureIssuerAndStatusList(identityService: IdentityServiceClient,
     const message = (error as { response?: { data?: { message?: string } } })?.response?.data?.message ?? ''
     console.log(`  issuer already registered${message ? ` (${message})` : ''}`)
   }
-
-  if (!state.statusListId) {
-    state.statusListId = await identityService.createStatusList(issuerDid)
-    state.statusIndexes = { ...STATUS_INDEXES }
-    saveState(state)
-  }
-  console.log(`  status list: ${identityService.statusListUrl(state.statusListId)}`)
 }
 
 /**
@@ -110,10 +100,8 @@ async function issueResourcePassport(
   cardDigest: string
 ): Promise<string> {
   const issuerDid = state.issuerDid as string
-  const statusListId = state.statusListId as string
-  const statusListIndex = state.statusIndexes[resource.key] as number
 
-  const { credentialOffer } = await identityService.createIssuanceOffer(issuerDid, [
+  const { issuanceSession, credentialOffer } = await identityService.createIssuanceOffer(issuerDid, [
     {
       format: 'vc+sd-jwt',
       credentialSupportedId: 'ResourcePassport',
@@ -131,17 +119,19 @@ async function issueResourcePassport(
           kyb_ref: resource.operator.kybRef,
         },
         capabilities: resource.capabilities,
-        credentialStatus: {
-          statusListCredential: identityService.statusListUrl(statusListId),
-          statusListIndex,
-        },
       },
       // Resource passports are public attestations — nothing is selectively disclosed.
       disclosureFrame: { _sd: [] },
     },
   ])
 
-  return claimCredentialOffer(holder, credentialOffer)
+  const compact = await claimCredentialOffer(holder, credentialOffer)
+  // The session is what revocation names; Heka set the credential's `status` claim when it issued it.
+  if (issuanceSession.id) {
+    state.issuanceSessions[resource.key] = issuanceSession.id
+    saveState(state)
+  }
+  return compact
 }
 
 async function seed() {
@@ -151,13 +141,13 @@ async function seed() {
   console.log('\n== identities ==')
   await ensureDids(identityService, state)
 
-  console.log('\n== issuer and revocation ==')
-  await ensureIssuerAndStatusList(identityService, state)
+  console.log('\n== issuer ==')
+  await ensureIssuer(identityService, state)
 
   console.log('\n== resource cards ==')
   const cardDigests = new Map<string, string>()
   for (const resource of DEMO_RESOURCES) {
-    const card = `${JSON.stringify(buildCard(resource, AGENT_URL, MCP_URL), null, 2)}\n`
+    const card = `${JSON.stringify(buildCard(resource, AGENT_URL), null, 2)}\n`
     writeStatic(resource.site, `.well-known/${resource.cardFile}`, card)
     cardDigests.set(resource.key, sha256Digest(card))
     console.log(`  ${resource.site}/${resource.cardFile} (${cardDigests.get(resource.key)})`)
@@ -219,7 +209,6 @@ function check() {
   const state = loadState()
   const missing: string[] = []
   if (!state.issuerDid) missing.push('issuerDid')
-  if (!state.statusListId) missing.push('statusListId')
   for (const resource of DEMO_RESOURCES) {
     if (!state.dids[resource.key]) missing.push(`dids.${resource.key}`)
   }

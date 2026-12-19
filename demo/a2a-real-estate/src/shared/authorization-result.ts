@@ -6,9 +6,9 @@
  * defines such a thing: it is a demo addition (see src/agent/extension.ts) so the Trust Lens can
  * show what was asked and what was verified without reading the verifier's session itself.
  *
- * `claims` holds only what the holder chose to disclose. `credentialStatus` is a claim the wallet
- * never chose to show (it is not selectively disclosable), so it travels as `status` — the relying
- * party's own check — rather than as something the person presented.
+ * `claims` holds only what the holder chose to disclose. The credential's `status` claim is one the
+ * wallet never chose to show (the issuer sets it and it is not selectively disclosable), so it
+ * travels as `status`, the check that was made, rather than as something the person presented.
  */
 
 import { InTaskOpenId4VpAuthorizationResult, InTaskOpenId4VpRequested } from '../agent/extension'
@@ -84,10 +84,10 @@ export function deniedResult(
   result.credentialType = presented.vct
   result.vpToken = presented.vpToken
   result.verifiedAt = presented.verifiedAt
-  if (refusal === 'revoked' && presented.credentialStatus) {
+  if (refusal === 'revoked' && presented.status?.status_list) {
     // The pointer only: the claim is issuer-controlled and travels to the client and the audit.
-    const { statusListCredential, statusListIndex } = presented.credentialStatus
-    result.status = { statusListCredential, statusListIndex, revoked: true, checkedAt: new Date().toISOString() }
+    const { uri, idx } = presented.status.status_list
+    result.status = { uri, idx, revoked: true, checkedAt: new Date().toISOString() }
   }
   return result
 }

@@ -8,16 +8,16 @@
  */
 
 import { InTaskOpenId4VpAuthorizationResult, InTaskOpenId4VpRequested } from '../agent/extension'
-import { DeliveryState } from './wallet-delivery'
 
-export type PresentationSource = 'wallet' | 'qr' | 'simulated' | 'unknown'
+/** `qr`: the person scanned the request with Heka Wallet; `simulated`: the in-process holder. */
+export type PresentationSource = 'qr' | 'simulated' | 'unknown'
 
 /** `failed`: the exchange ended without a decision — the agent errored, nobody refused a credential. */
 export type AuthorizationState =
   'requested' | 'wallet-fetched' | 'verified' | 'authorized' | 'denied' | 'expired' | 'failed'
 
 export interface AuthorizationView {
-  /** The openid4vp:// URI — what the QR encodes and what is pushed to the wallet. */
+  /** The openid4vp:// URI — what the QR encodes. */
   request: string
   clientId?: string
   sessionId?: string
@@ -25,8 +25,6 @@ export interface AuthorizationView {
   /** The relying party's own deadline (the agent's timeout); the MCP path has none. */
   expiresAt?: string
   requested?: InTaskOpenId4VpRequested
-  /** Last attempt to push the request to the operator's wallet, if any. */
-  delivery?: DeliveryState
   source?: PresentationSource
 }
 

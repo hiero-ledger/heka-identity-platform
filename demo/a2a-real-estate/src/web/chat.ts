@@ -19,8 +19,36 @@
 
 import { AuditLog } from '../core/audit'
 import { Llm, LlmMessage, LlmToolRequest } from './llm'
-import { AuthorizationDecision, McpTool, ToolOutcome, ToolResult } from './mcp-client'
 import { PresentationView } from './presentation'
+
+/** A tool the model may call. `requiredScope` names the scope a call needs; null when it needs none. */
+export interface McpTool {
+  name: string
+  description?: string
+  requiredScope: string | null
+  inputSchema: Record<string, unknown>
+}
+
+export interface ToolResult {
+  rows: unknown[]
+  authorizedBy?: { role?: string; org?: string }
+}
+
+/** A call's outcome: a result, a challenge naming the scope it needs (401/403), or an error. */
+export type ToolOutcome =
+  | { ok: true; result: ToolResult }
+  | { ok: false; status: 401 | 403; requiredScope: string }
+  | { ok: false; status: 'error'; message: string }
+
+/** How the last authorization ended; the loop reads it to know whether a paused call may be retried. */
+export interface AuthorizationDecision {
+  at: string
+  granted: boolean
+  /** Over without a decision: nobody refused, the exchange broke. */
+  incomplete?: boolean
+  reason?: string
+  presentation?: PresentationView
+}
 
 export type ChatState = 'idle' | 'thinking' | 'calling-tool' | 'paused-authorization' | 'error'
 export type ToolStepStatus = 'running' | 'ok' | 'paused' | 'retried' | 'denied' | 'refused' | 'error'

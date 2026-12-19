@@ -163,12 +163,8 @@ export class AgentState {
     this.journal.record({
       type: 'status.checked',
       ...ids(record),
-      text: `status list index ${status.statusListIndex} -> ${status.revoked ? 'revoked' : 'live'}`,
-      data: {
-        statusListCredential: status.statusListCredential,
-        statusListIndex: status.statusListIndex,
-        revoked: status.revoked,
-      },
+      text: `status list index ${status.idx} -> ${status.revoked ? 'revoked' : 'live'}`,
+      data: { uri: status.uri, idx: status.idx, revoked: status.revoked },
     })
   }
 

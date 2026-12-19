@@ -11,9 +11,10 @@
  * client would move Heka's session to `RequestUriRetrieved` and corrupt the very signal being
  * shown, so everything the client learns travels in-band from the relying party.
  *
- * The agent marks only `completed` and `failed` final, so `auth-required` reaches a client on a
- * stream (or with `blocking: false` and `tasks/get`); a blocking `message/send` returns only once
- * the task has ended, too late to present. The Trust Lens streams.
+ * `auth-required` is not a terminal state in A2A 1.x, so a client streaming the task sees the
+ * request and keeps the stream open while the person presents; the same task then resumes. A
+ * blocking `SendMessage` returns only once the task has ended, too late to present, so the client
+ * streams.
  */
 
 import { AgentExtension, ExtensionURI } from '@a2a-js/sdk'
@@ -21,13 +22,12 @@ import { AgentExtension, ExtensionURI } from '@a2a-js/sdk'
 import type { StatusCheck } from '../shared/presented-credential'
 
 export const IN_TASK_OID4VP_EXTENSION_URI: ExtensionURI =
-  'https://github.com/DSRCorporation/a2a-oid4vp-in-task-auth-extension/tree/main/v1'
+  'https://github.com/a2aproject/experimental-ext-oid4vp-auth/tree/main/v1'
 
-/** Spec (v1): carried on `auth-required`. */
-export interface InTaskOpenId4VpAuthorizationRequest {
-  client_id: string
-  request_uri: string
-}
+/** Spec (v1): carried on `auth-required`, by reference (`request_uri`) or by value (`request`). */
+export type InTaskOpenId4VpAuthorizationRequest =
+  | { client_id: string; request_uri: string; request?: never }
+  | { client_id: string; request: Record<string, unknown>; request_uri?: never }
 
 /** Demo addition: the presentation definition in plain fields, so the UI can say what is asked before anyone scans. */
 export interface InTaskOpenId4VpRequested {

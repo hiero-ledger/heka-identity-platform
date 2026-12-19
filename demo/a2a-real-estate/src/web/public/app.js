@@ -339,7 +339,7 @@ function presentationCard(presentation, compact = false) {
     .map(([name, value]) => `<span class="chip">${escapeHtml(name)} · ${escapeHtml(String(value))}</span>`)
     .join(' ')
   const statusText = status
-    ? `${status.revoked ? 'revoked' : 'live'} · index ${status.statusListIndex} · checked ${ui.formatWhen(status.checkedAt)}`
+    ? `${status.revoked ? 'revoked' : 'live'} · index ${status.idx} · checked ${ui.formatWhen(status.checkedAt)}`
     : 'not checked'
   const code = (value) => `<code title="${escapeHtml(value)}">${escapeHtml(shorten(value))}</code>`
 

@@ -47,7 +47,8 @@ export function llmEnabled(): boolean {
  */
 const LLM_TIMEOUT_MS = 15_000
 
-type Genkit = ReturnType<typeof import('genkit').genkit>
+// Genkit is ESM, loaded with a dynamic import; its type has to come from the same (ESM) declarations.
+type Genkit = ReturnType<typeof import('genkit', { with: { 'resolution-mode': 'import' } }).genkit>
 let ai: Promise<Genkit> | undefined
 
 /** One Genkit instance per process, built on first use; a failed build is retried next time. */

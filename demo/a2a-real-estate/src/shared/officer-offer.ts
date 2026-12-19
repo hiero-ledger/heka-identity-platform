@@ -4,7 +4,7 @@
  * Three callers need an identical offer: the seed (prints it for a phone), the simulated holder
  * (claims it in-process) and the TrustCo Console (pushes it to the wallet over DIDComm). Offers
  * carry a single-use pre-authorized code, so each caller mints its own — but the credential must
- * be the same in every case, status-bound to the officer's slot in the issuer's status list.
+ * be the same in every case. Heka gives each one its own token status list entry.
  */
 
 import { ROLE_CREDENTIAL_VCT } from '../core/types'
@@ -14,14 +14,12 @@ import { IssuanceOfferCredential, IssuanceOfferResponse } from './identity-servi
 
 /** The slice of the Identity Service client this needs; narrow so it is testable offline. */
 export interface OfficerOfferIssuer {
-  statusListUrl(statusListId: string): string
   createIssuanceOffer(publicIssuerId: string, credentials: IssuanceOfferCredential[]): Promise<IssuanceOfferResponse>
 }
 
 export async function createOfficerOffer(issuer: OfficerOfferIssuer, state: SeedState): Promise<string> {
-  const { issuerDid, statusListId } = state
-  const statusListIndex = state.statusIndexes.officer
-  if (!issuerDid || !statusListId || statusListIndex === undefined) {
+  const { issuerDid } = state
+  if (!issuerDid) {
     throw new Error('no seed state for the officer credential — run `yarn seed` first')
   }
 
@@ -34,10 +32,6 @@ export async function createOfficerOffer(issuer: OfficerOfferIssuer, state: Seed
         vct: ROLE_CREDENTIAL_VCT,
         role: OFFICER_CREDENTIAL.role,
         org: TRUSTCO.legalName,
-        credentialStatus: {
-          statusListCredential: issuer.statusListUrl(statusListId),
-          statusListIndex,
-        },
       },
       // The operator discloses only role and org when authorizing a task.
       disclosureFrame: { _sd: [...OFFICER_CREDENTIAL.disclosed] },

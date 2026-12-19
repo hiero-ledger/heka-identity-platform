@@ -55,7 +55,7 @@ export interface ResourcePassportClaims {
   vct: typeof RESOURCE_PASSPORT_VCT
   resource_did: string
   resource_name: string
-  resource_type: 'a2a-agent' | 'mcp-server'
+  resource_type: 'a2a-agent'
   resource_card_url: string
   resource_card_digest: string
   operator: {
@@ -64,14 +64,18 @@ export interface ResourcePassportClaims {
     kyb_ref?: string
   }
   capabilities?: string[]
-  /** App-layer status binding (spec/ADR-001): W3C Bitstring Status List pointer */
-  credentialStatus?: CredentialStatusClaim
+  /** Set by Heka on every SD-JWT VC it issues: an IETF Token Status List entry. */
+  status?: TokenStatusClaim
 }
 
-export interface CredentialStatusClaim {
-  /** Public URL of the BitstringStatusListCredential (Heka: GET /credentials/status/{id}) */
-  statusListCredential: string
-  statusListIndex: number
+/** The `status` claim of an SD-JWT VC (IETF Token Status List). */
+export interface TokenStatusClaim {
+  status_list: {
+    /** Index of this credential in the list. */
+    idx: number
+    /** Public URL of the status list token (Heka: GET /token-status-lists/{id}). */
+    uri: string
+  }
 }
 
 // ---------- Verdicts ----------

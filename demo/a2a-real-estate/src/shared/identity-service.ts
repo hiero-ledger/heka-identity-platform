@@ -1,14 +1,11 @@
 /**
  * Typed client for the Heka Identity Service REST API.
  *
- * Only the endpoints this demo needs. All shapes below were verified against a running
- * instance (see spec/ADR-001) — notably that credential payloads are arbitrary objects,
- * which is what lets us carry our own `credentialStatus` claim (spec/ADR-001).
+ * Only the endpoints this demo needs. Every SD-JWT VC Heka issues carries a `status` claim (IETF
+ * Token Status List) that the service sets itself; revocation goes through the issuance session.
  */
 
 import axios, { AxiosInstance } from 'axios'
-
-import { BitstringStatusListCredential } from '../core/status-list'
 
 export interface DidDocument {
   id: string
@@ -43,6 +40,8 @@ export interface VerificationSessionResponse {
 export interface VerificationSessionRecord {
   id: string
   state: string
+  /** Set when `state` is `Error`: why the verifier rejected the presentation. */
+  errorMessage?: string
   sharedAttributes?: Record<string, unknown>
   authorizationResponsePayload?: {
     vp_token?: unknown
@@ -51,7 +50,7 @@ export interface VerificationSessionRecord {
   }
 }
 
-/** Interactive calls (sessions, offers, status lists) must fail fast: a poll every 2 s depends on them. */
+/** Interactive calls (sessions, offers, revocation) must fail fast: a poll every 2 s depends on them. */
 const INTERACTIVE_TIMEOUT_MS = 15_000
 /** Ledger writes really are slow: a did:hedera is anchored on testnet. */
 const LEDGER = { timeout: 120_000 }
@@ -128,28 +127,11 @@ export class IdentityServiceClient {
     return new URL(this.baseUrl).origin
   }
 
-  // ---------- Bitstring status lists (revocation, spec/ADR-001) ----------
+  // ---------- Revocation ----------
 
-  public async createStatusList(issuer: string, size = 1000, purpose = 'revocation'): Promise<string> {
-    const { data } = await this.api.post<{ id: string }>('/status-lists', { issuer, size, purpose }, LEDGER)
-    return data.id
-  }
-
-  public async setRevoked(statusListId: string, indexes: number[], revoked: boolean): Promise<void> {
-    await this.api.put(`/status-lists/${statusListId}`, { indexes, revoked })
-  }
-
-  /** Public URL of a status list credential — this is what goes into a credentialStatus claim. */
-  public statusListUrl(statusListId: string): string {
-    return `${this.baseUrl.replace(/\/$/, '')}/credentials/status/${statusListId}`
-  }
-
-  /** Public (unauthenticated) read of the status list credential. */
-  public async fetchStatusList(statusListId: string): Promise<BitstringStatusListCredential> {
-    const { data } = await axios.get<BitstringStatusListCredential>(this.statusListUrl(statusListId), {
-      timeout: 30_000,
-    })
-    return data
+  /** Revoke every credential of an issuance session: its token status list entries become invalid. */
+  public async revokeIssuanceSession(issuanceSessionId: string): Promise<void> {
+    await this.api.post(`/openid4vc/issuance-session/${issuanceSessionId}/revoke`)
   }
 
   /** WebSocket URL for issuance/verification notifications. */

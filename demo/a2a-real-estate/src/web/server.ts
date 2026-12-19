@@ -20,14 +20,7 @@ import { createVerifierAgent, verifierDependencies, VerifierAgent } from '../sha
 import { ACME_DOMAIN, PRO_DOMAIN, TRUSTCO } from '../shared/demo-config'
 import { identityServiceFromEnv } from '../shared/identity-service'
 import { listenOrExit } from '../shared/listen'
-import { WALLET_LINK_FILE, WalletLink } from '../shared/wallet-link'
-import { credoWalletTransport } from '../shared/wallet-link-credo'
 import { loadState } from '../seed/state'
-import { llmConfigFromEnv } from './llm'
-import { McpConnection } from './mcp-client'
-import { McpPath } from './mcp-path'
-import { TrustLensOAuthProvider } from './oauth-provider'
-import { portalsFromEnv, taskPortalUrl } from './portals'
 import { TaskTracker } from './tasks'
 
 dotenv.config()
@@ -38,8 +31,6 @@ const SITE_SUFFIX = SITES_PORT === '443' ? '' : `:${SITES_PORT}`
 const PUBLISHERS = [ACME_DOMAIN, PRO_DOMAIN]
 const AGENT_URL = process.env.ACME_AGENT_URL ?? `http://localhost:${process.env.ACME_AGENT_PORT ?? 10003}`
 const DEFAULT_TASK_PROMPT = 'Reconcile May supplier invoices and prepare the payment export.'
-const PORTALS = portalsFromEnv(process.env, ACME_DOMAIN)
-const MCP_URL = process.env.MCP_PUBLIC_URL ?? `http://localhost:${process.env.MCP_PORT ?? 4400}`
 
 // The publisher sites use a self-signed development certificate.
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
@@ -146,14 +137,6 @@ function main() {
 
   const audit = new AuditLog()
   const tasks = new TaskTracker(audit, identityServiceFromEnv(), { agentUrl: AGENT_URL })
-  const mcp = new McpConnection(new TrustLensOAuthProvider())
-  // The operator's phone. Credo is only brought up on first use, so a stand without a wallet
-  // pays nothing for this.
-  const walletLink = new WalletLink({
-    stateFile: WALLET_LINK_FILE,
-    initialDid: process.env.HOLDER_PUBLIC_DID,
-    transport: () => credoWalletTransport({ label: 'trust-lens-wallet-link' }),
-  })
   let verifierReady: Promise<VerifierAgent> | undefined
 
   /** Read per use: `yarn seed --reset` mints a new issuer, and a cached one would refuse everything. */
@@ -184,16 +167,6 @@ function main() {
     return { trustedIssuers: [trustedIssuer()], ...verifierDependencies(agent), fetchFn: timedFetch }
   }
 
-  const mcpPath = new McpPath({
-    audit,
-    mcp,
-    tasks,
-    walletLink,
-    discover: (domain) => discover('', [domain]),
-    verifierOptions,
-    envMcpUrl: MCP_URL,
-  })
-
   const app = express()
   app.use(express.json())
   const publicDir = resolve(process.cwd(), 'src/web/public')
@@ -201,14 +174,8 @@ function main() {
 
   // Each view has a path so it can be linked, reloaded and reached with the browser's back button.
   // They are all the same single page; the client reads the path and opens the view.
-  app.get(['/discovery', '/tasks', '/mcp', '/audit'], (_req, res) => {
+  app.get(['/discovery', '/tasks', '/audit'], (_req, res) => {
     res.sendFile(resolve(publicDir, 'index.html'))
-  })
-
-  // An A2A task is shown on the agent vendor's portal now; old links to a task here keep working.
-  app.get('/tasks/:id', (req, res) => {
-    const target = taskPortalUrl(PORTALS, tasks.get(req.params.id)?.publisher, req.params.id)
-    res.redirect(302, target ?? '/tasks')
   })
 
   app.get('/api/config', (_req, res) => {
@@ -217,35 +184,7 @@ function main() {
       trustedIssuerName: TRUSTCO.name,
       publishers: PUBLISHERS,
       registry: process.env.REGISTRY_URL ?? null,
-      wallet: walletLink.status,
-      // Where Engage and Tasks → Open send an A2A engagement, by publisher.
-      portals: PORTALS,
     })
-  })
-
-  // ---------- operator's wallet ----------
-
-  app.get('/api/wallet', (_req, res) => {
-    res.json(walletLink.status)
-  })
-
-  /** Link the operator's Heka Wallet by its public DID (the wallet logs it at startup). */
-  app.post('/api/wallet/link', async (req, res) => {
-    try {
-      res.json(await walletLink.link(String(req.body?.holderDid ?? '').trim()))
-    } catch (error) {
-      res.status(400).json({ error: (error as Error).message })
-    }
-  })
-
-  app.delete('/api/wallet/link', async (_req, res) => {
-    try {
-      await walletLink.unlink()
-      res.json(walletLink.status)
-    } catch (error) {
-      // The link file could not be removed (EBUSY on Windows, say): say so rather than claim "not linked".
-      res.status(500).json({ error: (error as Error).message })
-    }
   })
 
   app.get('/api/discovery', async (req, res) => {
@@ -375,10 +314,7 @@ function main() {
 
       const preflight = { verdict: result.verdict, auditId: verification.id, verifiedAt: result.verifiedAt }
       if (!target.entry.type.includes('a2a')) {
-        // An MCP server is engaged by connecting to what its verified card says and calling its
-        // tools; from here on every call re-verifies the entry (the gate in mcp-path.ts).
-        const connected = await mcpPath.engage(target.entry, target.servingDomain, result.card)
-        res.json({ ok: true, kind: 'mcp', ...preflight, connected })
+        res.status(400).json({ error: `only A2A agents can be engaged, not ${target.entry.type}` })
         return
       }
 
@@ -428,22 +364,6 @@ function main() {
     })
   })
 
-  /** Push the pending OID4VP request to the operator's phone over DIDComm. */
-  app.post('/api/task/:id/send-to-wallet', async (req, res) => {
-    const task = tasks.get(req.params.id)
-    if (!tasks.awaitingPresentation(task)) {
-      res.status(409).json({ error: 'this task is not waiting for an authorization' })
-      return
-    }
-    if (!walletLink.status.linked) {
-      res.status(409).json({ error: 'no wallet linked — paste the wallet’s Public DID first' })
-      return
-    }
-
-    const delivery = await tasks.sendToWallet(task, (content) => walletLink.send(content))
-    res.status(delivery.state === 'sent' ? 200 : 502).json({ delivery })
-  })
-
   /**
    * Present the officer credential from the in-process holder instead of a phone.
    * Clearly labelled as simulated in the UI and in the audit trail — who presented the
@@ -463,12 +383,6 @@ function main() {
       res.status(500).json({ error: (error as Error).message })
     }
   })
-
-  // ---------- MCP path ----------
-
-  mcpPath.mount(app)
-  // The model is optional; without a key the chat says so and the direct calls remain.
-  void mcpPath.startChat(llmConfigFromEnv())
 
   app.get('/api/audit', (req, res) => {
     const type = req.query.type ? String(req.query.type) : undefined

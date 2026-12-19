@@ -2,23 +2,33 @@
  * A2A engagement, from the orchestrator's side.
  *
  * Streams a task with the agent and keeps the progress so the UI can poll it. When the agent
- * pauses in `auth-required`, the OID4VP request it carries is surfaced for the operator — pushed
- * to Heka Wallet over DIDComm, shown as a QR, or handed to the in-process simulated holder — and
- * everything the agent says about the presentation afterwards (demo additions to the extension,
- * see src/agent/extension.ts) is kept on the task and in the audit.
+ * pauses in `auth-required`, the OID4VP request it carries is surfaced for the operator — shown as
+ * a QR for Heka Wallet, or handed to the in-process simulated holder — and everything the agent
+ * says about the presentation afterwards (demo additions to the extension, see
+ * src/agent/extension.ts) is kept on the task and in the audit.
  */
 
-import { A2AClient } from '@a2a-js/sdk/client'
-import { AgentCard, Message, MessageSendParams, Task, TaskStatusUpdateEvent } from '@a2a-js/sdk'
+import { AgentCard, Message, Role, SendMessageRequest, TaskStatusUpdateEvent } from '@a2a-js/sdk'
+import {
+  BeforeArgs,
+  CallInterceptor,
+  Client,
+  ClientFactory,
+  ClientFactoryOptions,
+  DefaultAgentCardResolver,
+  JsonRpcTransportFactory,
+  ServiceParameters,
+  withA2AExtensions,
+} from '@a2a-js/sdk/client'
 import { randomUUID } from 'node:crypto'
 
 import { AuditLog } from '../core/audit'
+import { partsToText, stateName, textPart } from '../shared/a2a'
 import { IdentityServiceClient } from '../shared/identity-service'
 import { NO_PRESENTATION_IN_TIME } from '../shared/authorization-result'
 import { SimulatedWallet } from '../shared/simulated-wallet'
 import { IN_TASK_OID4VP_EXTENSION_URI, InTaskOpenId4VpMessageMetadata } from '../agent/extension'
 import { AuthorizationView, presentationFrom, PresentationView, sourceOf, toAuthorizationState } from './presentation'
-import { DeliveryState, deliverToWallet } from './wallet-delivery'
 
 export interface TaskEvent {
   at: string
@@ -50,7 +60,7 @@ export interface TrackedTask {
 const FINAL_STATES = ['authorized', 'denied', 'expired', 'failed']
 
 function extensionMetadata(update: TaskStatusUpdateEvent): InTaskOpenId4VpMessageMetadata | undefined {
-  return update.status.message?.metadata?.[IN_TASK_OID4VP_EXTENSION_URI] as InTaskOpenId4VpMessageMetadata | undefined
+  return update.status?.message?.metadata?.[IN_TASK_OID4VP_EXTENSION_URI] as InTaskOpenId4VpMessageMetadata | undefined
 }
 
 /**
@@ -58,19 +68,17 @@ function extensionMetadata(update: TaskStatusUpdateEvent): InTaskOpenId4VpMessag
  * exported so the folding can be tested without an agent.
  */
 export function applyStatusUpdate(task: TrackedTask, update: TaskStatusUpdateEvent): { text?: string } {
-  const text = update.status.message?.parts
-    ?.filter((part) => part.kind === 'text')
-    .map((part) => (part as { text: string }).text)
-    .join(' ')
+  const text = partsToText(update.status?.message?.parts) || undefined
+  const state = stateName(update.status?.state)
 
-  task.state = update.status.state
-  task.events.push({ at: update.status.timestamp ?? new Date().toISOString(), state: update.status.state, text })
+  task.state = state
+  task.events.push({ at: update.status?.timestamp || new Date().toISOString(), state, text })
 
   const metadata = extensionMetadata(update)
   const status = metadata?.authorizationStatus
   const result = metadata?.authorizationResult
 
-  if (update.status.state === 'auth-required' && metadata?.authorizationRequest) {
+  if (state === 'auth-required' && metadata?.authorizationRequest?.request_uri) {
     task.authorization = {
       request: metadata.authorizationRequest.request_uri,
       clientId: metadata.authorizationRequest.client_id,
@@ -85,13 +93,13 @@ export function applyStatusUpdate(task: TrackedTask, update: TaskStatusUpdateEve
     if (task.authorization.state !== 'requested' && !task.authorization.source) task.authorization.source = 'qr'
   }
 
-  if (update.status.state === 'completed') {
+  if (state === 'completed') {
     task.result = text
     if (task.authorization) task.authorization.state = 'authorized'
     if (result) task.presentation = presentationFrom(result, sourceOf(task.authorization, result))
   }
 
-  if (update.status.state === 'failed') {
+  if (state === 'failed') {
     task.error = text
     // Denied or expired only with the agent's result; without one the agent failed, and nobody refused anything.
     if (task.authorization) {
@@ -104,25 +112,54 @@ export function applyStatusUpdate(task: TrackedTask, update: TaskStatusUpdateEve
 }
 
 /** What the tracker needs from an A2A client — the SDK's, or a stand-in in tests. */
-type A2AStreamClient = Pick<A2AClient, 'sendMessageStream'>
+export type A2AStreamClient = Pick<Client, 'sendMessageStream'>
+
+/** Declares the In-Task Auth extension on every message call, as the extension requires. */
+class InTaskAuthExtensionInterceptor implements CallInterceptor {
+  public async before(args: BeforeArgs): Promise<void> {
+    const method = args.input?.method
+    if (method !== 'sendMessage' && method !== 'sendMessageStream') return
+    args.options ??= {}
+    args.options.serviceParameters = ServiceParameters.createFrom(
+      args.options.serviceParameters,
+      withA2AExtensions(IN_TASK_OID4VP_EXTENSION_URI)
+    )
+  }
+
+  public async after(): Promise<void> {
+    return
+  }
+}
+
+/** A JSON-RPC client for the agent: from the verified card, or (no card at hand) the card at a URL. */
+export async function a2aClient(target: AgentCard | string): Promise<A2AStreamClient> {
+  const card = typeof target === 'string' ? await new DefaultAgentCardResolver().resolve(target) : target
+  const factory = new ClientFactory(
+    ClientFactoryOptions.createFrom(ClientFactoryOptions.default, {
+      transports: [new JsonRpcTransportFactory()],
+      clientConfig: { interceptors: [new InTaskAuthExtensionInterceptor()] },
+    })
+  )
+  return factory.createFromAgentCard(card)
+}
 
 export interface TaskTrackerOptions {
   /** The agent's URL from the environment; used only when the verified card is not at hand. */
   agentUrl: string
-  client?: (card: AgentCard | string) => A2AStreamClient
+  client?: (card: AgentCard | string) => Promise<A2AStreamClient>
 }
 
 export class TaskTracker {
   private readonly tasks = new Map<string, TrackedTask>()
   private wallet: SimulatedWallet | undefined
-  private readonly client: (card: AgentCard | string) => A2AStreamClient
+  private readonly client: (card: AgentCard | string) => Promise<A2AStreamClient>
 
   public constructor(
     private readonly audit: AuditLog,
     private readonly identityService: IdentityServiceClient,
     private readonly options: TaskTrackerOptions
   ) {
-    this.client = options.client ?? ((card) => new A2AClient(card))
+    this.client = options.client ?? a2aClient
   }
 
   public get(id: string): TrackedTask | undefined {
@@ -152,7 +189,6 @@ export class TaskTracker {
     preflight?: TrackedTask['preflight'],
     contextId?: string
   ): Promise<TrackedTask> {
-    const client = this.client(target.card ?? this.options.agentUrl)
     const task: TrackedTask = {
       id: randomUUID(),
       identifier: target.identifier,
@@ -167,31 +203,36 @@ export class TaskTracker {
 
     const message: Message = {
       messageId: randomUUID(),
-      kind: 'message',
-      role: 'user',
-      parts: [{ kind: 'text', text: prompt }],
-      ...(contextId ? { contextId } : {}),
+      contextId: contextId ?? '',
+      taskId: '',
+      role: Role.ROLE_USER,
+      parts: [textPart(prompt)],
+      metadata: undefined,
+      extensions: [IN_TASK_OID4VP_EXTENSION_URI],
+      referenceTaskIds: [],
     }
+    const params: SendMessageRequest = { tenant: '', message, configuration: undefined, metadata: undefined }
 
     // Consume the stream in the background; the UI polls this task.
-    void this.consume(client, { message } as MessageSendParams, task)
+    void this.consume(target.card ?? this.options.agentUrl, params, task)
     return task
   }
 
-  private async consume(client: A2AStreamClient, params: MessageSendParams, task: TrackedTask): Promise<void> {
+  private async consume(target: AgentCard | string, params: SendMessageRequest, task: TrackedTask): Promise<void> {
     try {
-      for await (const event of client.sendMessageStream(params)) {
-        if (event.kind === 'task') {
-          const agentTask = event as Task
-          task.state = agentTask.status.state
-          task.a2a = { taskId: agentTask.id, contextId: agentTask.contextId }
+      const client = await this.client(target)
+      for await (const response of client.sendMessageStream(params)) {
+        const payload = response.payload
+        if (payload?.$case === 'task') {
+          task.state = stateName(payload.value.status?.state)
+          task.a2a = { taskId: payload.value.id, contextId: payload.value.contextId }
           continue
         }
-        if (event.kind !== 'status-update') continue
+        if (payload?.$case !== 'statusUpdate') continue
 
-        const update = event as TaskStatusUpdateEvent
+        const update = payload.value
         const { text } = applyStatusUpdate(task, update)
-        const state = update.status.state
+        const state = stateName(update.status?.state)
 
         if (state === 'auth-required') {
           this.audit.record('authorization', task.resource, 'authorization requested', {
@@ -239,23 +280,6 @@ export class TaskTracker {
       // The stream broke (the agent went down or restarted): nobody decided anything about a credential.
       this.audit.record('engagement_refused', task.resource, 'UNAVAILABLE', { reason: task.error })
     }
-  }
-
-  /** Push the pending request to the operator's wallet; the outcome is kept on the task. */
-  public async sendToWallet(
-    task: TrackedTask & { authorization: AuthorizationView },
-    deliver: (content: string) => Promise<void>
-  ): Promise<DeliveryState> {
-    const { authorization } = task
-    authorization.source = 'wallet'
-    authorization.delivery = await deliverToWallet({
-      subject: task.resource,
-      content: authorization.request,
-      deliver,
-      audit: this.audit,
-      previous: authorization.delivery,
-    })
-    return authorization.delivery
   }
 
   /** Present the officer credential against any OID4VP request — the agent's or the AS's. */

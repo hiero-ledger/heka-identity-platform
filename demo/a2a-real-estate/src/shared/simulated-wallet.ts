@@ -51,7 +51,7 @@ export class SimulatedWallet {
    */
   private async start(): Promise<HolderAgent> {
     const state = loadState()
-    if (!state.issuerDid || state.statusIndexes.officer === undefined || !state.statusListId) {
+    if (!state.issuerDid) {
       throw new Error('no seed state — run `yarn seed` first')
     }
 
