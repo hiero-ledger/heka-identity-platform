@@ -17,7 +17,7 @@ import { hederaNetworksFromEnv } from './holder'
 
 export type VerifierAgent = Agent<{ askar: AskarModule; hedera: HederaModule; dids: DidsModule }>
 
-export function createVerifierAgent(label = 'trust-lens-verifier'): VerifierAgent {
+export function createVerifierAgent(label = 'user-agent-verifier'): VerifierAgent {
   return new Agent({
     config: {
       logger: new ConsoleLogger(process.env.CREDO_LOG_DEBUG === '1' ? LogLevel.Debug : LogLevel.Error),
@@ -27,7 +27,7 @@ export function createVerifierAgent(label = 'trust-lens-verifier'): VerifierAgen
     modules: {
       askar: new AskarModule({
         askar: askarNodeJS,
-        store: ephemeralSqliteStore(label, 'trust-lens-verifier'),
+        store: ephemeralSqliteStore(label, 'user-agent-verifier'),
       }),
       hedera: new HederaModule({ networks: hederaNetworksFromEnv() }),
       dids: new DidsModule({ resolvers: [new HederaDidResolver()] }),

@@ -1,5 +1,5 @@
 /**
- * The demo's cast, in one place. The seed, the publisher sites and the Trust Lens all read
+ * The demo's cast, in one place. The seed, the publisher sites and the user's agent all read
  * from here so a rename never drifts between the catalog, the credential and the UI.
  */
 

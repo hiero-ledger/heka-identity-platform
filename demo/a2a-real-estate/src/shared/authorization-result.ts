@@ -3,7 +3,7 @@
  *
  * The agent carries it in the A2A extension metadata (`authorizationResult`) and the authorization
  * server in its poll answers (`presentation`). Neither the v1 In-Task Auth extension nor OAuth
- * defines such a thing: it is a demo addition (see src/agent/extension.ts) so the Trust Lens can
+ * defines such a thing: it is a demo addition (see src/shared/oid4vp-extension.ts) so the user's agent can
  * show what was asked and what was verified without reading the verifier's session itself.
  *
  * `claims` holds only what the holder chose to disclose. The credential's `status` claim is one the
@@ -11,11 +11,11 @@
  * travels as `status`, the check that was made, rather than as something the person presented.
  */
 
-import { InTaskOpenId4VpAuthorizationResult, InTaskOpenId4VpRequested } from '../agent/extension'
+import { InTaskOpenId4VpAuthorizationResult, InTaskOpenId4VpRequested } from '../shared/oid4vp-extension'
 import { decodeSdJwtPresentation } from '../core/sd-jwt'
 import { PresentedCredential, RefusalReason, StatusCheck } from './presented-credential'
 
-/** The agent's denial when nobody presented before its own timeout; the Trust Lens keys on it. */
+/** The agent's denial when nobody presented before its own timeout; the user's agent keys on it. */
 export const NO_PRESENTATION_IN_TIME = 'no presentation was received in time'
 
 interface PresentationDefinitionLike {

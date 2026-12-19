@@ -1,5 +1,5 @@
 /**
- * Trust Lens — the orchestrator surface.
+ * The user's agent: discovery, verification and A2A engagement, behind an HTTP API.
  *
  * A thin backend over the verification engine. Discovery crawls the publishers' catalogs directly
  * (registry ingestion is blocked upstream, spec/ADR-002), returning the shape a registry would:
@@ -25,11 +25,11 @@ import { TaskTracker } from './tasks'
 
 dotenv.config()
 
-const PORT = Number(process.env.TRUST_LENS_WEB_PORT ?? 4000)
+const PORT = Number(process.env.USER_AGENT_PORT ?? 4000)
 const SITES_PORT = process.env.SITES_PORT ?? '443'
 const SITE_SUFFIX = SITES_PORT === '443' ? '' : `:${SITES_PORT}`
 const PUBLISHERS = [ACME_DOMAIN, PRO_DOMAIN]
-const AGENT_URL = process.env.ACME_AGENT_URL ?? `http://localhost:${process.env.ACME_AGENT_PORT ?? 10003}`
+const AGENT_URL = process.env.SELLER_AGENT_URL ?? `http://localhost:${process.env.SELLER_AGENT_PORT ?? 10003}`
 const DEFAULT_TASK_PROMPT = 'Reconcile May supplier invoices and prepare the payment export.'
 
 // The publisher sites use a self-signed development certificate.
@@ -121,7 +121,7 @@ async function discover(query: string, domains: string[] = PUBLISHERS): Promise<
         }
       } catch (error) {
         unreachable.push(domain)
-        console.warn(`[web] could not read the catalog at ${domain}: ${(error as Error).message}`)
+        console.warn(`[user-agent] could not read the catalog at ${domain}: ${(error as Error).message}`)
       }
     })
   )
@@ -169,21 +169,13 @@ function main() {
 
   const app = express()
   app.use(express.json())
-  const publicDir = resolve(process.cwd(), 'src/web/public')
-  app.use(express.static(publicDir))
-
-  // Each view has a path so it can be linked, reloaded and reached with the browser's back button.
-  // They are all the same single page; the client reads the path and opens the view.
-  app.get(['/discovery', '/tasks', '/audit'], (_req, res) => {
-    res.sendFile(resolve(publicDir, 'index.html'))
-  })
+  app.use(express.static(resolve(process.cwd(), 'src/user-agent/public')))
 
   app.get('/api/config', (_req, res) => {
     res.json({
       trustedIssuers: [loadState().issuerDid],
       trustedIssuerName: TRUSTCO.name,
       publishers: PUBLISHERS,
-      registry: process.env.REGISTRY_URL ?? null,
     })
   })
 
@@ -389,20 +381,20 @@ function main() {
     res.json({ events: audit.list({ type: type as never }) })
   })
 
-  listenOrExit(app, PORT, 'web', () => {
-    console.log(`[web] Trust Lens on http://localhost:${PORT}`)
-    console.log(`[web] trusted issuer: ${state.issuerDid}`)
+  listenOrExit(app, PORT, 'user-agent', () => {
+    console.log(`[user-agent] on http://localhost:${PORT}`)
+    console.log(`[user-agent] trusted issuer: ${state.issuerDid}`)
   })
 
   // Start the verifier now rather than on the first Verify all, which is the first click an audience sees.
   verifierOptions().catch((error: unknown) =>
-    console.warn(`[web] verifier not ready yet: ${(error as Error).message}; the first verification retries`)
+    console.warn(`[user-agent] verifier not ready yet: ${(error as Error).message}; the first verification retries`)
   )
 }
 
 try {
   main()
 } catch (error) {
-  console.error('[web] FATAL', (error as Error)?.message ?? error)
+  console.error('[user-agent] FATAL', (error as Error)?.message ?? error)
   process.exit(1)
 }

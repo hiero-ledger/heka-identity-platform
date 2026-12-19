@@ -19,24 +19,20 @@ import * as dotenv from 'dotenv'
 import { identityServiceFromEnv } from '../shared/identity-service'
 import { listenOrExit } from '../shared/listen'
 import { agentCard, InvoiceAgentExecutor } from './executor'
-import { AgentState } from './state'
 
 dotenv.config()
 
-const PORT = Number(process.env.ACME_AGENT_PORT ?? 10003)
+const PORT = Number(process.env.SELLER_AGENT_PORT ?? 10003)
 /**
  * Advertised in the agent card, which is what A2A clients actually connect to — so it must be
  * reachable from the client, not just from here (they are different hosts under Docker).
  */
-const PUBLIC_URL = process.env.ACME_AGENT_PUBLIC_URL ?? `http://localhost:${PORT}/`
+const PUBLIC_URL = process.env.SELLER_AGENT_PUBLIC_URL ?? `http://localhost:${PORT}/`
 /** Long enough for a human to pick up a phone, scan and consent. */
 const AUTHORIZATION_TIMEOUT_MS = Number(process.env.AGENT_AUTH_TIMEOUT_MS ?? 180_000)
 
 async function main() {
-  const identityService = identityServiceFromEnv()
-  const state = new AgentState()
-
-  const executor = new InvoiceAgentExecutor(identityService, state, {
+  const executor = new InvoiceAgentExecutor(identityServiceFromEnv(), {
     authorizationTimeoutMs: AUTHORIZATION_TIMEOUT_MS,
   })
   await executor.initialize()
@@ -52,13 +48,13 @@ async function main() {
   app.use(`/${AGENT_CARD_PATH}`, agentCardHandler({ agentCardProvider: handler }))
   app.use('/', jsonRpcHandler({ requestHandler: handler, userBuilder: UserBuilder.noAuthentication }))
 
-  listenOrExit(app, PORT, 'agent', () => {
-    console.log(`[agent] Acme Invoice Agent on http://localhost:${PORT}`)
-    console.log(`[agent] agent card: http://localhost:${PORT}/${AGENT_CARD_PATH}`)
+  listenOrExit(app, PORT, 'seller-agent', () => {
+    console.log(`[seller-agent] Acme Invoice Agent on http://localhost:${PORT}`)
+    console.log(`[seller-agent] agent card: http://localhost:${PORT}/${AGENT_CARD_PATH}`)
   })
 }
 
 main().catch((error) => {
-  console.error('[agent] FATAL', error?.response?.data ?? error?.message ?? error)
+  console.error('[seller-agent] FATAL', error?.response?.data ?? error?.message ?? error)
   process.exit(1)
 })

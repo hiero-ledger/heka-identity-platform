@@ -65,7 +65,7 @@ export async function createLlm(config: LlmConfig): Promise<Llm> {
         system,
         messages: messages as never,
         // Dynamic tools without an implementation: with returnToolRequests the model's requests
-        // come back to the loop, which is what routes them through the MCP client and its step-up.
+        // come back to the caller's loop, which runs them itself.
         tools: tools.map((tool) =>
           ai.dynamicTool({
             name: tool.name,

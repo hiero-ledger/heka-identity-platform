@@ -1,0 +1,5 @@
+.yarn/
+node_modules/
+yarn.lock
+static/
+src/user-agent/public/vendor/

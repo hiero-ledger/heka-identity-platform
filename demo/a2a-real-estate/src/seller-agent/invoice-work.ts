@@ -35,7 +35,7 @@ function deterministicReport(): string {
 
 export const LLM_MODEL = 'gpt-4o-mini'
 
-/** Whether the agent narrates; the page shows this, and `/api/state` reports it. */
+/** Whether the agent narrates the report with an LLM. */
 export function llmEnabled(): boolean {
   const key = process.env.OPENAI_API_KEY
   return Boolean(key && !key.startsWith('your_'))
@@ -103,7 +103,7 @@ export async function prepareInvoiceReport(prompt: string, onFallback?: (reason:
     return await llmReport(prompt)
   } catch (error) {
     const reason = (error as Error).message
-    console.log(`[agent] LLM unavailable (${reason}); using the deterministic report`)
+    console.log(`[seller-agent] LLM unavailable (${reason}); using the deterministic report`)
     onFallback?.(reason)
     return deterministicReport()
   }

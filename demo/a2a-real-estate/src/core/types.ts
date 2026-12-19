@@ -1,5 +1,5 @@
 /**
- * Core types for the Trust Lens verification engine.
+ * Core types for the verification engine of catalog entries.
  *
  * Catalog / entry shapes follow the ARD "AI Catalog" data model (pinned snapshot in ../../spec).
  * The VC Attestation Profile fields follow spec/ADR-001 (a proposed profile, pinned there).

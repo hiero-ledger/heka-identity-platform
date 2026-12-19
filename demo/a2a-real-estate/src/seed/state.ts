@@ -40,7 +40,7 @@ export function loadState(): SeedState {
 }
 
 /**
- * Written to a temp file and renamed: the agent and the AS read this file on every decision, and a
+ * Written to a temp file and renamed: the agent reads this file on every decision, and a
  * half-written file parses as "no issuer", which would turn a seed run into spurious denials.
  */
 export function saveState(state: SeedState): void {

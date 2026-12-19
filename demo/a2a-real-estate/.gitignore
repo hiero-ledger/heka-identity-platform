@@ -3,6 +3,8 @@ dist/
 
 .seed-state.json
 .seed-state.json.tmp
-.wallet-link.json
 certs/
 .logs/
+
+# Written by `yarn seed`: identities and credentials of one ledger and one run
+static/

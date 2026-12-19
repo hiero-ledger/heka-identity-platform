@@ -15,7 +15,7 @@ describe('sourceOf', () => {
   const authorized = { sessionId: 's', outcome: 'authorized' as const, vpToken: 'ey…' }
   const timedOut = { sessionId: 's', outcome: 'denied' as const, reason: 'no presentation was received in time' }
 
-  it('keeps what the Trust Lens recorded when a button was pressed', () => {
+  it("keeps what the user's agent recorded when a button was pressed", () => {
     expect(sourceOf({ request: 'openid4vp://', state: 'verified', source: 'qr' }, authorized)).toBe('qr')
     expect(sourceOf({ request: 'openid4vp://', state: 'verified', source: 'simulated' }, authorized)).toBe('simulated')
   })

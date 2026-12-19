@@ -24,7 +24,7 @@ describe('AuditLog', () => {
   it('filters by type and honours a limit', () => {
     const log = new AuditLog()
     log.record('verification', 'agent', 'VERIFIED')
-    log.record('revocation', 'mcp passport', 'REVOKED')
+    log.record('revocation', 'agent passport', 'REVOKED')
     log.record('engagement_refused', 'lookalike', 'SUBJECT_MISMATCH')
 
     expect(log.list({ type: 'revocation' })).toHaveLength(1)

@@ -5,7 +5,7 @@ import { AuditLog } from '../../core/audit'
 import { agentMessage, statusUpdate as a2aStatusUpdate } from '../../shared/a2a'
 import { IdentityServiceClient } from '../../shared/identity-service'
 
-import { IN_TASK_OID4VP_EXTENSION_URI, InTaskOpenId4VpMessageMetadata } from '../../agent/extension'
+import { IN_TASK_OID4VP_EXTENSION_URI, InTaskOpenId4VpMessageMetadata } from '../../shared/oid4vp-extension'
 import { applyStatusUpdate, TaskTracker, TrackedTask } from '../tasks'
 
 const REQUESTED = {
@@ -85,7 +85,7 @@ describe('applyStatusUpdate', () => {
     expect(task.authorization?.source).toBe('qr')
   })
 
-  it('keeps the source the Trust Lens set', () => {
+  it("keeps the source the user's agent set", () => {
     const task = fresh()
     applyStatusUpdate(task, authRequired())
     task.authorization!.source = 'simulated'

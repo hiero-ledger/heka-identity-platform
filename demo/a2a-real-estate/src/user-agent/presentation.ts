@@ -1,13 +1,12 @@
 /**
- * The Trust Lens's view of an authorization and of the presentation that settled it — one shape
- * for both paths, so an A2A task and an MCP step-up render with the same strip and the same card.
+ * The client's view of an authorization and of the presentation that settled it.
  *
  * The relying party cannot tell a simulated holder from a phone: both run the same OID4VP
- * exchange. Only the Trust Lens knows which button was pressed, so the source is decided here, on
+ * exchange. Only the user's agent knows which button was pressed, so the source is decided here, on
  * the client side of the protocol, and travels into the audit with the presentation (invariant 7).
  */
 
-import { InTaskOpenId4VpAuthorizationResult, InTaskOpenId4VpRequested } from '../agent/extension'
+import { InTaskOpenId4VpAuthorizationResult, InTaskOpenId4VpRequested } from '../shared/oid4vp-extension'
 
 /** `qr`: the person scanned the request with Heka Wallet; `simulated`: the in-process holder. */
 export type PresentationSource = 'qr' | 'simulated' | 'unknown'
@@ -22,7 +21,7 @@ export interface AuthorizationView {
   clientId?: string
   sessionId?: string
   state: AuthorizationState
-  /** The relying party's own deadline (the agent's timeout); the MCP path has none. */
+  /** The relying party's own deadline (the agent's timeout). */
   expiresAt?: string
   requested?: InTaskOpenId4VpRequested
   source?: PresentationSource

@@ -33,7 +33,7 @@ export function hederaNetworksFromEnv() {
   return [{ network, operatorId, operatorKey }] as never
 }
 
-export function createHolderAgent(label = 'trust-lens-seed-holder'): HolderAgent {
+export function createHolderAgent(label = 'seed-holder'): HolderAgent {
   return new Agent({
     config: {
       logger: new ConsoleLogger(process.env.CREDO_LOG_DEBUG === '1' ? LogLevel.Debug : LogLevel.Error),
@@ -43,7 +43,7 @@ export function createHolderAgent(label = 'trust-lens-seed-holder'): HolderAgent
     modules: {
       askar: new AskarModule({
         askar: askarNodeJS,
-        store: ephemeralSqliteStore(label, 'trust-lens-seed'),
+        store: ephemeralSqliteStore(label, 'seed-holder'),
       }),
       openid4vc: new OpenId4VcModule(),
       // Credo verifies the issuer signature as part of claiming, so the holder must be able

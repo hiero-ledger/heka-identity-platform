@@ -1,10 +1,10 @@
 /**
  * The one place the Finance Data Officer offer is minted.
  *
- * Three callers need an identical offer: the seed (prints it for a phone), the simulated holder
- * (claims it in-process) and the TrustCo Console (pushes it to the wallet over DIDComm). Offers
- * carry a single-use pre-authorized code, so each caller mints its own — but the credential must
- * be the same in every case. Heka gives each one its own token status list entry.
+ * Two callers need an identical offer: the seed (prints it for a phone) and the simulated holder
+ * (claims it in-process). Offers carry a single-use pre-authorized code, so each caller mints its
+ * own — but the credential must be the same in every case. Heka gives each one its own token
+ * status list entry.
  */
 
 import { ROLE_CREDENTIAL_VCT } from '../core/types'

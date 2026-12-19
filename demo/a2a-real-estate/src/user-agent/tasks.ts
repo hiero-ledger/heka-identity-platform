@@ -5,7 +5,7 @@
  * pauses in `auth-required`, the OID4VP request it carries is surfaced for the operator — shown as
  * a QR for Heka Wallet, or handed to the in-process simulated holder — and everything the agent
  * says about the presentation afterwards (demo additions to the extension, see
- * src/agent/extension.ts) is kept on the task and in the audit.
+ * src/shared/oid4vp-extension.ts) is kept on the task and in the audit.
  */
 
 import { AgentCard, Message, Role, SendMessageRequest, TaskStatusUpdateEvent } from '@a2a-js/sdk'
@@ -27,7 +27,7 @@ import { partsToText, stateName, textPart } from '../shared/a2a'
 import { IdentityServiceClient } from '../shared/identity-service'
 import { NO_PRESENTATION_IN_TIME } from '../shared/authorization-result'
 import { SimulatedWallet } from '../shared/simulated-wallet'
-import { IN_TASK_OID4VP_EXTENSION_URI, InTaskOpenId4VpMessageMetadata } from '../agent/extension'
+import { IN_TASK_OID4VP_EXTENSION_URI, InTaskOpenId4VpMessageMetadata } from '../shared/oid4vp-extension'
 import { AuthorizationView, presentationFrom, PresentationView, sourceOf, toAuthorizationState } from './presentation'
 
 export interface TaskEvent {
@@ -47,7 +47,7 @@ export interface TrackedTask {
   events: TaskEvent[]
   /** The agent's own identifiers, from the first stream event. */
   a2a?: { taskId: string; contextId: string }
-  /** The verification the Trust Lens ran at engagement time — the verdict the browser held is never trusted. */
+  /** The verification the user's agent ran at engagement time — the verdict the browser held is never trusted. */
   preflight?: { verdict: string; auditId: string; verifiedAt: string }
   /** From `auth-required` on; its state follows the verifier session, then the outcome. */
   authorization?: AuthorizationView
@@ -282,8 +282,8 @@ export class TaskTracker {
     }
   }
 
-  /** Present the officer credential against any OID4VP request — the agent's or the AS's. */
-  public async presentToAuthorizationServer(authorizationRequest: string): Promise<void> {
+  /** Present the officer credential from the in-process holder against an OID4VP request. */
+  private async presentWithSimulatedHolder(authorizationRequest: string): Promise<void> {
     this.wallet ??= new SimulatedWallet(this.identityService)
     // `present` brings the holder up, and re-mints its credential if the seed changed since.
     await this.wallet.present(authorizationRequest)
@@ -292,7 +292,7 @@ export class TaskTracker {
   public async simulatePresentation(task: TrackedTask & { authorization: AuthorizationView }): Promise<void> {
     // Set before presenting: the agent's next update may land before `present` returns.
     task.authorization.source = 'simulated'
-    await this.presentToAuthorizationServer(task.authorization.request)
+    await this.presentWithSimulatedHolder(task.authorization.request)
 
     this.audit.record('authorization', task.resource, 'presentation submitted (simulated holder)', {
       note: 'in-process holder, not the operator’s phone',

@@ -42,7 +42,7 @@ import { createOfficerOffer } from './shared/officer-offer'
 dotenv.config()
 
 const STATIC_ROOT = resolve(process.cwd(), 'static')
-const AGENT_URL = process.env.ACME_AGENT_URL ?? `http://localhost:${process.env.ACME_AGENT_PORT ?? 10003}/`
+const AGENT_URL = process.env.SELLER_AGENT_URL ?? `http://localhost:${process.env.SELLER_AGENT_PORT ?? 10003}/`
 
 function writeStatic(site: string, relativePath: string, content: string): string {
   const target = resolve(STATIC_ROOT, site, relativePath)

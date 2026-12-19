@@ -2,7 +2,7 @@
  * Run the verification engine against the live publisher sites — the end-to-end acceptance check.
  *
  * Expects `yarn seed` to have run and `yarn sites` to be serving. Prints one verdict per
- * discovered entry, exactly as the Trust Lens UI will.
+ * discovered entry, exactly as the user's agent does.
  *
  * Run: yarn verify:live
  */
@@ -85,11 +85,6 @@ async function main() {
     // a genuine resource is usable, and the lookalike never is.
     const agentUsable = verdicts.get('Acme Invoice Agent') === Verdict.Verified
     const lookalikeRefused = verdicts.get('AcmeInvoice Pro Agent') === Verdict.SubjectMismatch
-    const mcpVerdict = verdicts.get('Acme Invoice Data')
-
-    if (mcpVerdict === Verdict.Revoked) {
-      console.log('note: the MCP passport is currently revoked — per-resource granularity, the agent is unaffected')
-    }
 
     console.log(
       agentUsable && lookalikeRefused

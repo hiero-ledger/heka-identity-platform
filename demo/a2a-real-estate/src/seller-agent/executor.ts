@@ -47,9 +47,8 @@ import {
   InTaskOpenId4VpAuthorizationStatus,
   InTaskOpenId4VpExtension,
   InTaskOpenId4VpMessageMetadata,
-} from './extension'
+} from '../shared/oid4vp-extension'
 import { prepareInvoiceReport, SENSITIVE_STEP } from './invoice-work'
-import { AgentState } from './state'
 
 /** Ask for the officer credential, disclosing only role and organisation. */
 const OFFICER_PRESENTATION_DEFINITION = officerPresentationDefinition(
@@ -141,27 +140,30 @@ export interface ExecutorOptions {
 }
 
 export class InvoiceAgentExecutor implements AgentExecutor {
-  /** Sessions this agent opened — the filter that keeps the AS's sessions on the shared tenant out. */
+  /** Sessions this agent opened: Heka notifies for every session in the tenant, other verifiers' included. */
   private readonly ownSessions = new Set<string>()
   /** Latest Heka state per session this agent opened — what `authorizationStatus` forwards. */
   private readonly sessionStates = new Map<string, string>()
+  /** Contexts a verified presentation authorized: later tasks in them skip the authorization. */
+  private readonly authorizedContexts = new Set<string>()
+  /** The context of each task, for the `canceled` event `CancelTask` publishes. */
+  private readonly taskContexts = new Map<string, string>()
   private readonly cancelled = new Set<string>()
 
   /** Failed connects since the channel was last open; the retry delay doubles with them, up to 30 s. */
   private reconnects = 0
 
-  /** Read by the server view once `initialize` has run. */
-  public verifierDid: string | null = null
+  /** The verifier DID, set by `initialize`. */
+  private verifierDid: string | null = null
 
   public constructor(
     private readonly identityService: IdentityServiceClient,
-    public readonly state: AgentState,
     private readonly options: ExecutorOptions
   ) {}
 
   public async initialize(): Promise<void> {
     this.verifierDid = await this.identityService.prepareWallet()
-    console.log(`[agent] verifier identity: ${this.verifierDid}`)
+    console.log(`[seller-agent] verifier identity: ${this.verifierDid}`)
     this.connectNotifications()
   }
 
@@ -172,24 +174,20 @@ export class InvoiceAgentExecutor implements AgentExecutor {
    * `waitForVerifiedPresentation` also asks Heka directly, in case a state change fell into the gap.
    */
   private connectNotifications(): void {
-    this.state.channelState('connecting')
     const socket = new WebSocket(this.identityService.notificationsUrl(), {
       headers: { Authorization: `Bearer ${process.env.IDENTITY_SERVICE_ACCESS_TOKEN}` },
     })
     socket.on('open', () => {
       this.reconnects = 0
-      console.log('[agent] notification channel open')
-      this.state.channelState('open')
+      console.log('[seller-agent] notification channel open')
     })
     socket.on('error', (error: Error) => {
-      console.log(`[agent] notification error: ${error.message}`)
-      this.state.channelError(error.message)
+      console.log(`[seller-agent] notification error: ${error.message}`)
     })
     socket.on('message', (raw: Buffer) => this.onNotification(raw))
     socket.on('close', (code: number) => {
       const delay = Math.min(30_000, 3_000 * 2 ** this.reconnects++)
-      console.log(`[agent] notification channel closed (${code}); reconnecting in ${delay / 1000}s`)
-      this.state.channelState('closed', `code ${code}`)
+      console.log(`[seller-agent] notification channel closed (${code}); reconnecting in ${delay / 1000}s`)
       setTimeout(() => this.connectNotifications(), delay)
     })
   }
@@ -205,17 +203,14 @@ export class InvoiceAgentExecutor implements AgentExecutor {
     const session = message.verificationSession
     if (message.type !== 'OpenId4VcVerifier.VerificationSessionStateChanged' || !session?.id) return
 
-    // Heka notifies for every session in the tenant, the AS's included; only ours are tracked.
     if (!this.ownSessions.has(session.id)) return
-    console.log(`[agent] session ${session.id.slice(0, 8)} -> ${session.state}`)
+    console.log(`[seller-agent] session ${session.id.slice(0, 8)} -> ${session.state}`)
     if (session.state) this.noteSessionState(session.id, session.state)
   }
 
-  /** One entry point for the WebSocket and the poll fallback, so a state is journaled once. */
+  /** One entry point for the WebSocket and the poll fallback. */
   private noteSessionState(sessionId: string, state: string): void {
-    if (this.sessionStates.get(sessionId) === state) return
     this.sessionStates.set(sessionId, state)
-    this.state.sessionState(sessionId, state)
   }
 
   /**
@@ -225,24 +220,8 @@ export class InvoiceAgentExecutor implements AgentExecutor {
    */
   public cancelTask = async (taskId: string, eventBus: ExecutionEventBus): Promise<void> => {
     this.cancelled.add(taskId)
-    const contextId = this.state.tasks.get(taskId)?.contextId ?? ''
+    const contextId = this.taskContexts.get(taskId) ?? ''
     eventBus.publish(AgentEvent.statusUpdate(statusUpdate(taskId, contextId, TaskState.TASK_STATE_CANCELED, undefined)))
-    this.state.taskStep(taskId, contextId, 'canceled', 'Cancelled by the client.')
-    this.state.cancelPendingAuthorization(taskId)
-  }
-
-  /**
-   * Forget which contexts were authorized, for the revocation demo on a reused context. Sessions
-   * still being waited on keep their state; only decided ones are pruned from the maps.
-   */
-  public forgetAuthorizations(): number {
-    for (const sessionId of [...this.ownSessions]) {
-      if (this.state.isDecided(sessionId)) {
-        this.ownSessions.delete(sessionId)
-        this.sessionStates.delete(sessionId)
-      }
-    }
-    return this.state.forgetAuthorizations()
   }
 
   public async execute(context: RequestContext, eventBus: ExecutionEventBus): Promise<void> {
@@ -266,7 +245,7 @@ export class InvoiceAgentExecutor implements AgentExecutor {
       metadata: userMessage.metadata,
     }
     eventBus.publish(AgentEvent.task(task))
-    if (!context.task) this.state.taskStep(taskId, contextId, 'submitted')
+    this.taskContexts.set(taskId, contextId)
 
     const say = (state: TaskState, text: string, metadata?: Record<string, unknown>) => {
       // `CancelTask` already published the final `canceled`; anything after it would reopen the task.
@@ -274,7 +253,7 @@ export class InvoiceAgentExecutor implements AgentExecutor {
       const extensions = metadata ? [IN_TASK_OID4VP_EXTENSION_URI] : []
       const message = agentMessage(taskId, contextId, text, { metadata, extensions })
       eventBus.publish(AgentEvent.statusUpdate(statusUpdate(taskId, contextId, state, message)))
-      this.state.taskStep(taskId, contextId, stateName(state), text)
+      console.log(`[seller-agent] task ${taskId.slice(0, 8)} -> ${stateName(state)}`)
     }
 
     // Set only when this task ran the authorization itself; a context authorized earlier has none.
@@ -284,7 +263,7 @@ export class InvoiceAgentExecutor implements AgentExecutor {
       say(TaskState.TASK_STATE_WORKING, 'Reconciling supplier invoices for the period…')
 
       // Routine work needs no authorization; only the export does.
-      if (!this.state.authorizedContexts.has(contextId)) {
+      if (!this.authorizedContexts.has(contextId)) {
         if (!extensionActive) {
           // Declining at once beats waiting out the authorization timeout for an answer that cannot come.
           say(
@@ -315,8 +294,8 @@ export class InvoiceAgentExecutor implements AgentExecutor {
           if (text) say(TaskState.TASK_STATE_WORKING, text, withExtension({ authorizationStatus: statusOf(state) }))
         })
         result = authorizedResult(presented, status)
-        this.state.authorizationDecided(result)
-        console.log(`[agent] context ${contextId.slice(0, 8)} authorized`)
+        this.authorizedContexts.add(contextId)
+        console.log(`[seller-agent] context ${contextId.slice(0, 8)} authorized`)
         say(TaskState.TASK_STATE_WORKING, 'Authorization accepted. Preparing the payment export…')
       }
 
@@ -324,16 +303,17 @@ export class InvoiceAgentExecutor implements AgentExecutor {
       if (this.cancelled.has(taskId)) return
 
       const report = await prepareInvoiceReport(collectText(context), (reason) =>
-        this.state.llmFallback(taskId, contextId, reason)
+        console.log(`[seller-agent] task ${taskId.slice(0, 8)}: deterministic report (${reason})`)
       )
       if (this.cancelled.has(taskId)) return
       say(TaskState.TASK_STATE_COMPLETED, report, result ? withExtension({ authorizationResult: result }) : undefined)
     } catch (error) {
       if (error instanceof TaskCancelled || this.cancelled.has(taskId)) return
       const denied = error instanceof AuthorizationDenied
-      console.log(`[agent] task ${taskId.slice(0, 8)} ${denied ? 'denied' : 'failed'}: ${(error as Error).message}`)
+      console.log(
+        `[seller-agent] task ${taskId.slice(0, 8)} ${denied ? 'denied' : 'failed'}: ${(error as Error).message}`
+      )
       const message = (error as Error).message
-      if (denied && error.result) this.state.authorizationDecided(error.result)
       say(
         TaskState.TASK_STATE_FAILED,
         denied ? `Authorization denied: ${message}` : `Agent error: ${message}`,
@@ -355,11 +335,8 @@ export class InvoiceAgentExecutor implements AgentExecutor {
     // The agent's own deadline; the verifier session has a shorter lifetime Heka does not expose.
     const expiresAt = new Date(Date.now() + this.options.authorizationTimeoutMs).toISOString()
     this.ownSessions.add(sessionId)
-    this.state.authorizationRequested({ sessionId, taskId, contextId, expiresAt })
-    // Cancelled while the session was being created: settle the record now, nothing will wait on it.
-    if (this.cancelled.has(taskId)) this.state.cancelPendingAuthorization(taskId)
     console.log(
-      `[agent] authorization requested: session ${sessionId.slice(0, 8)} for context ${contextId.slice(0, 8)}`
+      `[seller-agent] authorization requested: session ${sessionId.slice(0, 8)} for context ${contextId.slice(0, 8)}`
     )
 
     return {
@@ -391,17 +368,17 @@ export class InvoiceAgentExecutor implements AgentExecutor {
       const evaluated = evaluateOfficerPresentation(session, {
         trustedIssuer: loadState().issuerDid,
         statusListOrigin: this.identityService.baseOrigin,
-        log: (line) => console.log(`[agent] ${line}`),
+        log: (line) => console.log(`[seller-agent] ${line}`),
       })
-      this.state.statusChecked(sessionId, evaluated.status)
       return evaluated
     } catch (error) {
       if (!(error instanceof PresentationRefused)) throw error
-      console.log(`[agent] presentation refused (${error.reason}): ${error.message}`)
-      // Every refusal carries a result, so the record is decided — a missing trust anchor included.
-      const result = deniedResult(sessionId, error.message, error.presented, error.reason)
-      if (result.status) this.state.statusChecked(sessionId, result.status)
-      throw new AuthorizationDenied(error.message, result)
+      console.log(`[seller-agent] presentation refused (${error.reason}): ${error.message}`)
+      // Every refusal carries a result for the client, a missing trust anchor included.
+      throw new AuthorizationDenied(
+        error.message,
+        deniedResult(sessionId, error.message, error.presented, error.reason)
+      )
     }
   }
 
@@ -447,7 +424,7 @@ export class InvoiceAgentExecutor implements AgentExecutor {
           clearInterval(poll)
           const session = await this.identityService.getVerificationSession(sessionId).catch(() => undefined)
           const refusal = refusalForFailedSession(session ?? { id: sessionId, state }, OFFICER_CREDENTIAL.role)
-          console.log(`[agent] presentation refused by the verifier (${refusal.reason}): ${refusal.message}`)
+          console.log(`[seller-agent] presentation refused by the verifier (${refusal.reason}): ${refusal.message}`)
           reject(
             new AuthorizationDenied(
               refusal.message,

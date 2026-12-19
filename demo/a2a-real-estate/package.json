@@ -4,8 +4,8 @@
   "description": "AI + Identity demo: verified discovery (ARD / AI Catalog) and A2A OID4VP In-Task Authorization in a real estate use case, built on Heka Identity Platform.",
   "scripts": {
     "postinstall": "node scripts/patch-esm-exports.mjs",
-    "web": "tsx src/web/server.ts",
-    "agent": "tsx src/agent/index.ts",
+    "user-agent": "tsx src/user-agent/server.ts",
+    "seller-agent": "tsx src/seller-agent/index.ts",
     "sites": "tsx src/sites.ts",
     "seed": "tsx src/seed.ts",
     "capture:presentation": "tsx src/scripts/capture-presentation.ts",

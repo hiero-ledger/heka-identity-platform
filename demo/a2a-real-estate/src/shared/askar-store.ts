@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 export function ephemeralSqliteStore(id: string, key: string) {
-  const directory = mkdtempSync(join(tmpdir(), 'trust-lens-'))
+  const directory = mkdtempSync(join(tmpdir(), 'a2a-real-estate-'))
 
   process.once('exit', () => {
     try {

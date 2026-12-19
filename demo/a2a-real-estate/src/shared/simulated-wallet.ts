@@ -26,7 +26,7 @@ dotenv.config()
 
 export class SimulatedWallet {
   private agent: HolderAgent | undefined
-  /** Memoized: two first presentations at once (A2A and MCP) wait for one start instead of racing two. */
+  /** Memoized: two first presentations at once wait for one start instead of racing two. */
   private ready: Promise<HolderAgent> | undefined
   /** The seed the held credential was minted from (`seedFingerprint`). */
   private mintedFor: string | undefined
@@ -55,7 +55,7 @@ export class SimulatedWallet {
       throw new Error('no seed state — run `yarn seed` first')
     }
 
-    const agent = createHolderAgent('trust-lens-simulated-wallet')
+    const agent = createHolderAgent('simulated-wallet')
     this.agent = agent
     await agent.initialize()
 
