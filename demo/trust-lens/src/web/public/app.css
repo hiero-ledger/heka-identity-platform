@@ -1,0 +1,1113 @@
+:root {
+  --bg: #0f1117;
+  --panel: #171a23;
+  --panel-2: #1e222d;
+  --line: #2a2f3d;
+  --text: #e6e8ef;
+  --muted: #99a0b0;
+  --accent: #6ea8fe;
+  --ok: #4ade80;
+  --bad: #f87171;
+  --warn: #fbbf24;
+  --radius: 10px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    15px/1.55 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    Helvetica,
+    Arial,
+    sans-serif;
+}
+
+header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 22px 28px 16px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+h1 {
+  margin: 0;
+  font-size: 21px;
+  letter-spacing: -0.01em;
+}
+
+.subtitle {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* View headings sit under the 21px h1; without a rule they fell back to the browser's 1.5em. */
+h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+
+/* Keyboard users need to see where they are; nothing in the palette changes. */
+button:focus-visible,
+input:focus-visible,
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The console marks itself as the issuer with a chip, not with a different palette. */
+.role-chip {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 8px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+nav {
+  display: flex;
+  gap: 6px;
+}
+
+.tab {
+  display: inline-block;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  padding: 7px 14px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.tab.active {
+  background: var(--panel-2);
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+main {
+  padding: 24px 28px 60px;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+/* A request that failed, said once under the header instead of a click that silently did nothing. */
+.page-error {
+  max-width: 1080px;
+  margin: 12px auto 0;
+  padding: 0 28px;
+  box-sizing: border-box;
+}
+
+.view {
+  display: none;
+}
+
+.view.active {
+  display: block;
+}
+
+#search-form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+input[type='search'] {
+  flex: 1;
+  min-width: 260px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text);
+  padding: 10px 13px;
+  font-size: 14px;
+}
+
+button {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-size: 14px;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+/* A link that leaves for another site (the vendor portal) looks like the buttons beside it. */
+a.button {
+  display: inline-block;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  font-size: 14px;
+  line-height: normal;
+  text-decoration: none;
+}
+
+a.button:hover {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#verify-all {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Destructive actions look different from the rest; the revoke switch is the one the audience watches. */
+button.danger {
+  border-color: rgba(248, 113, 113, 0.6);
+  color: var(--bad);
+}
+
+button.danger:hover:not(:disabled) {
+  border-color: var(--bad);
+  background: rgba(248, 113, 113, 0.08);
+}
+
+.note {
+  color: var(--muted);
+  font-size: 12.5px;
+  margin: 12px 0 0;
+}
+
+.empty {
+  color: var(--muted);
+  margin-top: 28px;
+}
+
+.cards {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px 18px;
+  align-items: start;
+}
+
+.card.refused {
+  border-color: rgba(248, 113, 113, 0.4);
+}
+
+.card h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.meta {
+  color: var(--muted);
+  font-size: 12.5px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.chip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 11.5px;
+}
+
+.desc {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  grid-column: 1 / -1;
+}
+
+.right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.badge {
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.badge.ok {
+  color: var(--ok);
+  border-color: rgba(74, 222, 128, 0.45);
+  background: rgba(74, 222, 128, 0.08);
+}
+
+.badge.bad {
+  color: var(--bad);
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.08);
+}
+
+.badge.warn {
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.score {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+}
+
+.actions button,
+.actions a.button {
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
+.refusal {
+  color: var(--bad);
+  font-size: 12px;
+}
+
+/* A titled container for a block of related facts (the issuer's details, an offer). */
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  margin-top: 20px;
+}
+
+.panel h3 {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.panel .kv {
+  margin-top: 0;
+}
+
+/* Dismissible backdrop: the drawer overlays the header, so it must be easy to get out of. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 5;
+}
+
+.drawer {
+  z-index: 6;
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: min(560px, 100%);
+  height: 100%;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  padding: 24px 26px;
+  overflow-y: auto;
+  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.45);
+}
+
+.drawer h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  padding-right: 32px;
+}
+
+.close {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 24px;
+  line-height: 1;
+  padding: 4px 8px;
+}
+
+.checks {
+  list-style: none;
+  padding: 0;
+  margin: 18px 0 0;
+  display: grid;
+  gap: 7px;
+}
+
+.checks li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 13.5px;
+}
+
+.mark {
+  width: 14px;
+  flex: none;
+}
+
+.mark.ok {
+  color: var(--ok);
+}
+
+.mark.bad {
+  color: var(--bad);
+}
+
+.mark.skip {
+  color: var(--muted);
+}
+
+.kv {
+  margin-top: 20px;
+  display: grid;
+  gap: 8px;
+}
+
+.kv div {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.kv span:first-child {
+  color: var(--muted);
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  word-break: break-all;
+  color: var(--text);
+}
+
+.failure {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.07);
+  font-size: 13px;
+}
+
+.auth-panel {
+  margin: 22px 0;
+  padding: 18px 20px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.06);
+  border-radius: var(--radius);
+}
+
+.auth-panel h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  color: var(--warn);
+}
+
+.timeline {
+  list-style: none;
+  padding: 0;
+  margin: 20px 0 0;
+  display: grid;
+  gap: 10px;
+}
+
+.timeline li {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+}
+
+.timeline li.ok {
+  border-left-color: var(--ok);
+}
+
+.timeline li.bad {
+  border-left-color: var(--bad);
+}
+
+.timeline .when {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- operator's wallet ---------- */
+
+.wallet {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.wallet input {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--text);
+  padding: 6px 10px;
+  font-size: 12px;
+  min-width: 260px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.wallet button {
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
+.wallet .error {
+  color: var(--bad);
+  width: 100%;
+}
+
+/* ---------- authorization panel: three ways to present ---------- */
+
+.auth-ways {
+  display: grid;
+  /* The URI column must not grow with its content, or the send column collapses. */
+  grid-template-columns: minmax(240px, 1fr) minmax(0, 380px);
+  gap: 18px 26px;
+  margin-top: 14px;
+  align-items: start;
+}
+
+.auth-way {
+  min-width: 0;
+}
+
+.auth-way h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.auth-way .note {
+  margin: 4px 0 0;
+}
+
+.delivery {
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+
+.delivery.sent {
+  color: var(--ok);
+}
+
+.delivery.failed {
+  color: var(--bad);
+}
+
+.auth-primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.qr {
+  width: 180px;
+  height: 180px;
+  border-radius: 8px;
+  background: #fff;
+  padding: 6px;
+}
+
+.qr svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.uri {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+
+.uri code {
+  flex: 1;
+  color: var(--muted);
+  max-height: 64px;
+  overflow: auto;
+}
+
+.uri button {
+  padding: 4px 10px;
+  font-size: 12px;
+  flex: none;
+}
+
+.auth-secondary {
+  grid-column: 1 / -1;
+  border-top: 1px solid rgba(251, 191, 36, 0.25);
+  padding-top: 12px;
+}
+
+.mcp-engaged {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border: 1px solid rgba(74, 222, 128, 0.4);
+  background: rgba(74, 222, 128, 0.06);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
+#token-drop {
+  padding: 4px 10px;
+  font-size: 12px;
+  margin-left: 8px;
+  vertical-align: middle;
+}
+
+/* ---------- console: the offer panel and compact evidence ---------- */
+
+.panel.offer {
+  margin-top: 8px;
+}
+
+/*
+ * A neutral delivery line is secondary text inside the offer panel. Scoped here so the Trust Lens
+ * hint keeps its own colour, and :not() so this does not outrank the sent/failed colours.
+ */
+.panel.offer .delivery:not(.sent):not(.failed) {
+  color: var(--muted);
+}
+
+/* Anything below a card's title row spans the whole card; an empty error line or offer slot takes no space. */
+.card > .note,
+.card > .refusal,
+.card > .offer-slot {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.card > .refusal:empty,
+.card > .offer-slot:empty {
+  display: none;
+}
+
+.offer-body {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  margin-top: 10px;
+}
+
+.offer-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.kv.compact {
+  margin-top: 8px;
+  gap: 4px;
+}
+
+/* ---------- the presentation in the engagement ---------- */
+
+/* What is asked, before anyone scans: a small titled block inside the amber panel. */
+.asked {
+  margin-top: 12px;
+}
+
+.asked h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+/* The step strip: Requested → Wallet fetched → Verified → Status checked → Authorized. */
+.steps {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  counter-reset: step;
+}
+
+.steps li {
+  counter-increment: step;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 11px 3px 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.steps li::before {
+  content: counter(step);
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  border: 1px solid var(--line);
+}
+
+.steps li.done {
+  color: var(--ok);
+  border-color: rgba(74, 222, 128, 0.45);
+}
+
+.steps li.done::before {
+  content: '✓';
+  border-color: rgba(74, 222, 128, 0.45);
+}
+
+.steps li.current {
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.6);
+}
+
+.steps li.bad {
+  color: var(--bad);
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+.steps li.bad::before {
+  content: '✕';
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+/* The agent's timeout. Red in the last half minute, so a slow tap is visibly about to fail. */
+.countdown {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.countdown:empty {
+  display: none;
+}
+
+.countdown.bad {
+  color: var(--bad);
+}
+
+/* `display: grid` above would beat the hidden attribute; once decided there is nothing to present. */
+.auth-ways[hidden] {
+  display: none;
+}
+
+/* Once decided, the panel is the record, not a prompt: the strip stays, the invitation goes. */
+.auth-panel.settled > .note {
+  display: none;
+}
+
+.auth-panel.settled {
+  border-color: rgba(74, 222, 128, 0.4);
+  background: rgba(74, 222, 128, 0.05);
+}
+
+.auth-panel.settled h3 {
+  color: var(--ok);
+}
+
+.auth-panel.settled.refused {
+  border-color: rgba(248, 113, 113, 0.4);
+  background: rgba(248, 113, 113, 0.05);
+}
+
+.auth-panel.settled.refused h3 {
+  color: var(--bad);
+}
+
+.card.presentation {
+  margin-top: 16px;
+}
+
+.card.presentation .kv {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+}
+
+.card.presentation.compact {
+  margin-top: 10px;
+  padding: 12px 14px;
+}
+
+.card.presentation.compact h3 {
+  font-size: 14px;
+}
+
+.card.presentation .badge {
+  white-space: normal;
+}
+
+.card.presentation .kv .chip {
+  margin-right: 4px;
+}
+
+.chip.warn {
+  color: var(--warn);
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.text-ok {
+  color: var(--ok);
+}
+
+.text-bad {
+  color: var(--bad);
+}
+
+/* Raw VP: the decoded segments and the compact token in the drawer. */
+.raw-heading {
+  margin: 20px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.raw {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ---------- agent server view ---------- */
+
+.counters {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+
+.counter {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 16px;
+  min-width: 120px;
+}
+
+.counter strong {
+  display: block;
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.counter span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Filter chips are buttons that look like chips; the button rule above would give them button padding. */
+.filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.filters .chip {
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 12px;
+}
+
+.filters .chip.active {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+/* The one action on the page, with its inline confirmation. */
+.forget {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.forget .note {
+  margin: 0;
+}
+
+/* A task's steps and an authorization's strip sit under the card's title row. */
+.card > .timeline,
+.card > .steps,
+.card > .countdown,
+.card > pre.raw {
+  grid-column: 1 / -1;
+}
+
+.card > .timeline {
+  margin-top: 4px;
+  gap: 6px;
+}
+
+.card > .timeline li {
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
+.card > .steps {
+  margin-top: 4px;
+}
+
+.card > .countdown {
+  margin-top: 0;
+}
+
+.card > pre.raw {
+  margin: 4px 0 0;
+}
+
+.card > .kv.compact {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+}
+
+/* ---------- small screens ---------- */
+
+@media (max-width: 720px) {
+  header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .auth-ways,
+  .card {
+    grid-template-columns: 1fr;
+  }
+
+  .right {
+    align-items: flex-start;
+  }
+
+  .kv div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .wallet input {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .offer-body {
+    flex-direction: column;
+  }
+}
+
+/* ---------- MCP tab: the chat ---------- */
+
+.connection,
+.tools-line {
+  color: var(--muted);
+  font-size: 12.5px;
+  margin: 4px 0 14px;
+}
+
+.connection:not(:empty) + .tools-line {
+  margin-top: -10px;
+}
+
+.connection:empty,
+.tools-line:empty,
+.token-note:empty,
+#mcp-auth-unavailable:empty {
+  display: none;
+}
+
+.token-note {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.chat-panel {
+  margin: 8px 0 26px;
+  padding: 18px 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.chat-panel h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.note.warn {
+  color: var(--warn);
+}
+
+/* On the MCP tab the page is exactly the window and only the transcript scrolls: the header, the
+   connection lines and the input stay put, the chat panel takes whatever height is left. */
+body.view-mcp {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+body.view-mcp main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* Same outer width as the block layout (1080px content + padding); a flex item would shrink. */
+  width: 100%;
+  max-width: 1136px;
+  box-sizing: border-box;
+  padding-bottom: 24px;
+}
+
+#mcp.view.active {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#mcp .chat-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+}
+
+/* Positioned so a step's offsetTop is measured against the scroller when a paused step is
+   brought into view. */
+.chat-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+  margin-top: 12px;
+  padding-right: 4px;
+}
+
+.timeline.chat {
+  margin-top: 0;
+}
+
+.timeline.chat:empty {
+  display: none;
+}
+
+.timeline.chat li.user {
+  border-left-color: var(--accent, #7dd3fc);
+}
+
+.timeline.chat li.assistant {
+  white-space: pre-wrap;
+}
+
+.timeline li.warn {
+  border-left-color: var(--warn);
+}
+
+.timeline.chat li.tool code {
+  font-size: 12.5px;
+}
+
+.step-paused {
+  color: var(--warn);
+}
+
+.step-denied,
+.step-refused,
+.step-error {
+  color: var(--bad);
+}
+
+.auth-slot .auth-panel {
+  margin: 12px 0 0;
+}
+
+#chat-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+#chat-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--bg, transparent);
+  color: inherit;
+  font: inherit;
+}
+
+#chat-status:empty {
+  display: none;
+}

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Trust Lens</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <h1>Trust Lens</h1>
+        <p class="subtitle">Discovery is a phone book. Credentials are what vouch.</p>
+      </div>
+      <div class="wallet">
+        <span class="badge" id="wallet-chip">wallet: not linked</span>
+        <input
+          id="wallet-did"
+          type="text"
+          placeholder="did:peer:2… (the wallet’s Public DID)"
+          aria-label="Wallet public DID"
+        />
+        <button id="wallet-link">Link wallet</button>
+        <button id="wallet-unlink" hidden>Unlink</button>
+        <span class="error" id="wallet-error"></span>
+      </div>
+      <nav>
+        <a class="tab" href="/discovery" data-view="discovery">Discovery</a>
+        <a class="tab" href="/tasks" data-view="tasks">Tasks</a>
+        <a class="tab" href="/mcp" data-view="mcp">MCP tools</a>
+        <a class="tab" href="/audit" data-view="audit">Audit</a>
+      </nav>
+    </header>
+
+    <p class="page-error note text-bad" id="page-error" hidden></p>
+
+    <main>
+      <section id="discovery" class="view">
+        <form id="search-form">
+          <input id="query" type="search" value="Acme invoice" aria-label="Search resources" />
+          <button type="submit">Search</button>
+          <button type="button" id="verify-all" disabled>Verify all</button>
+        </form>
+
+        <p id="score-note" class="note"></p>
+
+        <div id="results" class="cards"></div>
+        <p id="empty" class="empty">Search the registry to discover published resources.</p>
+      </section>
+
+      <section id="tasks" class="view">
+        <h2>Engagements</h2>
+        <p class="note">Every task started with an agent, newest first, and who authorized its sensitive step.</p>
+        <div id="tasks-list" class="cards"></div>
+        <p id="tasks-empty" class="empty">
+          No agent engaged yet — verify a resource on Discovery and press Engage. Each engagement opens on the agent
+          vendor’s site.
+        </p>
+      </section>
+
+      <section id="mcp" class="view">
+        <h2>Acme Invoice Data</h2>
+        <p class="note">
+          The same credential, a second protocol. Routine data flows freely; the sensitive tool demands a scope, and the
+          scope is only granted against a verified presentation.
+          <span id="token-status" class="badge"></span>
+          <button id="token-drop" hidden>Drop token</button>
+          <span class="token-note" id="token-note"></span>
+        </p>
+        <p class="mcp-engaged" id="mcp-engaged" hidden></p>
+        <p class="connection" id="mcp-connection"></p>
+        <p class="tools-line" id="mcp-tools"></p>
+
+        <section class="chat-panel">
+          <h3>Chat</h3>
+          <p class="note">
+            A model works the tools over MCP. When it reaches the sensitive tool, the step-up happens mid-conversation
+            and the model waits for the person.
+          </p>
+          <p class="note warn" id="chat-unavailable" hidden></p>
+          <div class="chat-scroll" id="chat-scroll">
+            <ol id="chat-steps" class="timeline chat"></ol>
+          </div>
+          <p id="chat-status" class="note"></p>
+          <form id="chat-form">
+            <input
+              id="chat-input"
+              type="text"
+              placeholder="Which invoices are held?"
+              aria-label="Message"
+              autocomplete="off"
+            />
+            <button type="submit" id="chat-send">Send</button>
+            <button type="button" id="chat-reset">New chat</button>
+          </form>
+        </section>
+
+        <!-- The panel's home between step-ups; while the chat is paused it sits inside the paused step. -->
+        <div id="mcp-auth-home">
+          <div id="mcp-auth" class="auth-panel" hidden>
+            <h3 id="mcp-auth-title">Authorization required</h3>
+            <p class="note" id="mcp-auth-message"></p>
+            <p class="note text-bad" id="mcp-auth-unavailable"></p>
+            <div class="asked" id="mcp-asked"></div>
+            <ol class="steps" id="mcp-steps"></ol>
+            <div class="auth-ways" id="mcp-ways">
+              <div class="auth-way">
+                <h4>Send to the operator’s phone</h4>
+                <p class="note">
+                  A DIDComm message to the linked Heka Wallet. The person taps <strong>Share</strong> there.
+                </p>
+                <button id="mcp-send" class="auth-primary" data-send="mcp">Send to wallet</button>
+                <div class="delivery" id="mcp-delivery"></div>
+              </div>
+              <div class="auth-way">
+                <h4>Or scan with Heka Wallet</h4>
+                <div class="qr" id="mcp-qr" role="img" aria-label="OID4VP request QR code"></div>
+                <div class="uri"><code id="mcp-uri"></code><button data-copy="mcp-uri">Copy</button></div>
+              </div>
+              <div class="auth-way auth-secondary">
+                <h4>Or, without a phone</h4>
+                <button id="mcp-simulate">Simulate presentation (demo)</button>
+                <p class="note" id="mcp-simulate-note"></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="audit" class="view">
+        <h2>Trust decisions</h2>
+        <p class="note">Every verification, refusal and revocation, with the evidence behind it.</p>
+        <ol id="audit-list" class="timeline"></ol>
+      </section>
+    </main>
+
+    <div id="backdrop" class="backdrop" hidden></div>
+
+    <aside id="drawer" class="drawer" hidden>
+      <button id="drawer-close" class="close" aria-label="Close">&times;</button>
+      <h2 id="drawer-title"></h2>
+      <p id="drawer-verdict"></p>
+      <div id="drawer-body"></div>
+    </aside>
+
+    <script src="/vendor/qrcode-generator.js"></script>
+    <script src="/ui.js"></script>
+    <script src="/auth-model.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>
