@@ -1,154 +1,80 @@
 /**
- * The user's agent: discovery, verification and A2A engagement, behind an HTTP API.
+ * The user's agent: chat sessions behind an HTTP API, and the chat page.
  *
- * A thin backend over the verification engine. Discovery crawls the publishers' catalogs directly
- * (registry ingestion is blocked upstream, spec/ADR-002), returning the shape a registry would:
- * relevance only, never trust. Verification re-fetches everything from the publisher regardless,
- * so a registry could never affect a verdict.
+ * Each session is a `ChatSession` (src/user-agent/chat/session.ts); the page sends the user's
+ * messages and decisions, and follows the session's events as server-sent events. The agent
+ * verifies every catalog entry itself, against the registrar it trusts, before it reads a
+ * seller's listings or negotiates with its agent; the registry only answers the search.
  */
 
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import * as dotenv from 'dotenv'
-import { AgentCard } from '@a2a-js/sdk'
-import express from 'express'
+import express, { Request, Response } from 'express'
 
 import { AuditLog } from '../core/audit'
 import { LISTINGS_EXTENSION } from '../core/profiles'
-import { AiCatalog, AiCatalogEntry, Verdict } from '../core/types'
-import { verifyEntry } from '../core/verify'
-import { createVerifierAgent, verifierDependencies, VerifierAgent } from '../shared/credential-verifier'
-import { agentUrl, REGISTRAR, SELLERS } from '../shared/cast'
-import { demoFetch } from '../shared/sites-fetch'
-import { identityServiceFor } from '../shared/identity-service'
-import { listenOrExit } from '../shared/listen'
+import { VerifierOptions } from '../core/verify'
 import { loadState } from '../seed/state'
-import { TaskTracker } from './tasks'
+import { REGISTRAR } from '../shared/cast'
+import { createVerifierAgent, verifierDependencies, VerifierAgent } from '../shared/credential-verifier'
+import { listenOrExit } from '../shared/listen'
+import { fetchAuthoritativeEntry } from '../shared/publisher-catalog'
+import { SimulatedWallet } from '../shared/simulated-wallet'
+import { demoFetch } from '../shared/sites-fetch'
+import { ChatDependencies, ChatError, ChatSession } from './chat/session'
+import { createLlm, Llm, llmConfigFromEnv } from './llm'
+import { createNarrator, readCriteriaWithLlm } from './narrator'
+import { negotiate } from './negotiator'
+import { registryUrlFromEnv, searchRegistry } from './registry-client'
 
 dotenv.config()
 
 const PORT = Number(process.env.USER_AGENT_PORT ?? 4000)
-const PUBLISHERS = SELLERS.map((seller) => seller.domain)
-const AGENT_URL = process.env.SELLER_AGENT_URL ?? agentUrl(SELLERS[0])
-const DEFAULT_TASK_PROMPT = 'Reconcile May supplier invoices and prepare the payment export.'
+const REGISTRY_URL = registryUrlFromEnv()
+const WEB_DIST = resolve(__dirname, '..', '..', 'web', 'dist')
+const HEARTBEAT_MS = 15_000
+/** A listings document is a short list of houses; anything far larger is not one. */
+const MAX_LISTINGS_BYTES = 256 * 1024
 
-/** Reaches the sellers' sites with their development certificate; bounded, so a hung publisher cannot freeze a click. */
-const timedFetch = demoFetch()
-
-interface DiscoveredEntry {
-  entry: AiCatalogEntry
-  servingDomain: string
-  /** Relevance only. ARD 7.2: MUST NOT be read as a trust signal. */
-  score: number
-  source: string
+/** `true` or `false` exactly: a typo must not switch the simulated holder on or off silently. */
+function flag(name: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = env[name]
+  if (value === undefined || value === '' || value === 'false') return false
+  if (value === 'true') return true
+  throw new Error(`${name} must be true or false, not "${value}"`)
 }
 
-interface Discovery {
-  results: DiscoveredEntry[]
-  /** Publishers whose catalog could not be read — named, so a refusal can say why. */
-  unreachable: string[]
-}
+/** Reaches the sellers' sites with their development certificate, and the registry directly; bounded. */
+const fetchFn = demoFetch()
 
-interface Target {
-  identifier: string
-  publisher?: string
-}
-
-/** The verify request's targets, from untyped JSON: anything else is ignored rather than trusted. */
-function verifyTargets(body: unknown): Target[] {
-  const { targets, identifiers } = (body ?? {}) as { targets?: unknown; identifiers?: unknown }
-  if (Array.isArray(targets)) {
-    return targets
-      .filter((t): t is { identifier: unknown; publisher?: unknown } => typeof t === 'object' && t !== null)
-      .map((t) => ({
-        identifier: String(t.identifier ?? ''),
-        publisher: t.publisher ? String(t.publisher) : undefined,
-      }))
-  }
-  if (Array.isArray(identifiers)) return identifiers.map((identifier) => ({ identifier: String(identifier) }))
-  return []
-}
-
-interface VerifyResult {
-  identifier: string
-  publisher: string
-  displayName: string
-  verdict: string
-  engageable: boolean
-  evidence: unknown
-  auditId: string
-  verifiedAt?: string
-}
-
-async function fetchCatalog(domain: string): Promise<AiCatalog> {
-  const response = await timedFetch(`https://${domain}/.well-known/ai-catalog.json`)
+async function fetchListings(url: string): Promise<unknown> {
+  const response = await fetchFn(url)
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  return (await response.json()) as AiCatalog
-}
-
-/** Crude relevance scoring, standing in for the registry's semantic search. */
-function relevance(entry: AiCatalogEntry, query: string): number {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
-  if (!terms.length) return 50
-
-  const haystack = [entry.displayName, entry.description, ...(entry.tags ?? []), ...(entry.capabilities ?? [])]
-    .join(' ')
-    .toLowerCase()
-
-  const hits = terms.filter((term) => haystack.includes(term)).length
-  // No hit at all is not a weak match, it is no match: the caller drops a zero score. The type
-  // bonus only breaks ties among entries that did match.
-  if (!hits) return 0
-  return Math.round((hits / terms.length) * 90) + (entry.type.includes('a2a') ? 3 : 1)
-}
-
-/** The publishers' catalogs as served now. A publisher that cannot be read is named, not dropped. */
-async function discover(query: string, domains: string[] = PUBLISHERS): Promise<Discovery> {
-  const results: DiscoveredEntry[] = []
-  const unreachable: string[] = []
-
-  await Promise.all(
-    domains.map(async (domain) => {
-      try {
-        for (const entry of (await fetchCatalog(domain)).entries) {
-          const score = relevance(entry, query)
-          if (score > 0) results.push({ entry, servingDomain: domain, score, source: domain })
-        }
-      } catch (error) {
-        unreachable.push(domain)
-        console.warn(`[user-agent] could not read the catalog at ${domain}: ${(error as Error).message}`)
-      }
-    })
-  )
-
-  // Read in parallel; ties keep the publishers' order, not whichever catalog answered first.
-  results.sort((a, b) => b.score - a.score || PUBLISHERS.indexOf(a.source) - PUBLISHERS.indexOf(b.source))
-  return { results, unreachable }
-}
-
-function main() {
-  const state = loadState()
-  if (!state.registrarDid) throw new Error('no seed state — run `yarn seed` first')
-
-  const audit = new AuditLog()
-  // The simulated holder gets its mortgage pre-approval from the bank's wallet.
-  const tasks = new TaskTracker(audit, identityServiceFor('bank'), { agentUrl: AGENT_URL })
-  let verifierReady: Promise<VerifierAgent> | undefined
-
-  /** Read per use: `yarn seed --reset` mints a new issuer, and a cached one would refuse everything. */
-  const trustedIssuer = (): string => {
-    const registrarDid = loadState().registrarDid
-    if (!registrarDid) throw new Error('no seed state — run `yarn seed` first')
-    return registrarDid
+  const text = await response.text()
+  if (text.length > MAX_LISTINGS_BYTES) throw new Error('the document is too large')
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new Error('the document is not JSON')
   }
+}
 
-  /**
-   * The verifier agent is brought up on first use; a stand that never verifies pays nothing for it.
-   * The promise, not the agent, is memoized: a request arriving while the first is still
-   * initialising would otherwise find the agent set and verify with one that is not ready yet.
-   * A failed start is forgotten so the next request retries instead of failing forever.
-   */
-  const verifierOptions = async () => {
+async function main() {
+  const state = loadState()
+  if (!state.registrarDid) throw new Error('no seed state for this CHAIN_NETWORK: run `yarn seed` first')
+  const simulatedHolder = flag('SIMULATED_HOLDER')
+
+  const llmConfig = llmConfigFromEnv()
+  const llm: Llm | undefined = llmConfig ? await createLlm(llmConfig) : undefined
+  const narrator = createNarrator(llm)
+  const audit = new AuditLog()
+
+  /** Brought up once, on first use; a failed start is forgotten so the next verification retries. */
+  let verifierReady: Promise<VerifierAgent> | undefined
+  const verifierOptions = async (): Promise<VerifierOptions> => {
     if (!verifierReady) {
       const agent = createVerifierAgent()
       verifierReady = agent.initialize().then(
@@ -160,249 +86,174 @@ function main() {
       )
     }
     const agent = await verifierReady
+    // Read per use: `yarn seed --reset` mints a new registrar, and a cached one would refuse everyone.
+    const registrarDid = loadState().registrarDid
+    if (!registrarDid) throw new Error('no seed state for this CHAIN_NETWORK: run `yarn seed` first')
     return {
-      trustedIssuers: [trustedIssuer()],
-      // The listings URL is what the user agent fetches houses from, so the seller must have signed it.
+      trustedIssuers: [registrarDid],
+      // The listings URL is what the agent reads houses from, so the seller must have signed it.
       requiredExtensions: [LISTINGS_EXTENSION],
       ...verifierDependencies(agent),
-      fetchFn: timedFetch,
+      fetchFn,
     }
   }
 
+  /** The development holder, brought up on its first presentation. Never created unless switched on. */
+  let wallet: SimulatedWallet | undefined
+  const presentSimulated = simulatedHolder
+    ? async (request: string) => {
+        wallet ??= new SimulatedWallet()
+        await wallet.present(request)
+      }
+    : undefined
+
+  const dependencies: ChatDependencies = {
+    registry: REGISTRY_URL,
+    registrar: REGISTRAR.name,
+    search: (text) => searchRegistry(REGISTRY_URL, text, fetchFn),
+    fetchEntry: (publisher, identifier, version) => fetchAuthoritativeEntry(publisher, identifier, version, fetchFn),
+    verifierOptions,
+    fetchListings,
+    negotiate,
+    narrator,
+    readCriteria: llm ? (text) => readCriteriaWithLlm(llm, text) : undefined,
+    presentSimulated,
+    audit,
+  }
+
+  const sessions = new Map<string, ChatSession>()
+
   const app = express()
+  app.disable('x-powered-by')
   app.use(express.json())
-  app.use(express.static(resolve(process.cwd(), 'src/user-agent/public')))
+
+  const session = (req: Request, res: Response): ChatSession | undefined => {
+    const found = sessions.get(String(req.params.id))
+    if (!found) res.status(404).json({ error: 'unknown session' })
+    return found
+  }
+
+  /** Answer a chat request: accepted at once, the work streams as events; a refusal gets its status. */
+  const accept = (res: Response, start: () => Promise<void>) => {
+    try {
+      // The session reports its own failures as chat events; this only keeps a stray rejection visible.
+      start().catch((error: unknown) => console.error('[user-agent]', (error as Error)?.message ?? error))
+      res.status(202).json({ ok: true })
+    } catch (error) {
+      if (error instanceof ChatError) res.status(error.status).json({ error: error.message })
+      else res.status(500).json({ error: (error as Error).message })
+    }
+  }
+
+  const text = (value: unknown) => (typeof value === 'string' ? value : '')
+
+  app.post('/api/sessions', (_req, res) => {
+    const id = randomUUID()
+    sessions.set(id, new ChatSession(dependencies))
+    res.status(201).json({ sessionId: id })
+  })
+
+  /** Every event so far, then the live ones; the page folds them by id, so a replay after a reconnect is harmless. */
+  app.get('/api/sessions/:id/events', (req, res) => {
+    const chat = session(req, res)
+    if (!chat) return
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+      // Proxies that buffer would hold the QR card back until the task ends.
+      'x-accel-buffering': 'no',
+    })
+    res.flushHeaders()
+    const send = (event: unknown) => res.write(`data: ${JSON.stringify(event)}\n\n`)
+    for (const event of chat.events()) send(event)
+    const unsubscribe = chat.subscribe(send)
+    const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), HEARTBEAT_MS)
+    req.on('close', () => {
+      clearInterval(heartbeat)
+      unsubscribe()
+    })
+  })
+
+  app.post('/api/sessions/:id/messages', (req, res) => {
+    const chat = session(req, res)
+    if (chat) accept(res, () => chat.message(text(req.body?.text)))
+  })
+
+  app.post('/api/sessions/:id/pick', (req, res) => {
+    const chat = session(req, res)
+    if (chat) accept(res, () => chat.pick(text(req.body?.identifier), text(req.body?.listingId)))
+  })
+
+  app.post('/api/sessions/:id/agreement', (req, res) => {
+    const chat = session(req, res)
+    const action = text(req.body?.action)
+    if (chat) accept(res, () => chat.agreement(text(req.body?.negotiationId), action as 'prepare' | 'another'))
+  })
+
+  app.post('/api/sessions/:id/present-simulated', (req, res) => {
+    // Absent, not forbidden: without the flag this endpoint does not exist.
+    if (!simulatedHolder) {
+      res.status(404).json({ error: 'the simulated holder is off (SIMULATED_HOLDER=true turns it on)' })
+      return
+    }
+    const chat = session(req, res)
+    if (chat) accept(res, () => chat.presentSimulated(text(req.body?.negotiationId)))
+  })
+
+  app.post('/api/sessions/:id/cancel', (req, res) => {
+    const chat = session(req, res)
+    if (chat) accept(res, () => chat.cancel(text(req.body?.negotiationId)))
+  })
 
   app.get('/api/config', (_req, res) => {
     res.json({
-      trustedIssuers: [loadState().registrarDid],
-      trustedIssuerName: REGISTRAR.name,
-      publishers: PUBLISHERS,
+      registrar: { name: REGISTRAR.name, did: loadState().registrarDid },
+      simulatedHolder,
+      llm: Boolean(llm),
     })
   })
 
-  app.get('/api/discovery', async (req, res) => {
-    try {
-      const query = String(req.query.q ?? '')
-      const { results, unreachable } = await discover(query)
-      res.json({
-        query,
-        // Surfaced so the UI can say out loud that ranking is not trust.
-        scoreMeaning: 'relevance only — ARD 7.2: MUST NOT be interpreted as a trust rating',
-        results: results.map(({ entry, servingDomain, score, source }) => ({
-          identifier: entry.identifier,
-          displayName: entry.displayName,
-          type: entry.type,
-          description: entry.description,
-          publisher: servingDomain,
-          score,
-          source,
-          hasTrustManifest: Boolean(entry.trustManifests?.length),
-        })),
-        unreachable,
-      })
-    } catch (error) {
-      res.status(500).json({ error: (error as Error).message })
-    }
+  app.get('/api/audit', (_req, res) => {
+    res.json({ events: audit.list() })
   })
 
-  /**
-   * Verify what is asked for — `targets` ({identifier, publisher}), or the older `identifiers` — or
-   * everything published. An identifier is the publisher's own claim, so a target names both.
-   */
-  app.post('/api/verify', async (req, res) => {
-    try {
-      const wanted = verifyTargets(req.body).filter((t) => !t.publisher || PUBLISHERS.includes(t.publisher))
-      const { results: discovered, unreachable } = await discover('')
-      const matches = (item: DiscoveredEntry, target: Target) =>
-        item.entry.identifier === target.identifier && (!target.publisher || item.servingDomain === target.publisher)
-      const targets = wanted.length ? discovered.filter((item) => wanted.some((t) => matches(item, t))) : discovered
-
-      const options = await verifierOptions()
-      // One after another, not in parallel: the entries share an issuer, and concurrent first
-      // resolutions of one DID collide in Credo's persisted DID cache ("Duplicate entry").
-      const results: VerifyResult[] = []
-      for (const { entry, servingDomain } of targets) {
-        const result = await verifyEntry(entry, options)
-        const event = audit.record(
-          'verification',
-          entry.displayName ?? entry.identifier,
-          result.verdict,
-          result.evidence
-        )
-        results.push({
-          identifier: entry.identifier,
-          publisher: servingDomain,
-          displayName: entry.displayName ?? entry.identifier,
-          verdict: result.verdict,
-          engageable: result.verdict === Verdict.Verified,
-          evidence: result.evidence,
-          auditId: event.id,
-          verifiedAt: result.verifiedAt,
-        })
-      }
-
-      // Asked for, but its publisher could not be read: not VERIFIED, and that is a recorded refusal
-      // rather than an entry that silently drops out of the answer.
-      for (const target of wanted) {
-        if (targets.some((item) => matches(item, target))) continue
-        if (!target.publisher || !unreachable.includes(target.publisher)) continue
-        const failureDetail = `the catalog at ${target.publisher} could not be read`
-        const event = audit.record('verification', target.identifier, 'UNAVAILABLE', { failureDetail })
-        results.push({
-          identifier: target.identifier,
-          publisher: target.publisher,
-          displayName: target.identifier,
-          verdict: 'UNAVAILABLE',
-          engageable: false,
-          evidence: { failureDetail },
-          auditId: event.id,
-        })
-      }
-
-      res.json({ results, unreachable })
-    } catch (error) {
-      res.status(500).json({ error: (error as Error).message })
-    }
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'unknown endpoint' })
   })
 
-  /**
-   * Engage a resource. Fail closed: the resource is re-verified here and now, and whatever verdict
-   * the browser holds is not consulted — a stale or forged VERIFIED must not start a task. The
-   * cost is a fresh fetch of the catalog, attestation, card and status list; the alternative is a
-   * gate that trusts the caller.
-   */
-  app.post('/api/engage', async (req, res) => {
-    const identifier = String(req.body?.identifier ?? '')
-    const publisher = req.body?.publisher ? String(req.body.publisher) : undefined
-    // Only the configured publishers are fetched: the body must not point the server at any host.
-    if (publisher && !PUBLISHERS.includes(publisher)) {
-      res.status(400).json({ error: `unknown publisher "${publisher}"` })
+  // The chat page, built by `yarn web:build`; every other path is the page's own.
+  app.use(express.static(WEB_DIST))
+  app.use((req, res) => {
+    if (req.method !== 'GET') {
+      res.status(404).end()
       return
     }
-
-    try {
-      const { results, unreachable } = await discover('', publisher ? [publisher] : PUBLISHERS)
-      const target = results.find(
-        (item) => item.entry.identifier === identifier && (!publisher || item.servingDomain === publisher)
-      )
-      if (!target) {
-        if (unreachable.length) {
-          // Cannot re-verify, so cannot engage — and that refusal is a trust decision like any other.
-          const reason = `the catalog at ${unreachable.join(', ')} could not be read`
-          const refusal = audit.record('engagement_refused', identifier, 'UNAVAILABLE', { reason })
-          res.status(503).json({ error: `refused: ${reason}`, verdict: 'UNAVAILABLE', auditId: refusal.id })
-          return
-        }
-        res.status(404).json({ error: 'unknown resource' })
-        return
-      }
-
-      const result = await verifyEntry(target.entry, await verifierOptions())
-      const name = target.entry.displayName ?? target.entry.identifier
-      const verification = audit.record('verification', name, result.verdict, result.evidence)
-
-      if (result.verdict !== Verdict.Verified) {
-        const refusal = audit.record('engagement_refused', identifier, result.verdict, {
-          reason: 'resource is not VERIFIED at engagement time',
-          verdict: result.verdict,
-          verificationAuditId: verification.id,
-        })
-        res.status(403).json({ error: 'refused: not verified', verdict: result.verdict, auditId: refusal.id })
-        return
-      }
-
-      const preflight = { verdict: result.verdict, auditId: verification.id, verifiedAt: result.verifiedAt }
-      if (!target.entry.type.includes('a2a')) {
-        res.status(400).json({ error: `only A2A agents can be engaged, not ${target.entry.type}` })
-        return
-      }
-
-      const task = await tasks.start(
-        {
-          identifier,
-          publisher: target.servingDomain,
-          resource: name,
-          card: result.card as AgentCard | undefined,
-        },
-        String(req.body?.prompt ?? DEFAULT_TASK_PROMPT),
-        preflight,
-        req.body?.contextId ? String(req.body.contextId) : undefined
-      )
-      res.json({ ok: true, kind: 'agent', taskId: task.id, ...preflight })
-    } catch (error) {
-      res.status(502).json({ error: `could not engage: ${(error as Error).message}` })
-    }
-  })
-
-  app.get('/api/task/:id', (req, res) => {
-    const task = tasks.get(req.params.id)
-    if (!task) {
-      res.status(404).json({ error: 'unknown task' })
+    const index = resolve(WEB_DIST, 'index.html')
+    if (!existsSync(index)) {
+      res.status(503).type('text/plain').send('The chat page is not built yet: run `yarn web:build`, then reload.')
       return
     }
-    res.json(task)
-  })
-
-  /** Every engagement this process has seen, newest first — enough for a list; open one for the rest. */
-  app.get('/api/tasks', (_req, res) => {
-    res.json({
-      tasks: tasks.list().map(({ id, identifier, publisher, resource, state, startedAt, a2a, presentation }) => ({
-        id,
-        identifier,
-        publisher,
-        resource,
-        state,
-        startedAt,
-        a2a,
-        presentation: presentation && {
-          outcome: presentation.outcome,
-          claims: presentation.claims,
-          source: presentation.source,
-        },
-      })),
-    })
-  })
-
-  /**
-   * Present the mortgage pre-approval from the in-process holder instead of a phone.
-   * Clearly labelled as simulated in the UI and in the audit trail — who presented the
-   * credential is precisely what this demo is about.
-   */
-  app.post('/api/task/:id/simulate-presentation', async (req, res) => {
-    const task = tasks.get(req.params.id)
-    if (!tasks.awaitingPresentation(task)) {
-      res.status(409).json({ error: 'this task is not waiting for an authorization' })
-      return
-    }
-
-    try {
-      await tasks.simulatePresentation(task)
-      res.json({ ok: true })
-    } catch (error) {
-      res.status(500).json({ error: (error as Error).message })
-    }
-  })
-
-  app.get('/api/audit', (req, res) => {
-    const type = req.query.type ? String(req.query.type) : undefined
-    res.json({ events: audit.list({ type: type as never }) })
+    res.sendFile(index)
   })
 
   listenOrExit(app, PORT, 'user-agent', () => {
     console.log(`[user-agent] on http://localhost:${PORT}`)
-    console.log(`[user-agent] trusted registrar: ${state.registrarDid}`)
+    console.log(`[user-agent] trusted registrar: ${REGISTRAR.name}, ${state.registrarDid}`)
+    console.log(`[user-agent] registry: ${REGISTRY_URL}`)
+    console.log(`[user-agent] language model: ${llmConfig ? llmConfig.model : 'none (templates and rules)'}`)
+    if (simulatedHolder)
+      console.log('[user-agent] simulated holder ON: presentations from it are labelled as simulated')
+    if (!existsSync(WEB_DIST)) console.log('[user-agent] the chat page is not built: run `yarn web:build`')
   })
 
-  // Start the verifier now rather than on the first Verify all, which is the first click an audience sees.
+  // Start the verifier now rather than on the first search, which is the first thing an audience sees.
   verifierOptions().catch((error: unknown) =>
     console.warn(`[user-agent] verifier not ready yet: ${(error as Error).message}; the first verification retries`)
   )
 }
 
-try {
-  main()
-} catch (error) {
+main().catch((error: unknown) => {
   console.error('[user-agent] FATAL', (error as Error)?.message ?? error)
   process.exit(1)
-}
+})

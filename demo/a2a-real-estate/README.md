@@ -27,9 +27,15 @@ Work in progress. What runs today:
   pauses the task in `auth-required` with a DCQL request for the buyer's mortgage pre-approval
   (lender, validity, never the amount), then negotiates the price over `input-required` turns and
   completes with the agreement as an artifact. `yarn negotiate:live` runs a scripted buyer against it.
-- `src/user-agent` — the user's agent: discovery and verification of catalog entries, the A2A
-  client side (task tracking, the simulated holder) and the LLM adapter, with an API but no page
-  yet.
+- `src/user-agent` and `web/` — the user's agent and its chat page (React + Vite). The chat is a
+  fixed flow: the user's task is read into criteria, the agent searches the registry, verifies each
+  entry against the registrar it trusts, reads the verified sellers' signed listings URLs and keeps
+  the houses that fit, and the user picks one. The agent then negotiates over A2A
+  (`src/user-agent/negotiator.ts`); when the seller agent asks for the mortgage pre-approval, the
+  request appears in the chat as a QR code for Heka Wallet. A language model, if configured
+  (`OPENAI_API_KEY`), only reads the task (validated, with rules as the fallback) and phrases the
+  messages (every number kept, templates as the fallback). `yarn chat:live` runs the whole chat at
+  the API level.
 - `src/seed.ts`, `src/sites.ts`, `src/registry.ts` — the cast (src/shared/cast.ts): Real Estate Registry
   registers four sellers, Harbor Bank pre-approves the buyer's mortgage. Each seller has a DID, a
   site with its agent card, listings, DID Configuration and registration presentation, and a
@@ -42,9 +48,6 @@ Work in progress. What runs today:
   naming its origin.
 - `src/shared/heka-auth.ts` — every party (registrar, bank, seller agents) is a client of the
   platform's OIDC provider with its own Heka wallet.
-
-The user's agent (its negotiation with a seller agent) and the chat page are being reworked for the
-flow above.
 
 ## Development
 
@@ -71,7 +74,18 @@ yarn registry           # the ARD registry stand-in on REGISTRY_PORT (4200)
 yarn verify:live        # three sellers VERIFIED, the suspended one REVOKED
 yarn seller-agent       # the seller agents on 10003-10006
 yarn negotiate:live     # a scripted buyer (simulated holder) closes mh-101 at 168,000 USD
+yarn web:build          # the chat page, into web/dist
+yarn user-agent         # the user's agent and its page on USER_AGENT_PORT (http://localhost:4000)
 ```
+
+Open http://localhost:4000, give the agent the task, pick a house, and scan the QR code with Heka
+Wallet (the mortgage offer `yarn seed` printed puts the pre-approval in it).
+
+`SIMULATED_HOLDER=true yarn user-agent` adds "Present with the simulated holder (development)" to the
+QR card; a presentation from it is labelled as simulated in the chat and in the audit
+(`GET /api/audit`). `yarn chat:live` needs it: it drives a new chat through the API from the task to
+the agreement at 168,000 USD. `yarn web:dev` serves the page with hot reload on Vite's port and
+forwards `/api` to the running user agent.
 
 `IDENTITY_SERVICE_DID_METHODS=hedera,indybesu,key` with the `indybesu` profile serves both ledgers from
 one Identity Service; the seed state and the sites are kept per `CHAIN_NETWORK`.

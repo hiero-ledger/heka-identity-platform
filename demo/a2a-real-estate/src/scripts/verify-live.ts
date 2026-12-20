@@ -14,27 +14,17 @@ import * as dotenv from 'dotenv'
 import { LISTINGS_EXTENSION } from '../core/profiles'
 import { Verdict } from '../core/types'
 import { urnPublisherDomain, verifyEntry } from '../core/verify'
-import { SearchResult } from '../registry/search'
 import { loadState } from '../seed/state'
 import { REGISTRAR, SELLERS } from '../shared/cast'
 import { createVerifierAgent, verifierDependencies } from '../shared/credential-verifier'
 import { fetchAuthoritativeEntry } from '../shared/publisher-catalog'
 import { demoFetch } from '../shared/sites-fetch'
+import { registryUrlFromEnv, searchRegistry, SELLER_AGENT_QUERY } from '../user-agent/registry-client'
 
 dotenv.config()
 
-const REGISTRY_URL = process.env.REGISTRY_URL ?? `http://localhost:${process.env.REGISTRY_PORT ?? 4200}/`
-const QUERY = 'find a house for sale'
-
-async function searchRegistry(fetchFn: typeof fetch): Promise<SearchResult[]> {
-  const response = await fetchFn(new URL('search', REGISTRY_URL), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ query: { text: QUERY, filter: { type: ['application/a2a-agent-card+json'] } } }),
-  })
-  if (!response.ok) throw new Error(`registry search failed: HTTP ${response.status} ${await response.text()}`)
-  return ((await response.json()) as { results: SearchResult[] }).results
-}
+const REGISTRY_URL = registryUrlFromEnv()
+const QUERY = SELLER_AGENT_QUERY
 
 async function main() {
   const state = loadState()
@@ -42,7 +32,7 @@ async function main() {
   console.log(`trusted registrar: ${REGISTRAR.name}, ${state.registrarDid}`)
 
   const fetchFn = demoFetch()
-  const results = await searchRegistry(fetchFn)
+  const results = await searchRegistry(REGISTRY_URL, QUERY, fetchFn)
   console.log(`registry: ${results.length} results for "${QUERY}" (scores are relevance, not trust)\n`)
 
   const agent = createVerifierAgent()

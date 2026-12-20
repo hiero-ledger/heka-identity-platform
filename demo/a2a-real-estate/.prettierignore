@@ -2,6 +2,6 @@
 node_modules/
 yarn.lock
 static/
-src/user-agent/public/vendor/
+web/dist/
 src/vendor/
 vendor/

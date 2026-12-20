@@ -5,6 +5,8 @@
   "scripts": {
     "postinstall": "node scripts/patch-esm-exports.mjs",
     "user-agent": "tsx src/user-agent/server.ts",
+    "web:dev": "vite --config web/vite.config.mts",
+    "web:build": "vite build --config web/vite.config.mts",
     "seller-agent": "tsx src/seller-agent/index.ts",
     "sites": "tsx src/sites.ts",
     "registry": "tsx src/registry.ts",
@@ -12,10 +14,11 @@
     "check:platform": "tsx src/scripts/check-platform.ts",
     "capture:presentation": "tsx src/scripts/capture-presentation.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p web --noEmit",
     "format": "prettier --write .",
     "verify:live": "tsx src/scripts/verify-live.ts",
-    "negotiate:live": "tsx src/scripts/negotiate-live.ts"
+    "negotiate:live": "tsx src/scripts/negotiate-live.ts",
+    "chat:live": "tsx src/scripts/chat-live.ts"
   },
   "license": "Apache-2.0",
   "dependencies": {
@@ -35,14 +38,20 @@
     "genkit": "^1.28.0",
     "indybesu-vdr": "portal:./vendor/indy-besu-vdr-pkg",
     "qrcode-generator": "^2.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "selfsigned": "^3.0.1",
     "ws": "^8.19.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "prettier": "^3.8.1",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
+    "vite": "^8.4.4",
     "vitest": "^3.0.0"
   },
   "packageManager": "yarn@4.16.0"
