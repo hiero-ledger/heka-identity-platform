@@ -23,8 +23,10 @@ Work in progress. What runs today:
   the agent card and the listings URL, and the manifest carries the seller's presentation of a
   live registration from a trusted registrar. Each refusal has its own verdict and evidence. The
   profile and attestation identifiers are in `src/core/profiles.ts`.
-- `src/seller-agent` — an A2A 1.x agent whose sensitive step pauses in `auth-required` with an
-  OID4VP request, verified by Heka Identity Service.
+- `src/seller-agent` — one A2A 1.x agent per seller, each verifying in its own Heka wallet. It
+  pauses the task in `auth-required` with a DCQL request for the buyer's mortgage pre-approval
+  (lender, validity, never the amount), then negotiates the price over `input-required` turns and
+  completes with the agreement as an artifact. `yarn negotiate:live` runs a scripted buyer against it.
 - `src/user-agent` — the user's agent: discovery and verification of catalog entries, the A2A
   client side (task tracking, the simulated holder) and the LLM adapter, with an API but no page
   yet.
@@ -41,8 +43,8 @@ Work in progress. What runs today:
 - `src/shared/heka-auth.ts` — every party (registrar, bank, seller agents) is a client of the
   platform's OIDC provider with its own Heka wallet.
 
-The seller agents (one per seller, the mortgage request and the negotiation) and the chat page are
-being reworked for the flow above.
+The user's agent (its negotiation with a seller agent) and the chat page are being reworked for the
+flow above.
 
 ## Development
 
@@ -67,6 +69,8 @@ yarn seed               # DIDs, credentials and the sellers' sites; prints the b
 yarn sites              # the sellers' sites on SITES_PORT (8443)
 yarn registry           # the ARD registry stand-in on REGISTRY_PORT (4200)
 yarn verify:live        # three sellers VERIFIED, the suspended one REVOKED
+yarn seller-agent       # the seller agents on 10003-10006
+yarn negotiate:live     # a scripted buyer (simulated holder) closes mh-101 at 168,000 USD
 ```
 
 `IDENTITY_SERVICE_DID_METHODS=hedera,indybesu,key` with the `indybesu` profile serves both ledgers from

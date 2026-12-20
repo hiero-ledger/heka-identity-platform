@@ -1,7 +1,7 @@
 /**
- * Entry point of the Acme Invoice Agent — an A2A server whose sensitive step requires a verifiable
- * authorization from a human, over the published OID4VP In-Task Auth extension. The executor is in
- * ./executor.ts; this file reads the environment, mounts the A2A routes and listens.
+ * Entry point of the seller agents: one A2A server per seller of the cast, each on its own port with
+ * its own executor and its own Heka wallet, so each seller verifies presentations under its own
+ * verifier DID. The executor is in ./executor.ts; this file mounts the A2A routes and listens.
  */
 
 import express from 'express'
@@ -16,29 +16,27 @@ import {
 import { agentCardHandler, jsonRpcHandler, UserBuilder } from '@a2a-js/sdk/server/express'
 import * as dotenv from 'dotenv'
 
+import { agentUrl, Seller, SELLERS } from '../shared/cast'
 import { identityServiceFor } from '../shared/identity-service'
 import { listenOrExit } from '../shared/listen'
-import { agentCard, InvoiceAgentExecutor } from './executor'
+import { sellerAgentCard } from '../shared/seller-card'
+import { SellerAgentExecutor } from './executor'
 
 dotenv.config()
 
-const PORT = Number(process.env.SELLER_AGENT_PORT ?? 10003)
-/**
- * Advertised in the agent card, which is what A2A clients actually connect to — so it must be
- * reachable from the client, not just from here (they are different hosts under Docker).
- */
-const PUBLIC_URL = process.env.SELLER_AGENT_PUBLIC_URL ?? `http://localhost:${PORT}/`
 /** Long enough for a human to pick up a phone, scan and consent. */
 const AUTHORIZATION_TIMEOUT_MS = Number(process.env.AGENT_AUTH_TIMEOUT_MS ?? 180_000)
 
-async function main() {
-  const executor = new InvoiceAgentExecutor(identityServiceFor('seller-one'), {
+async function startSellerAgent(seller: Seller): Promise<void> {
+  const executor = new SellerAgentExecutor(seller, identityServiceFor(seller.party), {
     authorizationTimeoutMs: AUTHORIZATION_TIMEOUT_MS,
   })
   await executor.initialize()
 
+  // The card the seed published on the seller's site; the URL in it is what A2A clients connect to.
+  const card = sellerAgentCard(seller, agentUrl(seller))
   const handler = new DefaultRequestHandler(
-    agentCard(PUBLIC_URL),
+    card,
     new InMemoryTaskStore() as TaskStore,
     executor,
     new DefaultExecutionEventBusManager()
@@ -48,10 +46,16 @@ async function main() {
   app.use(`/${AGENT_CARD_PATH}`, agentCardHandler({ agentCardProvider: handler }))
   app.use('/', jsonRpcHandler({ requestHandler: handler, userBuilder: UserBuilder.noAuthentication }))
 
-  listenOrExit(app, PORT, 'seller-agent', () => {
-    console.log(`[seller-agent] Acme Invoice Agent on http://localhost:${PORT}`)
-    console.log(`[seller-agent] agent card: http://localhost:${PORT}/${AGENT_CARD_PATH}`)
+  const label = `seller-agent ${seller.key}`
+  listenOrExit(app, seller.agentPort, label, () => {
+    console.log(`[${label}] ${card.name} on http://localhost:${seller.agentPort}, card names ${agentUrl(seller)}`)
   })
+}
+
+async function main() {
+  // One after another: a first start prepares the seller's Heka wallet, which writes DIDs to the
+  // ledger, and the Identity Service's Indy Besu writes through one endorser do not run concurrently.
+  for (const seller of SELLERS) await startSellerAgent(seller)
 }
 
 main().catch((error) => {

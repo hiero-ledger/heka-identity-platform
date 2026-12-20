@@ -1,5 +1,5 @@
 /**
- * What a relying party decides about a presented credential — the part Heka does not do.
+ * What a relying party decides about a presented credential: the part Heka does not do.
  *
  * Heka's verifier confirms a presentation is cryptographically sound (issuer signature, key
  * binding, nonce) and, for an SD-JWT VC, that its token status list entry is still valid: a
@@ -9,11 +9,14 @@
  * token itself, and requires a status pointer at the issuer's service so the credential can be
  * revoked at all. Nothing is read from the seed state except the trust anchor, and nothing here
  * ever answers "unknown": every failure to evaluate is a refusal with a reason.
+ *
+ * The seller agents ask for the buyer's mortgage pre-approval: a DCQL query for the bank's `vct`
+ * that discloses whether the mortgage is pre-approved, by whom and until when, never the amount.
  */
 
 import { decodeSdJwtPresentation, DecodedSdJwtPresentation, holderBindingOf } from '../core/sd-jwt'
-import { ROLE_CREDENTIAL_VCT, TokenStatusClaim } from '../core/types'
-import { OFFICER_CREDENTIAL } from './cast'
+import { TokenStatusClaim } from '../core/types'
+import { BANK, MORTGAGE_VCT } from './cast'
 import { VerificationSessionRecord } from './identity-service'
 
 export interface PresentedCredential {
@@ -21,10 +24,10 @@ export interface PresentedCredential {
   vct: string
   issuer: string
   holder?: string
-  /** Disclosed and non-selectively-disclosable claims together (role, org, status, …). */
+  /** Disclosed and non-selectively-disclosable claims together (pre_approved, lender, status, …). */
   claims: Record<string, unknown>
   status?: TokenStatusClaim
-  /** The compact SD-JWT presentation as verified by Heka — the holder's own signature over the claim. */
+  /** The compact SD-JWT presentation as verified by Heka: the holder's own signature over the claims. */
   vpToken: string
   verifiedAt: string
 }
@@ -34,13 +37,16 @@ export interface PresentationPolicy {
   requiredVct: string
   /** Origin of the Identity Service: the issuer's status lists live there and nowhere else. */
   statusListOrigin: string
-  /** Human label used in refusal messages, e.g. "Finance Data Officer". */
+  /** Human label used in refusal messages, e.g. "Mortgage Pre-Approval". */
   credentialLabel: string
   /**
-   * Claims that must be disclosed with exactly this value, e.g. `{ role: 'Finance Data Officer' }`.
-   * The type says what kind of credential it is; only the disclosed role says what the holder may do.
+   * Claims that must be disclosed with exactly this value, e.g. `{ pre_approved: true }`. The type
+   * says what kind of credential it is; only the disclosed claim says what it grants.
    */
-  requiredClaims: Record<string, string>
+  requiredClaims: Record<string, unknown>
+  /** A disclosed date claim (YYYY-MM-DD) that must not be before `now`, e.g. `valid_until`. */
+  validUntilClaim?: string
+  now: Date
 }
 
 /** The token status list entry of the presented credential, as Heka's verifier checked it. */
@@ -57,14 +63,15 @@ export type RefusalReason =
   | 'malformed'
   | 'wrong-type'
   | 'untrusted-issuer'
-  | 'wrong-role'
+  | 'wrong-claim'
+  | 'expired'
   | 'no-status'
   | 'foreign-status-list'
   | 'status-unavailable'
   | 'revoked'
 
 export class PresentationRefused extends Error {
-  /** What was presented, when the refusal came after reading it — for the result the client is told. */
+  /** What was presented, when the refusal came after reading it: for the result the client is told. */
   public presented?: PresentedCredential
 
   public constructor(
@@ -82,11 +89,42 @@ const notVerified = (state: string) =>
 const malformed = (detail: string) =>
   new PresentationRefused('malformed', `presentation could not be decoded: ${detail}`)
 
-/** Only called once the session is ResponseVerified: a missing token then is a broken response, not "not yet". */
+/** The id of the one credential query the seller agents send; a DCQL response is keyed by it. */
+export const MORTGAGE_QUERY_ID = 'mortgage_pre_approval'
+
+/** The claims a seller agent asks the buyer to disclose; the loan amount is not one of them. */
+export const MORTGAGE_DISCLOSED_CLAIMS = ['pre_approved', 'lender', 'valid_until'] as const
+
+/** The DCQL query for the buyer's mortgage pre-approval (OID4VP 1.0). */
+export function mortgageDcqlQuery() {
+  return {
+    credentials: [
+      {
+        id: MORTGAGE_QUERY_ID,
+        format: 'dc+sd-jwt' as const,
+        meta: { vct_values: [MORTGAGE_VCT] },
+        claims: [{ path: ['pre_approved'], values: [true] }, { path: ['lender'] }, { path: ['valid_until'] }] as [
+          { path: string[]; values?: unknown[] },
+          ...Array<{ path: string[]; values?: unknown[] }>,
+        ],
+      },
+    ],
+  }
+}
+
+/**
+ * The one presentation in a verified response. OID4VP 1.0 with DCQL answers with an object keyed by
+ * credential query id; Presentation Exchange with a string or an array. Exactly one credential was
+ * asked for, so any other count is refused rather than silently judging whichever came first. Only
+ * called once the session is ResponseVerified: a missing token then is a broken response.
+ */
 function vpTokenOf(session: VerificationSessionRecord): string {
-  const raw = session.authorizationResponsePayload?.vp_token
-  // OID4VP allows a single presentation or an array; this demo asks for exactly one credential,
-  // so any other count is refused rather than silently judging whichever came first.
+  let raw = session.authorizationResponsePayload?.vp_token
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const entries = Object.entries(raw as Record<string, unknown>)
+    if (entries.length !== 1) throw malformed(`expected presentations for one credential query, got ${entries.length}`)
+    raw = entries[0][1]
+  }
   if (Array.isArray(raw) && raw.length !== 1) {
     throw malformed(`expected exactly one presentation, got ${raw.length}`)
   }
@@ -111,7 +149,7 @@ export function readPresentedCredential(session: VerificationSessionRecord): Pre
   try {
     decoded = decodeSdJwtPresentation(vpToken)
   } catch (error) {
-    // Heka accepted the token, so this should not happen — and if it does, it is still a refusal.
+    // Heka accepted the token, so this should not happen; if it does, it is still a refusal.
     throw malformed((error as Error).message)
   }
   const status = decoded.claims.status as TokenStatusClaim | undefined
@@ -137,6 +175,8 @@ export function statusListOriginOf(status: TokenStatusClaim): string | undefined
   }
 }
 
+const DATE = /^\d{4}-\d{2}-\d{2}$/
+
 /**
  * Policy on a presentation Heka verified, status included. Returns the status entry that was
  * checked; throws a `PresentationRefused` naming why the credential is not accepted.
@@ -157,9 +197,20 @@ export function assertPresentedCredentialValid(
   for (const [name, expected] of Object.entries(policy.requiredClaims)) {
     if (presented.claims[name] !== expected) {
       throw new PresentationRefused(
-        'wrong-role',
-        `credential claim "${name}" is "${String(presented.claims[name] ?? '')}", expected "${expected}"`
+        'wrong-claim',
+        `credential claim "${name}" is ${JSON.stringify(presented.claims[name] ?? null)}, expected ${JSON.stringify(expected)}`
       )
+    }
+  }
+  if (policy.validUntilClaim) {
+    const validUntil = presented.claims[policy.validUntilClaim]
+    // A date claim holds through the end of its day; compare as calendar dates in UTC.
+    const today = policy.now.toISOString().slice(0, 10)
+    if (typeof validUntil !== 'string' || !DATE.test(validUntil)) {
+      throw new PresentationRefused('wrong-claim', `credential claim "${policy.validUntilClaim}" is not a date`)
+    }
+    if (validUntil < today) {
+      throw new PresentationRefused('expired', `the ${policy.credentialLabel} expired on ${validUntil}`)
     }
   }
 
@@ -197,55 +248,36 @@ export function refusalForFailedSession(
   return new PresentationRefused('not-verified', `presentation rejected by the verifier: ${detail}`)
 }
 
-/** The officer credential, disclosing role and organisation only — what both relying parties ask for. */
-export function officerPresentationDefinition(purpose: string) {
-  return {
-    id: 'FinanceDataOfficer',
-    name: 'Finance Data Officer',
-    purpose,
-    input_descriptors: [
-      {
-        id: 'FinanceDataOfficer',
-        name: 'Finance Data Officer credential',
-        purpose: 'Confirms the human authorizing this step holds the finance data officer role',
-        constraints: {
-          limit_disclosure: 'required',
-          fields: [
-            { path: ['$.vct'], filter: { type: 'string', enum: [ROLE_CREDENTIAL_VCT] } },
-            { path: ['$.role'], filter: { type: 'string', enum: [OFFICER_CREDENTIAL.role] } },
-            { path: ['$.org'], filter: { type: 'string' } },
-          ],
-        },
-      },
-    ],
-  }
-}
-
 /**
- * The relying party's decision on a presentation Heka verified: issuer, type, role and the status
- * pointer, judged on the presented token. A refusal carries what was presented, when it was read.
+ * A seller agent's decision on a mortgage pre-approval Heka verified: the lender it trusts, the
+ * type, `pre_approved: true`, a `valid_until` not in the past, and the status pointer, judged on
+ * the presented token. A refusal carries what was presented, when it was read.
  */
-export function evaluateOfficerPresentation(
+export function evaluateMortgagePresentation(
   session: VerificationSessionRecord,
   deps: {
-    trustedIssuer: string | undefined
+    /** The bank's DID; undefined when the seed has not run. */
+    trustedLender: string | undefined
     statusListOrigin: string
+    now: Date
     log: (line: string) => void
   }
 ): { presented: PresentedCredential; status: StatusCheck } {
-  if (!deps.trustedIssuer) {
-    throw new PresentationRefused('untrusted-issuer', 'no trusted issuer configured — run `yarn seed`')
+  if (!deps.trustedLender) {
+    throw new PresentationRefused('untrusted-issuer', 'no trusted lender configured: run `yarn seed`')
   }
 
   let presented: PresentedCredential | undefined
   try {
     presented = readPresentedCredential(session)
     const status = assertPresentedCredentialValid(presented, {
-      trustedIssuers: [deps.trustedIssuer],
-      requiredVct: ROLE_CREDENTIAL_VCT,
+      trustedIssuers: [deps.trustedLender],
+      requiredVct: MORTGAGE_VCT,
       statusListOrigin: deps.statusListOrigin,
-      credentialLabel: OFFICER_CREDENTIAL.role,
-      requiredClaims: { role: OFFICER_CREDENTIAL.role },
+      credentialLabel: BANK.credentialName,
+      requiredClaims: { pre_approved: true },
+      validUntilClaim: 'valid_until',
+      now: deps.now,
     })
     deps.log(`status checked by the verifier: index ${status.idx} on ${status.uri} -> live`)
     return { presented, status }

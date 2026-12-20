@@ -25,7 +25,6 @@ import qrcode from 'qrcode-generator'
 
 import { createDomainLinkageCredential, didConfiguration } from './core/domain-linkage'
 import { DID_CONFIGURATION_PATH, REGISTRATION_VCT } from './core/profiles'
-import { ROLE_CREDENTIAL_VCT } from './core/types'
 import {
   cardBytes,
   catalogDocument,
@@ -42,7 +41,6 @@ import {
   cardUrl,
   listingsUrl,
   MORTGAGE_VCT,
-  OFFICER_CREDENTIAL,
   REGISTRAR,
   registrationUrl,
   Seller,
@@ -96,7 +94,6 @@ async function ensureIssuers(registrar: IdentityServiceClient, bank: IdentitySer
         vct: REGISTRATION_VCT,
         display: [{ name: REGISTRAR.credentialName, background_color: '#2f5d50', text_color: '#ffffff' }],
       },
-      { format: 'vc+sd-jwt', id: OFFICER_CREDENTIAL.configurationId, vct: ROLE_CREDENTIAL_VCT },
     ],
     [{ name: REGISTRAR.name }]
   )

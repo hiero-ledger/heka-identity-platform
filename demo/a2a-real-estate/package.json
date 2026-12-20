@@ -14,7 +14,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
-    "verify:live": "tsx src/scripts/verify-live.ts"
+    "verify:live": "tsx src/scripts/verify-live.ts",
+    "negotiate:live": "tsx src/scripts/negotiate-live.ts"
   },
   "license": "Apache-2.0",
   "dependencies": {

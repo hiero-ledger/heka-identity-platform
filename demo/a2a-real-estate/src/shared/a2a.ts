@@ -20,18 +20,31 @@ export function partsToText(parts: Part[] | undefined): string {
     .join(' ')
 }
 
+/** A structured part; the media type names the schema its value follows. */
+export function dataPart(value: unknown, mediaType = 'application/json'): Part {
+  return { content: { $case: 'data', value }, metadata: undefined, filename: '', mediaType }
+}
+
+/** The values of the data parts with this media type, in order; other parts are ignored. */
+export function dataPartValues(parts: Part[] | undefined, mediaType: string): unknown[] {
+  return (parts ?? []).flatMap((part) =>
+    part.content?.$case === 'data' && part.mediaType === mediaType ? [part.content.value] : []
+  )
+}
+
 export function agentMessage(
   taskId: string,
   contextId: string,
   text: string,
-  options: { metadata?: Record<string, unknown>; extensions?: string[] } = {}
+  options: { metadata?: Record<string, unknown>; extensions?: string[]; parts?: Part[] } = {}
 ): Message {
   return {
     messageId: randomUUID(),
     contextId,
     taskId,
     role: Role.ROLE_AGENT,
-    parts: [textPart(text)],
+    // The text first, for people; structured parts after it, for agents.
+    parts: [textPart(text), ...(options.parts ?? [])],
     metadata: options.metadata,
     extensions: options.extensions ?? [],
     referenceTaskIds: [],

@@ -18,7 +18,7 @@ import { LISTINGS_EXTENSION } from '../core/profiles'
 import { AiCatalog, AiCatalogEntry, Verdict } from '../core/types'
 import { verifyEntry } from '../core/verify'
 import { createVerifierAgent, verifierDependencies, VerifierAgent } from '../shared/credential-verifier'
-import { REGISTRAR, SELLERS } from '../shared/cast'
+import { agentUrl, REGISTRAR, SELLERS } from '../shared/cast'
 import { demoFetch } from '../shared/sites-fetch'
 import { identityServiceFor } from '../shared/identity-service'
 import { listenOrExit } from '../shared/listen'
@@ -29,7 +29,7 @@ dotenv.config()
 
 const PORT = Number(process.env.USER_AGENT_PORT ?? 4000)
 const PUBLISHERS = SELLERS.map((seller) => seller.domain)
-const AGENT_URL = process.env.SELLER_AGENT_URL ?? `http://localhost:${process.env.SELLER_AGENT_PORT ?? 10003}`
+const AGENT_URL = process.env.SELLER_AGENT_URL ?? agentUrl(SELLERS[0])
 const DEFAULT_TASK_PROMPT = 'Reconcile May supplier invoices and prepare the payment export.'
 
 /** Reaches the sellers' sites with their development certificate; bounded, so a hung publisher cannot freeze a click. */
@@ -131,8 +131,8 @@ function main() {
   if (!state.registrarDid) throw new Error('no seed state — run `yarn seed` first')
 
   const audit = new AuditLog()
-  // The simulated holder gets its officer credential from the registrar's wallet.
-  const tasks = new TaskTracker(audit, identityServiceFor('registrar'), { agentUrl: AGENT_URL })
+  // The simulated holder gets its mortgage pre-approval from the bank's wallet.
+  const tasks = new TaskTracker(audit, identityServiceFor('bank'), { agentUrl: AGENT_URL })
   let verifierReady: Promise<VerifierAgent> | undefined
 
   /** Read per use: `yarn seed --reset` mints a new issuer, and a cached one would refuse everything. */
@@ -365,7 +365,7 @@ function main() {
   })
 
   /**
-   * Present the officer credential from the in-process holder instead of a phone.
+   * Present the mortgage pre-approval from the in-process holder instead of a phone.
    * Clearly labelled as simulated in the UI and in the audit trail — who presented the
    * credential is precisely what this demo is about.
    */

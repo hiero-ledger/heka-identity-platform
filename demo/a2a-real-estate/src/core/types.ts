@@ -205,10 +205,6 @@ export interface VerificationResult {
   authenticatedExtensions?: Record<string, unknown>
 }
 
-// ---------- The credential the seller agent asks the user for ----------
-
-export const ROLE_CREDENTIAL_VCT = 'urn:heka:role-credential:v1'
-
 // ---------- Audit ----------
 
 export type AuditEventType =

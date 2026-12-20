@@ -5,7 +5,12 @@ import { AuditLog } from '../../core/audit'
 import { agentMessage, statusUpdate as a2aStatusUpdate } from '../../shared/a2a'
 import { IdentityServiceClient } from '../../shared/identity-service'
 
-import { IN_TASK_OID4VP_EXTENSION_URI, InTaskOpenId4VpMessageMetadata } from '../../shared/oid4vp-extension'
+import {
+  AUTHORIZATION_PROGRESS_KEY,
+  AuthorizationProgressMetadata,
+  IN_TASK_OID4VP_EXTENSION_URI,
+  InTaskOpenId4VpMessageMetadata,
+} from '../../shared/oid4vp-extension'
 import { applyStatusUpdate, TaskTracker, TrackedTask } from '../tasks'
 
 const REQUESTED = {
@@ -21,13 +26,20 @@ const STATES: Record<string, TaskState> = {
   failed: TaskState.TASK_STATE_FAILED,
 }
 
+/** The request goes under the extension's key and the progress under the demo's, as the seller agent sends them. */
 function update(
   state: 'working' | 'auth-required' | 'completed' | 'failed',
   text: string,
-  metadata?: InTaskOpenId4VpMessageMetadata
+  metadata?: InTaskOpenId4VpMessageMetadata & AuthorizationProgressMetadata
 ): TaskStatusUpdateEvent {
+  const { authorizationRequest, ...progress } = metadata ?? {}
   const message = agentMessage('agent-task', 'agent-context', text, {
-    metadata: metadata ? { [IN_TASK_OID4VP_EXTENSION_URI]: metadata } : undefined,
+    metadata: metadata
+      ? {
+          ...(authorizationRequest ? { [IN_TASK_OID4VP_EXTENSION_URI]: { authorizationRequest } } : {}),
+          [AUTHORIZATION_PROGRESS_KEY]: progress,
+        }
+      : undefined,
   })
   const event = a2aStatusUpdate('agent-task', 'agent-context', STATES[state], message)
   return { ...event, status: { ...event.status!, timestamp: '2026-09-28T10:00:00.000Z' } }

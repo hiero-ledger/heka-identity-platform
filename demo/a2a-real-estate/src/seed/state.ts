@@ -76,9 +76,12 @@ export function saveState(state: SeedState): void {
   renameSync(temp, file)
 }
 
-/** What a credential minted from this state depends on; a change means its issuer world is gone. */
+/**
+ * What the simulated holder's credential depends on: the bank that issued it. A new bank DID means
+ * the held pre-approval names a lender no seller trusts any more.
+ */
 export function seedFingerprint(state: SeedState): string {
-  return state.registrarDid ?? ''
+  return state.bankDid ?? ''
 }
 
 export function clearState(): void {

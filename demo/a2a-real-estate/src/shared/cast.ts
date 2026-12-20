@@ -177,12 +177,3 @@ export function agentUrl(seller: Seller, env: NodeJS.ProcessEnv = process.env): 
   const host = env.SELLER_AGENT_HOST ?? 'localhost'
   return `http://${host}:${seller.agentPort}/`
 }
-
-/** The credential the seller agent's sensitive step asks the user for. */
-export const OFFICER_CREDENTIAL = {
-  configurationId: 'FinanceDataOfficer',
-  role: 'Finance Data Officer',
-  org: REGISTRAR.name,
-  /** Claims the operator discloses when authorizing a task. */
-  disclosed: ['role', 'org'],
-} as const

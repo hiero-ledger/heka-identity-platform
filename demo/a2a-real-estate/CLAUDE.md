@@ -67,6 +67,10 @@ State what you ran and what it printed. If something is unverified, say which pa
   (src/shared/sites-fetch.ts) connects those names to it and trusts only the certificate in
   `certs/`. Never disable TLS verification process-wide instead. `yarn seed` writes the sites per
   ledger to `static/<CHAIN_NETWORK>/`, and `yarn sites` serves the one of its `CHAIN_NETWORK`.
+- **Seller agents' wallets:** the first start of a seller agent prepares its Heka wallet, which
+  creates a DID for every method in the Identity Service's `DID_METHODS`: with `hedera` in the list,
+  that is a Hedera write per seller. The agents start one after another; concurrent first
+  preparations left the Identity Service hanging until it was restarted.
 - **Heka authentication:** no static tokens. Each party fetches its own short-lived token
   (src/shared/heka-auth.ts) and acts in its own wallet; never use the shared demo tenant
   (`GET /demo/token`) for a party.

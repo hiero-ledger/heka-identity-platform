@@ -27,7 +27,12 @@ import { partsToText, stateName, textPart } from '../shared/a2a'
 import { IdentityServiceClient } from '../shared/identity-service'
 import { NO_PRESENTATION_IN_TIME } from '../shared/authorization-result'
 import { SimulatedWallet } from '../shared/simulated-wallet'
-import { IN_TASK_OID4VP_EXTENSION_URI, InTaskOpenId4VpMessageMetadata } from '../shared/oid4vp-extension'
+import {
+  AUTHORIZATION_PROGRESS_KEY,
+  AuthorizationProgressMetadata,
+  IN_TASK_OID4VP_EXTENSION_URI,
+  InTaskOpenId4VpMessageMetadata,
+} from '../shared/oid4vp-extension'
 import { AuthorizationView, presentationFrom, PresentationView, sourceOf, toAuthorizationState } from './presentation'
 
 export interface TaskEvent {
@@ -59,8 +64,14 @@ export interface TrackedTask {
 
 const FINAL_STATES = ['authorized', 'denied', 'expired', 'failed']
 
+/** The spec's part: the authorization request, under the extension's key. */
 function extensionMetadata(update: TaskStatusUpdateEvent): InTaskOpenId4VpMessageMetadata | undefined {
   return update.status?.message?.metadata?.[IN_TASK_OID4VP_EXTENSION_URI] as InTaskOpenId4VpMessageMetadata | undefined
+}
+
+/** The demo additions: the session's progress and the result, under their own key. */
+function progressMetadata(update: TaskStatusUpdateEvent): AuthorizationProgressMetadata | undefined {
+  return update.status?.message?.metadata?.[AUTHORIZATION_PROGRESS_KEY] as AuthorizationProgressMetadata | undefined
 }
 
 /**
@@ -74,14 +85,15 @@ export function applyStatusUpdate(task: TrackedTask, update: TaskStatusUpdateEve
   task.state = state
   task.events.push({ at: update.status?.timestamp || new Date().toISOString(), state, text })
 
-  const metadata = extensionMetadata(update)
-  const status = metadata?.authorizationStatus
-  const result = metadata?.authorizationResult
+  const request = extensionMetadata(update)?.authorizationRequest
+  const progress = progressMetadata(update)
+  const status = progress?.authorizationStatus
+  const result = progress?.authorizationResult
 
-  if (state === 'auth-required' && metadata?.authorizationRequest?.request_uri) {
+  if (state === 'auth-required' && request?.request_uri) {
     task.authorization = {
-      request: metadata.authorizationRequest.request_uri,
-      clientId: metadata.authorizationRequest.client_id,
+      request: request.request_uri,
+      clientId: request.client_id,
       sessionId: status?.sessionId,
       state: status ? toAuthorizationState(status.state) : 'requested',
       expiresAt: status?.expiresAt,
@@ -132,7 +144,7 @@ class InTaskAuthExtensionInterceptor implements CallInterceptor {
 }
 
 /** A JSON-RPC client for the agent: from the verified card, or (no card at hand) the card at a URL. */
-export async function a2aClient(target: AgentCard | string): Promise<A2AStreamClient> {
+export async function a2aClient(target: AgentCard | string): Promise<Client> {
   const card = typeof target === 'string' ? await new DefaultAgentCardResolver().resolve(target) : target
   const factory = new ClientFactory(
     ClientFactoryOptions.createFrom(ClientFactoryOptions.default, {
@@ -282,7 +294,7 @@ export class TaskTracker {
     }
   }
 
-  /** Present the officer credential from the in-process holder against an OID4VP request. */
+  /** Present the mortgage pre-approval from the in-process holder against an OID4VP request. */
   private async presentWithSimulatedHolder(authorizationRequest: string): Promise<void> {
     this.wallet ??= new SimulatedWallet(this.identityService)
     // `present` brings the holder up, and re-mints its credential if the seed changed since.

@@ -85,7 +85,13 @@ services:
     environment:
       MIKRO_ORM_HOST: postgres
       WALLET_POSTGRES_HOST: postgres
-      EXPRESS_PORT: '3000'
+      # The same ports inside as outside: the URLs the service publishes (token status lists, offers,
+      # requests) then resolve from the host and from the service itself, whose verifier reads its own
+      # status lists.
+      EXPRESS_PORT: ${IDENTITY_SERVICE_PORT:-3000}
+      AGENT_HTTP_PORT: ${IDENTITY_SERVICE_DIDCOMM_HTTP_PORT:-3001}
+      AGENT_WS_PORT: ${IDENTITY_SERVICE_DIDCOMM_WS_PORT:-3002}
+      AGENT_OID4VC_PORT: ${IDENTITY_SERVICE_OID4VC_PORT:-3003}
       # Tokens of the demo's Keycloak: the issuer is the URL the host uses (KC_HOSTNAME), the signing keys
       # are fetched inside Compose.
       OIDC_ISSUER_URL: http://localhost:${KEYCLOAK_PORT:-8080}/realms/heka-platform
@@ -108,12 +114,12 @@ services:
       AGENT_WS_ENDPOINT: ws://localhost:${IDENTITY_SERVICE_DIDCOMM_WS_PORT:-3002}
     # Other ports than the root Compose's when both run (set IDENTITY_SERVICE_URL to match).
     ports:
-      - '${IDENTITY_SERVICE_PORT:-3000}:3000'
-      - '${IDENTITY_SERVICE_DIDCOMM_HTTP_PORT:-3001}:3001'
-      - '${IDENTITY_SERVICE_DIDCOMM_WS_PORT:-3002}:3002'
-      - '${IDENTITY_SERVICE_OID4VC_PORT:-3003}:3003'
+      - '${IDENTITY_SERVICE_PORT:-3000}:${IDENTITY_SERVICE_PORT:-3000}'
+      - '${IDENTITY_SERVICE_DIDCOMM_HTTP_PORT:-3001}:${IDENTITY_SERVICE_DIDCOMM_HTTP_PORT:-3001}'
+      - '${IDENTITY_SERVICE_DIDCOMM_WS_PORT:-3002}:${IDENTITY_SERVICE_DIDCOMM_WS_PORT:-3002}'
+      - '${IDENTITY_SERVICE_OID4VC_PORT:-3003}:${IDENTITY_SERVICE_OID4VC_PORT:-3003}'
     healthcheck:
-      test: ['CMD-SHELL', 'curl --fail http://localhost:3000/health || exit 1']
+      test: ['CMD-SHELL', 'curl --fail http://localhost:${IDENTITY_SERVICE_PORT:-3000}/health || exit 1']
       interval: 10s
       timeout: 5s
       retries: 10

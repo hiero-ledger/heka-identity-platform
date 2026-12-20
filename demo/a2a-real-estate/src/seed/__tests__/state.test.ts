@@ -45,10 +45,10 @@ describe('seed state', () => {
     expect(loadState()).toEqual({ sellers: {}, registrations: {} })
   })
 
-  it('fingerprints what a minted credential depends on', () => {
-    const base: SeedState = { registrarDid: 'did:a', sellers: {}, registrations: {} }
+  it('fingerprints what a minted pre-approval depends on: the bank, not the registrar', () => {
+    const base: SeedState = { registrarDid: 'did:registrar', bankDid: 'did:bank-a', sellers: {}, registrations: {} }
 
-    expect(seedFingerprint(base)).toBe(seedFingerprint({ ...base, bankDid: 'did:bank' }))
-    expect(seedFingerprint(base)).not.toBe(seedFingerprint({ ...base, registrarDid: 'did:b' }))
+    expect(seedFingerprint(base)).toBe(seedFingerprint({ ...base, registrarDid: 'did:registrar-b' }))
+    expect(seedFingerprint(base)).not.toBe(seedFingerprint({ ...base, bankDid: 'did:bank-b' }))
   })
 })

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { decodeSdJwtPresentation, holderBindingOf } from '../sd-jwt'
 
 /** A real presentation, captured from the live Identity Service by `yarn capture:presentation`. */
-const FIXTURE = readFileSync(resolve(__dirname, 'fixtures/officer-presentation.sd-jwt'), 'utf8').trim()
+const FIXTURE = readFileSync(resolve(__dirname, 'fixtures/mortgage-presentation.sd-jwt'), 'utf8').trim()
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const digest = (disclosure: string) => createHash('sha256').update(disclosure, 'ascii').digest('base64url')
@@ -17,20 +17,22 @@ describe('decodeSdJwtPresentation', () => {
   it('decodes the issuer JWT, the disclosures and the key binding of a real presentation', () => {
     const decoded = decodeSdJwtPresentation(FIXTURE)
 
-    expect(decoded.issuerJwt.payload.vct).toBe('urn:heka:role-credential:v1')
-    expect(String(decoded.issuerJwt.payload.iss)).toMatch(/^did:hedera:/)
-    expect(decoded.disclosures.map((d) => d.name).sort()).toEqual(['org', 'role'])
+    expect(decoded.issuerJwt.payload.vct).toBe('urn:heka:real-estate:mortgage-pre-approval:v1')
+    expect(String(decoded.issuerJwt.payload.iss)).toMatch(/^did:indybesu:/)
+    // What the DCQL query asked for, and not the amount, which stays an undisclosed digest.
+    expect(decoded.disclosures.map((d) => d.name).sort()).toEqual(['lender', 'pre_approved', 'valid_until'])
     expect(decoded.keyBinding?.payload).toHaveProperty('sd_hash')
   })
 
   it('places disclosed claims at their _sd slots and drops the digests', () => {
     const { claims } = decodeSdJwtPresentation(FIXTURE)
 
-    expect(claims.role).toBe('Finance Data Officer')
-    expect(claims.org).toBe('TrustCo Certification GmbH')
+    expect(claims).toMatchObject({ pre_approved: true, lender: 'Harbor Bank' })
+    expect(claims.valid_until).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(claims).not.toHaveProperty('max_loan_amount')
     expect(claims).not.toHaveProperty('_sd')
     expect(claims).not.toHaveProperty('_sd_alg')
-    expect(claims.credentialStatus).toMatchObject({ statusListIndex: 3 })
+    expect(claims.status).toMatchObject({ status_list: { idx: expect.any(Number) } })
   })
 
   it('resolves nested _sd slots and ignores decoy digests', () => {

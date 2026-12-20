@@ -1,8 +1,8 @@
 /**
  * A wallet-free way to run the authorization step.
  *
- * The demo's real story is a human presenting a credential from Heka Wallet on a phone. That
- * needs a device (or an emulator) and a person, which is fine for a live demo and awkward for
+ * The demo's real story is a buyer presenting a mortgage pre-approval from Heka Wallet on a phone.
+ * That needs a device (or an emulator) and a person, which is fine for a live demo and awkward for
  * everything else — development, review, CI, a colleague who wants to see it in two minutes.
  *
  * So the demo also ships a simulated holder: the same Credo stack, the same OID4VP exchange,
@@ -16,10 +16,10 @@
 
 import * as dotenv from 'dotenv'
 
-import { OFFICER_CREDENTIAL } from './cast'
+import { BANK } from './cast'
 import { claimCredentialOffer, createHolderAgent, HolderAgent, storeCredential } from './holder'
-import { IdentityServiceClient } from './identity-service'
-import { createOfficerOffer } from './officer-offer'
+import { identityServiceFor } from './identity-service'
+import { createMortgageOffer, MortgageOfferIssuer } from './mortgage-offer'
 import { loadState, seedFingerprint } from '../seed/state'
 
 dotenv.config()
@@ -31,11 +31,12 @@ export class SimulatedWallet {
   /** The seed the held credential was minted from (`seedFingerprint`). */
   private mintedFor: string | undefined
 
-  public constructor(private readonly identityService: IdentityServiceClient) {}
+  /** `bank` is the bank's Heka client: the pre-approval is offered from the bank's own wallet. */
+  public constructor(private readonly bank: MortgageOfferIssuer = identityServiceFor('bank')) {}
 
   /**
-   * Bring up the holder and put a Finance Data Officer credential in it. A failed start is
-   * forgotten, so the next presentation tries again rather than failing for good.
+   * Bring up the holder and put a mortgage pre-approval in it. A failed start is forgotten, so the
+   * next presentation tries again rather than failing for good.
    */
   public initialize(): Promise<HolderAgent> {
     this.ready ??= this.start().catch(async (error: unknown) => {
@@ -51,7 +52,7 @@ export class SimulatedWallet {
    */
   private async start(): Promise<HolderAgent> {
     const state = loadState()
-    if (!state.registrarDid) {
+    if (!state.bankDid) {
       throw new Error('no seed state — run `yarn seed` first')
     }
 
@@ -59,50 +60,40 @@ export class SimulatedWallet {
     this.agent = agent
     await agent.initialize()
 
-    const credentialOffer = await createOfficerOffer(this.identityService, state)
+    const credentialOffer = await createMortgageOffer(this.bank, state.bankDid)
     const compact = await claimCredentialOffer(agent, credentialOffer)
     await storeCredential(agent, compact)
     this.mintedFor = seedFingerprint(state)
-    console.log(`[wallet] simulated holder ready, holding a ${OFFICER_CREDENTIAL.role} credential`)
+    console.log(`[wallet] simulated holder ready, holding a ${BANK.credentialName} from ${BANK.name}`)
     return agent
   }
 
-  /** Resolve an OID4VP request and present the officer credential against it. */
+  /** Resolve an OID4VP request and present the mortgage pre-approval against its DCQL query. */
   public async present(authorizationRequest: string): Promise<void> {
-    // After `yarn seed --reset` the held credential names an issuer nobody trusts any more.
+    // After `yarn seed --reset` the held credential names a lender nobody trusts any more.
     if (this.mintedFor && this.mintedFor !== seedFingerprint(loadState())) {
       console.log('[wallet] the seed changed since the credential was minted; minting a fresh one')
       await this.shutdown()
     }
     const agent = await this.initialize()
 
-    const resolved = (await agent.openid4vc.holder.resolveOpenId4VpAuthorizationRequest(authorizationRequest)) as {
-      presentationExchange?: { credentialsForRequest?: PexRequirements }
-      authorizationRequestPayload: unknown
-    }
+    const resolved = await agent.openid4vc.holder.resolveOpenId4VpAuthorizationRequest(authorizationRequest)
 
-    // The agent asks with Presentation Exchange; DCQL requests are out of scope here.
-    const forRequest = resolved.presentationExchange?.credentialsForRequest
-    if (!forRequest) {
-      throw new Error('the verifier asked for something this simulated wallet cannot satisfy')
+    // The seller agents ask with DCQL (OID4VP 1.0); Presentation Exchange requests are out of scope here.
+    const queryResult = resolved.dcql?.queryResult
+    if (!queryResult) {
+      throw new Error('the verifier did not ask with a DCQL query, the only kind this simulated wallet answers')
     }
-    if (forRequest.areRequirementsSatisfied === false) {
+    if (!queryResult.can_be_satisfied) {
       throw new Error('the simulated wallet holds no credential matching the request')
     }
 
-    // Pick the first matching credential per input descriptor — the holder has exactly one.
-    const credentials = Object.fromEntries(
-      forRequest.requirements.flatMap((requirement) =>
-        requirement.submissionEntry
-          .slice(0, requirement.needsCount)
-          .map((entry) => [entry.inputDescriptorId, [entry.verifiableCredentials[0]]])
-      )
-    )
-
+    // One credential per query, chosen by Credo; the holder has exactly one pre-approval.
+    const credentials = agent.openid4vc.holder.selectCredentialsForDcqlRequest(queryResult)
     await agent.openid4vc.holder.acceptOpenId4VpAuthorizationRequest({
       authorizationRequestPayload: resolved.authorizationRequestPayload,
-      presentationExchange: { credentials },
-    } as never)
+      dcql: { credentials },
+    })
 
     console.log('[wallet] simulated presentation submitted')
   }
@@ -114,12 +105,4 @@ export class SimulatedWallet {
     this.mintedFor = undefined
     await agent?.shutdown().catch(() => undefined)
   }
-}
-
-interface PexRequirements {
-  areRequirementsSatisfied?: boolean
-  requirements: Array<{
-    needsCount: number
-    submissionEntry: Array<{ inputDescriptorId: string; verifiableCredentials: unknown[] }>
-  }>
 }

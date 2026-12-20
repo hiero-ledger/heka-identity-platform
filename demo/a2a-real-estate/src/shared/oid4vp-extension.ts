@@ -4,12 +4,13 @@
  * `authorizationRequest` mirrors the published extension (v1) so the wire format is the spec's,
  * not ours: https://github.com/a2aproject/experimental-ext-oid4vp-auth
  *
- * The v1 spec defines nothing after the request — no session state, no disclosed claims, no
- * result. `authorizationStatus` and `authorizationResult` are **demo additions** under the same
- * metadata key. They exist so the client can show what is asked, how far the exchange has got and
- * what was verified without touching the verifier's session: fetching the `request_uri` from the
- * client would move Heka's session to `RequestUriRetrieved` and corrupt the very signal being
- * shown, so everything the client learns travels in-band from the relying party.
+ * The v1 spec defines nothing after the request: no session state, no disclosed claims, no result.
+ * `authorizationStatus` and `authorizationResult` are **demo additions**, carried under their own
+ * metadata key (`AUTHORIZATION_PROGRESS_KEY`) so the extension's key holds only what the spec
+ * defines. They let the client show what is asked, how far the exchange has got and what was
+ * verified without touching the verifier's session: fetching the `request_uri` from the client
+ * would move Heka's session to `RequestUriRetrieved` and corrupt the very signal being shown, so
+ * everything the client learns travels in-band from the relying party.
  *
  * `auth-required` is not a terminal state in A2A 1.x, so a client streaming the task sees the
  * request and keeps the stream open while the person presents; the same task then resumes. A
@@ -63,12 +64,21 @@ export interface InTaskOpenId4VpAuthorizationResult {
   verifiedAt?: string
 }
 
+/** Spec (v1): the value under `IN_TASK_OID4VP_EXTENSION_URI` in a status message's metadata. */
 export interface InTaskOpenId4VpMessageMetadata {
-  /** auth-required (spec) */
+  /** auth-required */
   authorizationRequest?: InTaskOpenId4VpAuthorizationRequest
-  /** auth-required, working (demo) */
+}
+
+/** Metadata key of the demo additions, a versioned path in this repository like the demo's other identifiers. */
+export const AUTHORIZATION_PROGRESS_KEY =
+  'https://github.com/hiero-ledger/heka-identity-platform/tree/main/demo/a2a-real-estate/extensions/authorization-progress/v1'
+
+/** Demo addition: the value under `AUTHORIZATION_PROGRESS_KEY`. */
+export interface AuthorizationProgressMetadata {
+  /** auth-required, working */
   authorizationStatus?: InTaskOpenId4VpAuthorizationStatus
-  /** completed, failed (demo) */
+  /** completed, failed */
   authorizationResult?: InTaskOpenId4VpAuthorizationResult
 }
 

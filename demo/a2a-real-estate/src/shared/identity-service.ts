@@ -184,6 +184,8 @@ export class IdentityServiceClient {
     publicVerifierId: string
     requestSigner: { method: 'did'; did: string }
     presentationExchange?: { definition: unknown }
+    /** OID4VP 1.0: Heka answers with a request whose vp_token is keyed by credential query id. */
+    dcql?: { query: unknown }
   }): Promise<VerificationSessionResponse> {
     const { data } = await this.api.post<VerificationSessionResponse>('/openid4vc/verification-session/request', body)
     return data

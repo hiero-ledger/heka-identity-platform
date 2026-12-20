@@ -1,10 +1,10 @@
 /**
  * What a relying party tells its client about a presentation — built here, once, for both paths.
  *
- * The agent carries it in the A2A extension metadata (`authorizationResult`) and the authorization
- * server in its poll answers (`presentation`). Neither the v1 In-Task Auth extension nor OAuth
- * defines such a thing: it is a demo addition (see src/shared/oid4vp-extension.ts) so the user's agent can
- * show what was asked and what was verified without reading the verifier's session itself.
+ * The seller agent carries it beside the extension's metadata (`authorizationResult`). The v1
+ * In-Task Auth extension defines no such thing: it is a demo addition (see
+ * src/shared/oid4vp-extension.ts) so the user's agent can show what was asked and what was verified
+ * without reading the verifier's session itself.
  *
  * `claims` holds only what the holder chose to disclose. The credential's `status` claim is one the
  * wallet never chose to show (the issuer sets it and it is not selectively disclosable), so it
@@ -18,27 +18,17 @@ import { PresentedCredential, RefusalReason, StatusCheck } from './presented-cre
 /** The agent's denial when nobody presented before its own timeout; the user's agent keys on it. */
 export const NO_PRESENTATION_IN_TIME = 'no presentation was received in time'
 
-interface PresentationDefinitionLike {
-  purpose?: string
-  input_descriptors: Array<{
-    constraints: { fields: Array<{ path: string[]; filter?: { enum?: unknown[]; [key: string]: unknown } }> }
-  }>
+interface DcqlQueryLike {
+  credentials: Array<{ meta?: { vct_values?: string[] }; claims?: Array<{ path: Array<string | number | null> }> }>
 }
 
-/**
- * Plain fields from a Presentation Exchange definition: the `$.vct` enum names the credential
- * type, every other field path is a claim the holder will be asked to disclose.
- */
-export function requestedFromDefinition(definition: PresentationDefinitionLike): InTaskOpenId4VpRequested {
-  const fields = definition.input_descriptors.flatMap((descriptor) => descriptor.constraints.fields)
-  const type = fields.find((field) => field.path.includes('$.vct'))
+/** Plain fields from a DCQL query: the `vct` of its credential and the claim paths it asks to disclose. */
+export function requestedFromDcql(query: DcqlQueryLike, purpose: string): InTaskOpenId4VpRequested {
+  const credential = query.credentials[0]
   return {
-    purpose: definition.purpose ?? '',
-    credentialType: String(type?.filter?.enum?.[0] ?? ''),
-    claims: fields
-      .filter((field) => field !== type)
-      .flatMap((field) => field.path)
-      .map((path) => path.replace(/^\$\./, '')),
+    purpose,
+    credentialType: credential?.meta?.vct_values?.[0] ?? '',
+    claims: (credential?.claims ?? []).map((claim) => claim.path.join('.')),
   }
 }
 
