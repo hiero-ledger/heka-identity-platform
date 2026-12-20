@@ -17,23 +17,27 @@ and the user presents the credential from Heka Wallet.
 
 Work in progress. What runs today:
 
-- `src/core` — the verification engine for catalog entries: domain binding, DID resolution,
-  attestation digest and signature, trusted issuers, subject and card binding, and the token
-  status list, each with its own verdict.
+- `src/core` — the verification engine for ARD v1.0 / AI Catalog 0.9 entries. An entry is
+  verified when the seller's DID and the publisher domain link to each other (DIF Linked Domains),
+  the seller signed the entry's trust manifest (detached JWS over JCS), the signed digests cover
+  the agent card and the listings URL, and the manifest carries the seller's presentation of a
+  live registration from a trusted registrar. Each refusal has its own verdict and evidence. The
+  profile and attestation identifiers are in `src/core/profiles.ts`.
 - `src/seller-agent` — an A2A 1.x agent whose sensitive step pauses in `auth-required` with an
   OID4VP request, verified by Heka Identity Service.
 - `src/user-agent` — the user's agent: discovery and verification of catalog entries, the A2A
   client side (task tracking, the simulated holder) and the LLM adapter, with an API but no page
   yet.
-- `src/seed.ts`, `src/sites.ts` — publisher identities, credentials and catalogs, served over HTTPS.
+- `src/seed.ts`, `src/sites.ts` — publisher identities, agent cards and catalogs, served over HTTPS.
+  The catalog entries do not carry signed trust manifests yet, so the engine refuses them.
 - `src/shared/ledger.ts`, `src/shared/publisher-did.ts` — the DIDs on Hedera testnet or a local Indy
   Besu node (`CHAIN_NETWORK`). A seller's DID carries a signing key and a `LinkedDomains` service
   naming its origin.
 - `src/shared/heka-auth.ts` — every party (registrar, bank, seller agents) is a client of the
   platform's OIDC provider with its own Heka wallet.
 
-The cast, the catalog format (ARD v1.0 / AI Catalog), the negotiation and the chat page are being
-reworked for the flow above.
+The cast, the signed catalogs, the registry, the negotiation and the chat page are being reworked
+for the flow above.
 
 ## Development
 

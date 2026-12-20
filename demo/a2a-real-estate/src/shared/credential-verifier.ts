@@ -1,16 +1,20 @@
 /**
- * Credo-backed implementations of the verification engine's external capabilities:
- * resolving DIDs of the run's ledger and verifying SD-JWT VC signatures and status.
+ * Credo-backed implementations of the verification engine's external capabilities: resolving DIDs
+ * of the run's ledger, and verifying SD-JWT VC presentations and their token status.
  *
- * Kept out of src/core so the decision logic stays dependency-light and unit-testable.
+ * Kept out of src/core so the decision logic stays dependency-light and unit-testable. What is
+ * decided here is cryptography only; which key, audience, nonce and issuer are acceptable is the
+ * engine's rule (src/core/verify.ts).
  */
 
-import { Agent, ConsoleLogger, LogLevel } from '@credo-ts/core'
+import { Agent, ConsoleLogger, JsonTransformer, LogLevel } from '@credo-ts/core'
 import { AskarModule } from '@credo-ts/askar'
 import { agentDependencies } from '@credo-ts/node'
 import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 
-import { SdJwtVerification, VerifierDependencies } from '../core/verify'
+import { DidDocumentJson } from '../core/did-document'
+import { decodeSdJwtPresentation } from '../core/sd-jwt'
+import { PresentationVerification, VerifierDependencies } from '../core/verify'
 import { ephemeralSqliteStore } from './askar-store'
 import { Ledger, ledgerFromEnv, ledgerModules } from './ledger'
 
@@ -34,41 +38,52 @@ export function createVerifierAgent(label = 'user-agent-verifier', ledger: Ledge
   }) as unknown as VerifierAgent
 }
 
-/**
- * Adapt a running agent into the dependencies the engine expects.
- * DID documents are cached per process — resolution hits the ledger and entries are re-verified
- * often, but revocation is never cached (it is live state, checked on every verdict).
- */
+/** Adapt a running agent into the dependencies the engine expects. Revocation is never cached. */
 export function verifierDependencies(agent: VerifierAgent): VerifierDependencies {
-  const didCache = new Map<string, { id: string }>()
-
   return {
     async resolveDid(did: string) {
-      const cached = didCache.get(did)
-      if (cached) return cached
-
       const result = await agent.dids.resolve(did)
       if (!result.didDocument) {
-        throw new Error(result.didResolutionMetadata?.error ?? 'no DID document returned')
+        throw new Error(
+          result.didResolutionMetadata?.message ?? result.didResolutionMetadata?.error ?? 'no DID document'
+        )
       }
-
-      const resolved = { id: result.didDocument.id }
-      didCache.set(did, resolved)
-      return resolved
+      return {
+        didDocument: JsonTransformer.toJSON(result.didDocument) as DidDocumentJson,
+        deactivated: result.didDocumentMetadata?.deactivated === true,
+      }
     },
 
-    async verifySdJwt(compact: string): Promise<SdJwtVerification> {
+    async verifyPresentation(compact: string): Promise<PresentationVerification> {
+      let keyBinding: Record<string, unknown> | undefined
       try {
-        // The status is the engine's last step (checkStatus below), so a revoked credential is still
-        // checked for issuer and subject first and its verdict says what is wrong with it.
-        const result = await agent.sdJwtVc.verify({ compactSdJwtVc: compact, disableStatusValidation: true })
+        keyBinding = decodeSdJwtPresentation(compact).keyBinding?.payload
+      } catch (error) {
+        return { valid: false, error: `not an SD-JWT presentation: ${(error as Error).message}` }
+      }
+      // Credo verifies the key-binding JWT only when it is given a non-empty nonce, so an empty or
+      // missing one has to be refused here rather than pass unverified.
+      if (!keyBinding) return { valid: false, error: 'the presentation has no key-binding JWT' }
+      const { aud, nonce } = keyBinding
+      if (typeof aud !== 'string' || !aud || typeof nonce !== 'string' || !nonce) {
+        return { valid: false, error: 'the key-binding JWT has no aud or no nonce' }
+      }
 
-        if (!result.isValid) {
-          return { valid: false, error: describeVerificationError(result) }
+      try {
+        // Credo is given the presentation's own aud and nonce: it checks the signatures, the validity
+        // window and sd_hash, and the engine then decides whether those values are the expected ones.
+        // The status is checked separately (checkStatus), as the engine's last step.
+        const result = await agent.sdJwtVc.verify({
+          compactSdJwtVc: compact,
+          keyBinding: { audience: aud, nonce },
+          disableStatusValidation: true,
+        })
+        if (!result.isValid) return { valid: false, error: describeVerificationError(result) }
+        return {
+          valid: true,
+          claims: result.sdJwtVc.prettyClaims as Record<string, unknown>,
+          keyBinding: result.sdJwtVc.kbJwt?.payload as Record<string, unknown> | undefined,
         }
-
-        const payload = (result.sdJwtVc?.prettyClaims ?? result.sdJwtVc?.payload) as SdJwtVerification['payload']
-        return { valid: true, issuer: payload?.iss, payload }
       } catch (error) {
         return { valid: false, error: error instanceof Error ? error.message : String(error) }
       }
@@ -77,7 +92,8 @@ export function verifierDependencies(agent: VerifierAgent): VerifierDependencies
     async checkStatus(compact: string): Promise<boolean> {
       // Credo fetches the status list token from the credential's `status` claim, verifies it with
       // the issuer's key (Heka signs the list with the credential's key) and reads the entry. The
-      // signature was checked already; this call is about the status only.
+      // signatures were checked already; this call is about the status only. Without a nonce Credo
+      // does not look at the key-binding JWT.
       const result = await agent.sdJwtVc.verify({ compactSdJwtVc: compact })
       if (result.isValid) return false
       const message = describeVerificationError(result)

@@ -27,6 +27,7 @@ import { AskarModule } from '@credo-ts/askar'
 import { agentDependencies } from '@credo-ts/node'
 import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 
+import { Ed25519Signer } from '../core/jws'
 import { persistentSqliteStore } from './askar-store'
 import { Ledger, ledgerModules } from './ledger'
 
@@ -95,6 +96,14 @@ export async function createPublisherDid(agent: PublisherAgent, ledger: Ledger, 
   }
 
   return { did, kmsKeyId: keyId, verificationMethodId: `${did}${PUBLISHER_KEY_FRAGMENT}`, origin }
+}
+
+/**
+ * Signs with a publisher's key in this agent's KMS: what the seller publishes under its DID (the
+ * trust manifest, the Domain Linkage Credential). The private key never leaves the store.
+ */
+export function publisherSigner(agent: PublisherAgent, kmsKeyId: string): Ed25519Signer {
+  return async (data) => (await agent.kms.sign({ keyId: kmsKeyId, algorithm: 'EdDSA', data })).signature
 }
 
 type Ed25519Jwk = Kms.PublicJwk<Kms.Ed25519PublicJwk>

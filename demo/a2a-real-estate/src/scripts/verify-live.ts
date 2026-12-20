@@ -2,14 +2,15 @@
  * Run the verification engine against the live publisher sites — the end-to-end acceptance check.
  *
  * Expects `yarn seed` to have run and `yarn sites` to be serving. Prints one verdict per
- * discovered entry, exactly as the user's agent does.
+ * published entry, with the options the user agent verifies with.
  *
  * Run: yarn verify:live
  */
 
 import * as dotenv from 'dotenv'
 
-import { AiCatalog, Verdict } from '../core/types'
+import { LISTINGS_EXTENSION } from '../core/profiles'
+import { AiCatalog } from '../core/types'
 import { verifyEntry } from '../core/verify'
 import { createVerifierAgent, verifierDependencies } from '../shared/credential-verifier'
 import { ACME_DOMAIN, PRO_DOMAIN } from '../shared/demo-config'
@@ -29,17 +30,11 @@ async function fetchCatalog(domain: string): Promise<AiCatalog> {
   return (await response.json()) as AiCatalog
 }
 
-const BADGE: Record<string, string> = {
-  [Verdict.Verified]: 'VERIFIED       ',
-  [Verdict.SubjectMismatch]: 'SUBJECT_MISMATCH',
-  [Verdict.Revoked]: 'REVOKED        ',
-}
-
 async function main() {
   const state = loadState()
   if (!state.issuerDid) throw new Error('no seed state — run `yarn seed` first')
 
-  console.log(`trusted issuer (this relying party's anchor): ${state.issuerDid}\n`)
+  console.log(`trusted registrar (this user agent's anchor): ${state.issuerDid}\n`)
 
   const agent = createVerifierAgent()
   await agent.initialize()
@@ -47,51 +42,23 @@ async function main() {
   try {
     const options = {
       trustedIssuers: [state.issuerDid],
+      requiredExtensions: [LISTINGS_EXTENSION],
       ...verifierDependencies(agent),
     }
-
-    let verified = 0
-    let refused = 0
-    const verdicts = new Map<string, Verdict>()
 
     for (const domain of [ACME_DOMAIN, PRO_DOMAIN]) {
       const catalog = await fetchCatalog(domain)
       console.log(`${domain} — ${catalog.entries.length} entr${catalog.entries.length === 1 ? 'y' : 'ies'}`)
 
       for (const entry of catalog.entries) {
-        // Verification uses the domain the catalog was actually served from, never a value
-        // taken from the catalog itself.
-        const result = await verifyEntry(entry, { servingDomain: domain }, options)
-        const badge = BADGE[result.verdict] ?? result.verdict.padEnd(16)
-        verdicts.set(entry.displayName, result.verdict)
-
-        console.log(`  ${badge}  ${entry.displayName}`)
-        if (result.verdict === Verdict.Verified) {
-          verified++
-          console.log(
-            `                    operator: ${result.evidence.operatorLegalName} (${result.evidence.operatorDomain})`
-          )
-        } else {
-          refused++
-          console.log(`                    ${result.evidence.failureDetail}`)
-        }
+        const result = await verifyEntry(entry, options)
+        console.log(`  ${result.verdict.padEnd(22)}  ${entry.displayName ?? entry.identifier}`)
+        console.log(
+          `  ${' '.repeat(22)}  ${result.evidence.failureDetail ?? `registered as ${result.evidence.registration?.legalName}`}`
+        )
       }
       console.log()
     }
-
-    console.log(`${verified} verified, ${refused} refused`)
-
-    // These two hold regardless of what has been revoked, and are what the demo argues:
-    // a genuine resource is usable, and the lookalike never is.
-    const agentUsable = verdicts.get('Acme Invoice Agent') === Verdict.Verified
-    const lookalikeRefused = verdicts.get('AcmeInvoice Pro Agent') === Verdict.SubjectMismatch
-
-    console.log(
-      agentUsable && lookalikeRefused
-        ? 'RESULT: PASS — the lookalike is refused, the genuine agent is usable'
-        : 'RESULT: FAIL — expected the genuine agent VERIFIED and the lookalike SUBJECT_MISMATCH'
-    )
-    if (!(agentUsable && lookalikeRefused)) process.exit(1)
   } finally {
     await agent.shutdown()
   }

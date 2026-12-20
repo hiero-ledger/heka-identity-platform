@@ -14,6 +14,7 @@ import { AgentCard } from '@a2a-js/sdk'
 import express from 'express'
 
 import { AuditLog } from '../core/audit'
+import { LISTINGS_EXTENSION } from '../core/profiles'
 import { AiCatalog, AiCatalogEntry, Verdict } from '../core/types'
 import { verifyEntry } from '../core/verify'
 import { createVerifierAgent, verifierDependencies, VerifierAgent } from '../shared/credential-verifier'
@@ -165,7 +166,13 @@ function main() {
       )
     }
     const agent = await verifierReady
-    return { trustedIssuers: [trustedIssuer()], ...verifierDependencies(agent), fetchFn: timedFetch }
+    return {
+      trustedIssuers: [trustedIssuer()],
+      // The listings URL is what the user agent fetches houses from, so the seller must have signed it.
+      requiredExtensions: [LISTINGS_EXTENSION],
+      ...verifierDependencies(agent),
+      fetchFn: timedFetch,
+    }
   }
 
   const app = express()
@@ -196,7 +203,7 @@ function main() {
           publisher: servingDomain,
           score,
           source,
-          hasAttestation: Boolean(entry.trustManifest?.attestations?.length),
+          hasTrustManifest: Boolean(entry.trustManifests?.length),
         })),
         unreachable,
       })
@@ -222,12 +229,17 @@ function main() {
       // resolutions of one DID collide in Credo's persisted DID cache ("Duplicate entry").
       const results: VerifyResult[] = []
       for (const { entry, servingDomain } of targets) {
-        const result = await verifyEntry(entry, { servingDomain }, options)
-        const event = audit.record('verification', entry.displayName, result.verdict, result.evidence)
+        const result = await verifyEntry(entry, options)
+        const event = audit.record(
+          'verification',
+          entry.displayName ?? entry.identifier,
+          result.verdict,
+          result.evidence
+        )
         results.push({
           identifier: entry.identifier,
           publisher: servingDomain,
-          displayName: entry.displayName,
+          displayName: entry.displayName ?? entry.identifier,
           verdict: result.verdict,
           engageable: result.verdict === Verdict.Verified,
           evidence: result.evidence,
@@ -292,8 +304,9 @@ function main() {
         return
       }
 
-      const result = await verifyEntry(target.entry, { servingDomain: target.servingDomain }, await verifierOptions())
-      const verification = audit.record('verification', target.entry.displayName, result.verdict, result.evidence)
+      const result = await verifyEntry(target.entry, await verifierOptions())
+      const name = target.entry.displayName ?? target.entry.identifier
+      const verification = audit.record('verification', name, result.verdict, result.evidence)
 
       if (result.verdict !== Verdict.Verified) {
         const refusal = audit.record('engagement_refused', identifier, result.verdict, {
@@ -315,7 +328,7 @@ function main() {
         {
           identifier,
           publisher: target.servingDomain,
-          resource: target.entry.displayName,
+          resource: name,
           card: result.card as AgentCard | undefined,
         },
         String(req.body?.prompt ?? DEFAULT_TASK_PROMPT),

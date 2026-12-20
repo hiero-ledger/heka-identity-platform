@@ -6,16 +6,14 @@
  *  - the issuer's DID, in its Heka wallet (the registrar's client)
  *  - a DID per published resource, in the publishers' own store, with a signing key and a
  *    `LinkedDomains` service naming the publisher's origin
- *  - a TrustCo OID4VC issuer offering Resource Passport and Finance Data Officer credentials
- *  - every credential gets its own token status list entry from Heka, so anything can be revoked
+ *  - a TrustCo OID4VC issuer offering the registration and Finance Data Officer credentials;
+ *    Heka gives every credential its own token status list entry, so each can be revoked
  *    independently (through its issuance session)
- *  - resource cards, then Resource Passports pinning those cards, then catalogs pinning
- *    those passports — each layer digest-bound to the one below
+ *  - agent cards, then catalogs whose entries pin the cards' bytes by digest
  *  - a credential offer for the operator's Finance Data Officer credential (scan with Heka Wallet)
  *
- * Pro's passport is deliberately issued for Acme's agent DID: a genuine, unexpired,
- * correctly-signed TrustCo credential that simply belongs to someone else. Only the subject
- * binding check catches it.
+ * The entries carry no trust manifest yet: the publishers' signed manifests, their Domain
+ * Linkage Credentials and their registration presentations are not produced here.
  *
  * Usage: yarn seed [--check | --reset]
  */
@@ -26,19 +24,11 @@ import { dirname, resolve } from 'node:path'
 import * as dotenv from 'dotenv'
 
 import { sha256Digest } from './core/digest'
-import { RESOURCE_PASSPORT_VCT, ROLE_CREDENTIAL_VCT } from './core/types'
+import { REGISTRATION_VCT } from './core/profiles'
+import { ROLE_CREDENTIAL_VCT } from './core/types'
 import { buildCard, buildCatalog, buildCatalogEntry } from './seed/cards'
 import { clearState, loadState, publisherStorePath, saveState, statePath, SeedState } from './seed/state'
-import {
-  ACME_DOMAIN,
-  DEMO_RESOURCES,
-  DemoResource,
-  OFFICER_CREDENTIAL,
-  PRO_DOMAIN,
-  catalogUrl,
-  cardUrl,
-} from './shared/demo-config'
-import { claimCredentialOffer, createHolderAgent, HolderAgent } from './shared/holder'
+import { ACME_DOMAIN, DEMO_RESOURCES, OFFICER_CREDENTIAL, PRO_DOMAIN, catalogUrl } from './shared/demo-config'
 import { IdentityServiceClient, identityServiceFor } from './shared/identity-service'
 import { Ledger, ledgerFromEnv } from './shared/ledger'
 import { createOfficerOffer } from './shared/officer-offer'
@@ -95,7 +85,7 @@ async function ensureIssuer(identityService: IdentityServiceClient, state: SeedS
 
   try {
     await identityService.createIssuer(issuerDid, [
-      { format: 'vc+sd-jwt', id: 'ResourcePassport', vct: RESOURCE_PASSPORT_VCT },
+      { format: 'vc+sd-jwt', id: 'RegisteredSeller', vct: REGISTRATION_VCT },
       { format: 'vc+sd-jwt', id: OFFICER_CREDENTIAL.configurationId, vct: ROLE_CREDENTIAL_VCT },
     ])
     console.log('  issuer registered with both credential configurations')
@@ -104,55 +94,6 @@ async function ensureIssuer(identityService: IdentityServiceClient, state: SeedS
     const message = (error as { response?: { data?: { message?: string } } })?.response?.data?.message ?? ''
     console.log(`  issuer already registered${message ? ` (${message})` : ''}`)
   }
-}
-
-/**
- * Issue a Resource Passport and return its compact SD-JWT.
- *
- * `subjectDid` is passed separately from the resource on purpose — for Pro it is Acme's agent
- * DID, which is what makes the replayed credential detectable.
- */
-async function issueResourcePassport(
-  identityService: IdentityServiceClient,
-  holder: HolderAgent,
-  state: SeedState,
-  resource: DemoResource,
-  subjectDid: string,
-  cardDigest: string
-): Promise<string> {
-  const issuerDid = state.issuerDid as string
-
-  const { issuanceSession, credentialOffer } = await identityService.createIssuanceOffer(issuerDid, [
-    {
-      format: 'vc+sd-jwt',
-      credentialSupportedId: 'ResourcePassport',
-      issuer: { method: 'did', did: issuerDid },
-      payload: {
-        vct: RESOURCE_PASSPORT_VCT,
-        resource_did: subjectDid,
-        resource_name: resource.displayName,
-        resource_type: resource.resourceType,
-        resource_card_url: cardUrl(resource),
-        resource_card_digest: cardDigest,
-        operator: {
-          legal_name: resource.operator.legalName,
-          domain: resource.operator.domain,
-          kyb_ref: resource.operator.kybRef,
-        },
-        capabilities: resource.capabilities,
-      },
-      // Resource passports are public attestations — nothing is selectively disclosed.
-      disclosureFrame: { _sd: [] },
-    },
-  ])
-
-  const compact = await claimCredentialOffer(holder, credentialOffer)
-  // The session is what revocation names; Heka set the credential's `status` claim when it issued it.
-  if (issuanceSession.id) {
-    state.issuanceSessions[resource.key] = issuanceSession.id
-    saveState(state)
-  }
-  return compact
 }
 
 async function seed() {
@@ -175,45 +116,15 @@ async function seed() {
     console.log(`  ${resource.site}/${resource.cardFile} (${cardDigests.get(resource.key)})`)
   }
 
-  console.log('\n== resource passports ==')
-  const holder = createHolderAgent('seed-holder', ledger)
-  await holder.initialize()
-
-  const attestationDigests = new Map<string, string>()
-  try {
-    for (const resource of DEMO_RESOURCES) {
-      // The lookalike gets a real credential issued for Acme's agent — a replay.
-      const subjectDid =
-        resource.key === 'pro' ? (state.dids.acmeAgent as string) : (state.dids[resource.key] as string)
-
-      const compact = await issueResourcePassport(
-        identityService,
-        holder,
-        state,
-        resource,
-        subjectDid,
-        cardDigests.get(resource.key) as string
-      )
-
-      writeStatic(resource.site, `.well-known/attestations/${resource.attestationFile}`, compact)
-      attestationDigests.set(resource.key, sha256Digest(compact))
-
-      const note = resource.key === 'pro' ? '  <- subject is Acme’s agent (replay)' : ''
-      console.log(`  ${resource.site}/${resource.attestationFile} subject=${subjectDid.slice(0, 42)}...${note}`)
-    }
-  } finally {
-    await holder.shutdown()
-  }
-
   console.log('\n== catalogs ==')
   for (const [site, domain] of [
     ['acme-site', ACME_DOMAIN],
     ['pro-site', PRO_DOMAIN],
   ] as const) {
     const entries = DEMO_RESOURCES.filter((resource) => resource.site === site).map((resource) =>
-      buildCatalogEntry(resource, state.dids[resource.key] as string, attestationDigests.get(resource.key) as string)
+      buildCatalogEntry(resource, cardDigests.get(resource.key) as string)
     )
-    writeStatic(site, '.well-known/ai-catalog.json', `${JSON.stringify(buildCatalog(domain, entries), null, 2)}\n`)
+    writeStatic(site, '.well-known/ai-catalog.json', `${JSON.stringify(buildCatalog(entries), null, 2)}\n`)
     console.log(`  ${catalogUrl(domain)} (${entries.length} entr${entries.length === 1 ? 'y' : 'ies'})`)
   }
 

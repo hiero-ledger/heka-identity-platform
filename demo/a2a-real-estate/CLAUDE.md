@@ -16,7 +16,9 @@ rather than working around it.
 
 1. **Verification runs in the consumer, never in the registry.** ARD assigns trust evaluation to
    the consumer, and relying parties choose their own trust anchors.
-2. **No verdict may depend on registry-held data** — re-fetch from the publisher.
+2. **No verdict may depend on registry-held data.** Only what the publisher signed counts, and
+   every signed reference (agent card, attestation, DID Configuration) is fetched and checked
+   against its digest or signature, so an entry from a registry verifies like the publisher's own.
 3. **Relevance is never trust.** Keep the ARD wording ("MUST NOT be interpreted as a trust,
    compliance, or safety judgment") next to any score.
 4. **Revocation is checked on the credential that was presented.** For SD-JWT VCs Heka's verifier
