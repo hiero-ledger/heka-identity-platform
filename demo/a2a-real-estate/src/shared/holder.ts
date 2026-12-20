@@ -1,14 +1,12 @@
 /**
- * Ephemeral OID4VCI holder.
+ * OID4VCI holder side.
  *
- * Heka Identity Service issues credentials only through OID4VCI offers — there is no
- * "sign this credential and hand me the bytes" endpoint. Resource Passports, however, must be
- * published as static files at their attestation URIs. So the seed claims its own offers with
- * a throwaway holder and keeps the resulting compact SD-JWT (issuer-signed JWT + disclosures;
- * no key-binding JWT, which is only added when presenting).
- *
- * The holder binding key is incidental for a hosted attestation — what the verifier checks is
- * the credential's `resource_did` against the catalog's trustManifest identity.
+ * Heka Identity Service issues credentials only through OID4VCI offers; there is no "sign this
+ * credential and hand me the bytes" endpoint. So whoever needs a credential claims an offer:
+ * the seed claims each seller's registration with the seller's own key (the publishers' agent,
+ * src/shared/publisher-did.ts), and the simulated holder claims the user's credential with a
+ * throwaway key. The result is the compact SD-JWT as issued, without a key-binding JWT; that is
+ * added when presenting.
  */
 
 import { Agent, ConsoleLogger, DidKey, Kms, LogLevel, SdJwtVcRecord } from '@credo-ts/core'
@@ -44,10 +42,15 @@ export function createHolderAgent(label = 'seed-holder', ledger: Ledger = ledger
 
 /**
  * Claim a credential offer (pre-authorized code flow) and return the compact credential.
- * The offer URI must be reachable from this process — see docs/OPERATIONS.md for the loopback
- * bridge used when this runs in a container and the Identity Service on the host.
+ *
+ * With `didUrl`, the credential is bound to that key of a DID this agent created (the issuer puts
+ * it in `cnf.kid`); otherwise to a new did:key. The offer URI must be reachable from this process.
  */
-export async function claimCredentialOffer(agent: HolderAgent, credentialOffer: string): Promise<string> {
+export async function claimCredentialOffer(
+  agent: HolderAgent,
+  credentialOffer: string,
+  options: { didUrl?: string } = {}
+): Promise<string> {
   const resolved = await agent.openid4vc.holder.resolveCredentialOffer(credentialOffer)
   const accessToken = await agent.openid4vc.holder.requestToken({ resolvedCredentialOffer: resolved })
 
@@ -61,9 +64,8 @@ export async function claimCredentialOffer(agent: HolderAgent, credentialOffer: 
     }: {
       proofTypes: { jwt?: { supportedSignatureAlgorithms: string[] } }
     }) => {
-      // A hosted attestation has no real holder; bind to a throwaway did:key so the
-      // issuer's proof-of-possession requirement is satisfied.
       if (!proofTypes.jwt) throw new Error('issuer requires a proof type this holder does not support')
+      if (options.didUrl) return { method: 'did', didUrls: [options.didUrl] }
 
       const algorithm = proofTypes.jwt.supportedSignatureAlgorithms[0]
       const created = await agent.kms.createKeyForSignatureAlgorithm({ algorithm } as never)

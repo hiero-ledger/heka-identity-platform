@@ -16,7 +16,7 @@
 
 import * as dotenv from 'dotenv'
 
-import { OFFICER_CREDENTIAL } from './demo-config'
+import { OFFICER_CREDENTIAL } from './cast'
 import { claimCredentialOffer, createHolderAgent, HolderAgent, storeCredential } from './holder'
 import { IdentityServiceClient } from './identity-service'
 import { createOfficerOffer } from './officer-offer'
@@ -51,7 +51,7 @@ export class SimulatedWallet {
    */
   private async start(): Promise<HolderAgent> {
     const state = loadState()
-    if (!state.issuerDid) {
+    if (!state.registrarDid) {
       throw new Error('no seed state — run `yarn seed` first')
     }
 

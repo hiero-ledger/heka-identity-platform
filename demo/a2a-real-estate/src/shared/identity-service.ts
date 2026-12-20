@@ -14,10 +14,23 @@ export interface DidDocument {
   [key: string]: unknown
 }
 
+/** How a wallet shows a credential or an issuer (OID4VCI display metadata). */
+export interface DisplayMetadata {
+  name: string
+  description?: string
+  background_color?: string
+  text_color?: string
+}
+
+/**
+ * One credential configuration of an issuer. Heka refuses members its API does not define, so
+ * holder binding methods cannot be set: the metadata lists none, and a holder may bind to any DID.
+ */
 export interface SdJwtCredentialConfig {
   format: 'vc+sd-jwt'
   id: string
   vct: string
+  display?: DisplayMetadata[]
 }
 
 export interface IssuanceOfferCredential {
@@ -115,9 +128,43 @@ export class IdentityServiceClient {
 
   // ---------- OID4VC issuance ----------
 
-  public async createIssuer(publicIssuerId: string, credentialsSupported: SdJwtCredentialConfig[]) {
-    const { data } = await this.api.post('/openid4vc/issuer', { publicIssuerId, credentialsSupported }, LEDGER)
+  public async createIssuer(
+    publicIssuerId: string,
+    credentialsSupported: SdJwtCredentialConfig[],
+    display?: DisplayMetadata[]
+  ) {
+    const { data } = await this.api.post('/openid4vc/issuer', { publicIssuerId, credentialsSupported, display }, LEDGER)
     return data as { id: string; publicIssuerId: string }
+  }
+
+  /** Replace an existing issuer's credential configurations and display. */
+  public async updateIssuer(
+    publicIssuerId: string,
+    credentialsSupported: SdJwtCredentialConfig[],
+    display?: DisplayMetadata[]
+  ) {
+    await this.api.put(`/openid4vc/issuer/${encodeURIComponent(publicIssuerId)}`, {
+      action: 'replace',
+      credentialsSupported,
+      display,
+    })
+  }
+
+  /** Create the issuer, or bring an existing one to these configurations: a re-run of the seed is a no-op. */
+  public async ensureIssuer(
+    publicIssuerId: string,
+    credentialsSupported: SdJwtCredentialConfig[],
+    display?: DisplayMetadata[]
+  ) {
+    try {
+      await this.createIssuer(publicIssuerId, credentialsSupported, display)
+      return 'created' as const
+    } catch (error) {
+      const status = (error as AxiosError).response?.status
+      if (status === undefined || status >= 500) throw error
+      await this.updateIssuer(publicIssuerId, credentialsSupported, display)
+      return 'updated' as const
+    }
   }
 
   public async createIssuanceOffer(

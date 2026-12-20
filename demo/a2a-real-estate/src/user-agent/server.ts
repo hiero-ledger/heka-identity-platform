@@ -18,7 +18,8 @@ import { LISTINGS_EXTENSION } from '../core/profiles'
 import { AiCatalog, AiCatalogEntry, Verdict } from '../core/types'
 import { verifyEntry } from '../core/verify'
 import { createVerifierAgent, verifierDependencies, VerifierAgent } from '../shared/credential-verifier'
-import { ACME_DOMAIN, PRO_DOMAIN, TRUSTCO } from '../shared/demo-config'
+import { REGISTRAR, SELLERS } from '../shared/cast'
+import { demoFetch } from '../shared/sites-fetch'
 import { identityServiceFor } from '../shared/identity-service'
 import { listenOrExit } from '../shared/listen'
 import { loadState } from '../seed/state'
@@ -27,19 +28,12 @@ import { TaskTracker } from './tasks'
 dotenv.config()
 
 const PORT = Number(process.env.USER_AGENT_PORT ?? 4000)
-const SITES_PORT = process.env.SITES_PORT ?? '443'
-const SITE_SUFFIX = SITES_PORT === '443' ? '' : `:${SITES_PORT}`
-const PUBLISHERS = [ACME_DOMAIN, PRO_DOMAIN]
+const PUBLISHERS = SELLERS.map((seller) => seller.domain)
 const AGENT_URL = process.env.SELLER_AGENT_URL ?? `http://localhost:${process.env.SELLER_AGENT_PORT ?? 10003}`
 const DEFAULT_TASK_PROMPT = 'Reconcile May supplier invoices and prepare the payment export.'
 
-// The publisher sites use a self-signed development certificate.
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
-
-/** Every outbound fetch on the demo path is bounded: a hung (not refused) publisher must not freeze a click. */
-const FETCH_TIMEOUT_MS = 5_000
-const timedFetch: typeof fetch = (input, init) =>
-  fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS) })
+/** Reaches the sellers' sites with their development certificate; bounded, so a hung publisher cannot freeze a click. */
+const timedFetch = demoFetch()
 
 interface DiscoveredEntry {
   entry: AiCatalogEntry
@@ -87,7 +81,7 @@ interface VerifyResult {
 }
 
 async function fetchCatalog(domain: string): Promise<AiCatalog> {
-  const response = await timedFetch(`https://${domain}${SITE_SUFFIX}/.well-known/ai-catalog.json`)
+  const response = await timedFetch(`https://${domain}/.well-known/ai-catalog.json`)
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return (await response.json()) as AiCatalog
 }
@@ -134,7 +128,7 @@ async function discover(query: string, domains: string[] = PUBLISHERS): Promise<
 
 function main() {
   const state = loadState()
-  if (!state.issuerDid) throw new Error('no seed state — run `yarn seed` first')
+  if (!state.registrarDid) throw new Error('no seed state — run `yarn seed` first')
 
   const audit = new AuditLog()
   // The simulated holder gets its officer credential from the registrar's wallet.
@@ -143,9 +137,9 @@ function main() {
 
   /** Read per use: `yarn seed --reset` mints a new issuer, and a cached one would refuse everything. */
   const trustedIssuer = (): string => {
-    const issuerDid = loadState().issuerDid
-    if (!issuerDid) throw new Error('no seed state — run `yarn seed` first')
-    return issuerDid
+    const registrarDid = loadState().registrarDid
+    if (!registrarDid) throw new Error('no seed state — run `yarn seed` first')
+    return registrarDid
   }
 
   /**
@@ -181,8 +175,8 @@ function main() {
 
   app.get('/api/config', (_req, res) => {
     res.json({
-      trustedIssuers: [loadState().issuerDid],
-      trustedIssuerName: TRUSTCO.name,
+      trustedIssuers: [loadState().registrarDid],
+      trustedIssuerName: REGISTRAR.name,
       publishers: PUBLISHERS,
     })
   })
@@ -397,7 +391,7 @@ function main() {
 
   listenOrExit(app, PORT, 'user-agent', () => {
     console.log(`[user-agent] on http://localhost:${PORT}`)
-    console.log(`[user-agent] trusted issuer: ${state.issuerDid}`)
+    console.log(`[user-agent] trusted registrar: ${state.registrarDid}`)
   })
 
   // Start the verifier now rather than on the first Verify all, which is the first click an audience sees.

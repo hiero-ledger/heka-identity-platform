@@ -23,7 +23,7 @@ import { WebSocket } from 'ws'
 
 import { agentMessage, partsToText, stateName, statusUpdate } from '../shared/a2a'
 import { loadState } from '../seed/state'
-import { OFFICER_CREDENTIAL } from '../shared/demo-config'
+import { OFFICER_CREDENTIAL } from '../shared/cast'
 import { IdentityServiceClient } from '../shared/identity-service'
 import {
   authorizedResult,
@@ -387,7 +387,7 @@ export class InvoiceAgentExecutor implements AgentExecutor {
       // The session is verified; one failed read of it must not fail a task whose presentation was good.
       const session = await retryUntil(() => this.identityService.getVerificationSession(sessionId), deadline)
       const evaluated = evaluateOfficerPresentation(session, {
-        trustedIssuer: loadState().issuerDid,
+        trustedIssuer: loadState().registrarDid,
         statusListOrigin: this.identityService.baseOrigin,
         log: (line) => console.log(`[seller-agent] ${line}`),
       })

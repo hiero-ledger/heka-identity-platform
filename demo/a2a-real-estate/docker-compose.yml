@@ -5,8 +5,9 @@
 #   docker compose up -d --build                       # CHAIN_NETWORK=hederaTestnet
 #   docker compose --profile indybesu up -d --build    # CHAIN_NETWORK=indybesu
 #
-# The Identity Service creates its tenants' DIDs with the methods in IDENTITY_SERVICE_DID_METHODS:
-# `hedera,key` (the default) for Hedera testnet, `indybesu,key` for the local node.
+# The Identity Service creates and resolves DIDs with the methods in IDENTITY_SERVICE_DID_METHODS:
+# `hedera,key` (the default) for Hedera testnet, `indybesu,key` for the local node, or
+# `hedera,indybesu,key` with the indybesu profile to serve both ledgers from one container.
 
 name: a2a-real-estate
 

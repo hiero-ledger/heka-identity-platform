@@ -7,6 +7,7 @@
     "user-agent": "tsx src/user-agent/server.ts",
     "seller-agent": "tsx src/seller-agent/index.ts",
     "sites": "tsx src/sites.ts",
+    "registry": "tsx src/registry.ts",
     "seed": "tsx src/seed.ts",
     "check:platform": "tsx src/scripts/check-platform.ts",
     "capture:presentation": "tsx src/scripts/capture-presentation.ts",
@@ -32,13 +33,13 @@
     "express": "^5.2.1",
     "genkit": "^1.28.0",
     "indybesu-vdr": "portal:./vendor/indy-besu-vdr-pkg",
+    "qrcode-generator": "^2.0.4",
     "selfsigned": "^3.0.1",
     "ws": "^8.19.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "prettier": "^3.8.1",
-    "qrcode-generator": "^2.0.4",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "vitest": "^3.0.0"

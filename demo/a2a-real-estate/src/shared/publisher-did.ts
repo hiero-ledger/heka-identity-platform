@@ -25,6 +25,7 @@ import {
 } from '@credo-ts/core'
 import { AskarModule } from '@credo-ts/askar'
 import { agentDependencies } from '@credo-ts/node'
+import { OpenId4VcModule } from '@credo-ts/openid4vc'
 import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
 
 import { Ed25519Signer } from '../core/jws'
@@ -61,6 +62,8 @@ export function createPublisherAgent(ledger: Ledger, storePath: string) {
         askar: askarNodeJS,
         store: persistentSqliteStore('publishers', 'a2a-real-estate-publishers', storePath),
       }),
+      // The seller claims its registration from the registrar as holder, bound to its own key.
+      openid4vc: new OpenId4VcModule(),
       ...ledgerModules(ledger, { write: true }),
     },
   })

@@ -13,7 +13,7 @@
 
 import { decodeSdJwtPresentation, DecodedSdJwtPresentation, holderBindingOf } from '../core/sd-jwt'
 import { ROLE_CREDENTIAL_VCT, TokenStatusClaim } from '../core/types'
-import { OFFICER_CREDENTIAL } from './demo-config'
+import { OFFICER_CREDENTIAL } from './cast'
 import { VerificationSessionRecord } from './identity-service'
 
 export interface PresentedCredential {

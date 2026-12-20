@@ -28,16 +28,21 @@ Work in progress. What runs today:
 - `src/user-agent` — the user's agent: discovery and verification of catalog entries, the A2A
   client side (task tracking, the simulated holder) and the LLM adapter, with an API but no page
   yet.
-- `src/seed.ts`, `src/sites.ts` — publisher identities, agent cards and catalogs, served over HTTPS.
-  The catalog entries do not carry signed trust manifests yet, so the engine refuses them.
+- `src/seed.ts`, `src/sites.ts`, `src/registry.ts` — the cast (src/shared/cast.ts): Real Estate Registry
+  registers four sellers, Harbor Bank pre-approves the buyer's mortgage. Each seller has a DID, a
+  site with its agent card, listings, DID Configuration and registration presentation, and a
+  catalog entry with its signed trust manifest; Sunset Estates' registration is suspended. A
+  stand-in ARD registry crawls the sites and answers `POST /search` by relevance only.
+  `yarn verify:live` searches the registry, verifies every seller from its own catalog, and checks
+  the verdicts.
 - `src/shared/ledger.ts`, `src/shared/publisher-did.ts` — the DIDs on Hedera testnet or a local Indy
   Besu node (`CHAIN_NETWORK`). A seller's DID carries a signing key and a `LinkedDomains` service
   naming its origin.
 - `src/shared/heka-auth.ts` — every party (registrar, bank, seller agents) is a client of the
   platform's OIDC provider with its own Heka wallet.
 
-The cast, the signed catalogs, the registry, the negotiation and the chat page are being reworked
-for the flow above.
+The seller agents (one per seller, the mortgage request and the negotiation) and the chat page are
+being reworked for the flow above.
 
 ## Development
 
@@ -58,8 +63,14 @@ cp .env.example .env    # CHAIN_NETWORK and, for Indy Besu, IDENTITY_SERVICE_DID
 docker compose up -d --build                      # Hedera testnet
 docker compose --profile indybesu up -d --build   # or the local Indy Besu node
 yarn check:platform     # every party gets a token the Identity Service accepts; the ledger answers
-yarn seed
+yarn seed               # DIDs, credentials and the sellers' sites; prints the buyer's mortgage offer
+yarn sites              # the sellers' sites on SITES_PORT (8443)
+yarn registry           # the ARD registry stand-in on REGISTRY_PORT (4200)
+yarn verify:live        # three sellers VERIFIED, the suspended one REVOKED
 ```
+
+`IDENTITY_SERVICE_DID_METHODS=hedera,indybesu,key` with the `indybesu` profile serves both ledgers from
+one Identity Service; the seed state and the sites are kept per `CHAIN_NETWORK`.
 
 The root Compose project uses the same host ports (8080, 3000–3003, 8545). Run one of the two, or move
 this one with `KEYCLOAK_PORT` and `IDENTITY_SERVICE_PORT`, `IDENTITY_SERVICE_DIDCOMM_HTTP_PORT`,

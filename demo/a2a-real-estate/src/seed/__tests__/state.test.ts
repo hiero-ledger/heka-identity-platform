@@ -1,10 +1,10 @@
-import { existsSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { loadState, saveState, seedFingerprint } from '../state'
+import { loadState, saveState, SeedState, seedFingerprint, statePath } from '../state'
 
 describe('seed state', () => {
   let cwd: string
@@ -13,23 +13,42 @@ describe('seed state', () => {
     cwd = mkdtempSync(join(tmpdir(), 'seed-state-'))
     // The state path is resolved from the working directory on every call.
     vi.spyOn(process, 'cwd').mockReturnValue(cwd)
+    vi.stubEnv('CHAIN_NETWORK', 'indybesu')
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it('keeps one state per ledger', () => {
+    expect(statePath()).toBe(join(cwd, '.seed-state.indybesu.json'))
   })
 
   it('writes atomically: the state reads back and no temp file is left behind', () => {
-    saveState({ issuerDid: 'did:x', dids: {}, issuanceSessions: { pro: 'session-1' } })
+    const state: SeedState = {
+      registrarDid: 'did:x',
+      sellers: {},
+      registrations: { sunsetEstates: { compact: 'eyJ…~', issuanceSessionId: 'session-1' } },
+    }
+    saveState(state)
 
-    expect(loadState().issuerDid).toBe('did:x')
-    expect(existsSync(join(cwd, '.seed-state.json.tmp'))).toBe(false)
+    expect(loadState()).toEqual(state)
+    expect(existsSync(`${statePath()}.tmp`)).toBe(false)
+  })
+
+  it('reads a file without the maps as empty maps, and an unreadable file as an empty state', () => {
+    writeFileSync(statePath(), JSON.stringify({ registrarDid: 'did:x' }))
+    expect(loadState()).toEqual({ registrarDid: 'did:x', sellers: {}, registrations: {} })
+
+    writeFileSync(statePath(), '{ not json')
+    expect(loadState()).toEqual({ sellers: {}, registrations: {} })
   })
 
   it('fingerprints what a minted credential depends on', () => {
-    const base = { issuerDid: 'did:a', dids: {}, issuanceSessions: {} }
+    const base: SeedState = { registrarDid: 'did:a', sellers: {}, registrations: {} }
 
-    expect(seedFingerprint(base)).toBe(seedFingerprint({ ...base, dids: { pro: 'did:p' } }))
-    expect(seedFingerprint(base)).not.toBe(seedFingerprint({ ...base, issuerDid: 'did:b' }))
+    expect(seedFingerprint(base)).toBe(seedFingerprint({ ...base, bankDid: 'did:bank' }))
+    expect(seedFingerprint(base)).not.toBe(seedFingerprint({ ...base, registrarDid: 'did:b' }))
   })
 })

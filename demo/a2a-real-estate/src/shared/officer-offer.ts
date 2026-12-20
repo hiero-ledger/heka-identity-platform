@@ -9,7 +9,7 @@
 
 import { ROLE_CREDENTIAL_VCT } from '../core/types'
 import { SeedState } from '../seed/state'
-import { OFFICER_CREDENTIAL, TRUSTCO } from './demo-config'
+import { OFFICER_CREDENTIAL } from './cast'
 import { IssuanceOfferCredential, IssuanceOfferResponse } from './identity-service'
 
 /** The slice of the Identity Service client this needs; narrow so it is testable offline. */
@@ -18,7 +18,7 @@ export interface OfficerOfferIssuer {
 }
 
 export async function createOfficerOffer(issuer: OfficerOfferIssuer, state: SeedState): Promise<string> {
-  const { issuerDid } = state
+  const issuerDid = state.registrarDid
   if (!issuerDid) {
     throw new Error('no seed state for the officer credential — run `yarn seed` first')
   }
@@ -31,7 +31,7 @@ export async function createOfficerOffer(issuer: OfficerOfferIssuer, state: Seed
       payload: {
         vct: ROLE_CREDENTIAL_VCT,
         role: OFFICER_CREDENTIAL.role,
-        org: TRUSTCO.legalName,
+        org: OFFICER_CREDENTIAL.org,
       },
       // The operator discloses only role and org when authorizing a task.
       disclosureFrame: { _sd: [...OFFICER_CREDENTIAL.disclosed] },

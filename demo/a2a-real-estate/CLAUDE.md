@@ -62,6 +62,11 @@ State what you ran and what it printed. If something is unverified, say which pa
   is paid by the operator account, and the default one is shared: create DIDs only when a step needs
   them. `src/vendor/indy-besu` is a copy of the Identity Service's module; keep it to the changes its
   README lists, so it can be synced again.
+- **The sellers' sites** are `https://<seller>.example` with no port, as the publisher profile
+  requires. One local HTTPS server serves them on `SITES_PORT` (8443); the demo's own fetch
+  (src/shared/sites-fetch.ts) connects those names to it and trusts only the certificate in
+  `certs/`. Never disable TLS verification process-wide instead. `yarn seed` writes the sites per
+  ledger to `static/<CHAIN_NETWORK>/`, and `yarn sites` serves the one of its `CHAIN_NETWORK`.
 - **Heka authentication:** no static tokens. Each party fetches its own short-lived token
   (src/shared/heka-auth.ts) and acts in its own wallet; never use the shared demo tenant
   (`GET /demo/token`) for a party.
