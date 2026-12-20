@@ -53,7 +53,7 @@ export interface InTaskOpenId4VpAuthorizationResult {
   outcome: 'authorized' | 'denied'
   /** The denial message — see the refusal table in src/shared/presented-credential.ts. */
   reason?: string
-  /** Only the claims the holder disclosed (role, org). */
+  /** Only the claims the holder disclosed (pre_approved, lender, valid_until). */
   claims?: Record<string, unknown>
   issuer?: string
   holder?: string

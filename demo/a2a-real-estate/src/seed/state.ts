@@ -10,6 +10,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { resolve } from 'node:path'
 
 import { SellerKey } from '../shared/cast'
+import { chainNetworkName } from '../shared/chain-network'
 
 export interface SellerIdentity {
   did: string
@@ -38,7 +39,7 @@ export interface SeedState {
   seededAt?: string
 }
 
-const network = () => process.env.CHAIN_NETWORK || 'hederaTestnet'
+const network = () => chainNetworkName()
 
 /** Resolved per call, from the directory the process (or a test) runs in. */
 export function statePath(): string {

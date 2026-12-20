@@ -117,6 +117,7 @@ See [roadmap](./ROADMAP.md) for the platform's planned scope and timeline — co
 Please see the [demo folder](./demo) to explore demos showcasing various decentralized identity use cases implemented with Heka Identity Platform.
 
 - [Agent-to-Agent (A2A) + OID4VP integration](./demo/a2a-oid4vp): A demo showcasing OID4VP-based authentication for AI agents leveraging Agent2Agent (A2A) protocol
+- [AI + Identity: verified discovery and VC-based authorization for A2A](./demo/a2a-real-estate): A real estate demo in which an AI agent verifies who published the agents it discovers (ARD, AI Catalog, DIDs linked to domains) and is authorized mid-task with a verifiable presentation from Heka Wallet
 
 Also, feel free to explore Heka-based demos available on YouTube:
 

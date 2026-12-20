@@ -1,6 +1,9 @@
 # Working on the A2A real estate demo
 
 Orientation for an agent picking this up. Humans should start with [README.md](README.md).
+[docs/architecture.md](docs/architecture.md) has the design, the verdict table and a map of the
+code; [docs/operations.md](docs/operations.md) has the run order, the live checks and the known
+failures.
 
 ## What this is
 
@@ -38,7 +41,12 @@ rather than working around it.
 - **Comments explain _why_.** The what is in the code. Non-obvious constraints — a spec
   requirement, an upstream quirk, a deliberate trade-off — belong in a comment.
 - **Tests are the verdict table.** Adding a verdict means adding its case in
-  `src/core/__tests__/verify.test.ts`.
+  `src/core/__tests__/verify.test.ts`, and its row in docs/architecture.md.
+- **Identifiers are versioned documents.** The URIs in `src/core/profiles.ts` and
+  `AUTHORIZATION_PROGRESS_KEY` name the documents in `profiles/` and `extensions/`, which state the
+  requirements the code implements. Keep each document and its code in step. A change to the
+  requirements gets a new version (a new identifier and folder), never an edit of a published one.
+- **Docs describe the current state**: no history, no phase or plan references, no credit lines.
 - **Fixtures come from the live service.** Prefer real captures over invented ones
   (`yarn capture:presentation`).
 - **Credo is pinned to Heka Wallet's version** (0.7.4). Do not float these versions; a mismatch
@@ -58,10 +66,11 @@ State what you ran and what it printed. If something is unverified, say which pa
 
 - Tests never need the network or a ledger. Unset `HEDERA_*` and `OPERATOR_*` in the shell before
   running anything that could create DIDs.
-- **Ledgers:** `CHAIN_NETWORK=hederaTestnet|indybesu` (src/shared/ledger.ts). Every `did:hedera` write
-  is paid by the operator account, and the default one is shared: create DIDs only when a step needs
-  them. `src/vendor/indy-besu` is a copy of the Identity Service's module; keep it to the changes its
-  README lists, so it can be synced again.
+- **Ledgers:** `CHAIN_NETWORK=indybesu|hederaTestnet` (src/shared/chain-network.ts, src/shared/ledger.ts);
+  the default is the local Indy Besu node of the demo's Compose. Every `did:hedera` write is paid by
+  the operator account, and the Identity Service's built-in one is shared: use your own, and create
+  DIDs only when a step needs them. `src/vendor/indy-besu` is a copy of the Identity Service's
+  module; keep it to the changes its README lists, so it can be synced again.
 - **The sellers' sites** are `https://<seller>.example` with no port, as the publisher profile
   requires. One local HTTPS server serves them on `SITES_PORT` (8443); the demo's own fetch
   (src/shared/sites-fetch.ts) connects those names to it and trusts only the certificate in

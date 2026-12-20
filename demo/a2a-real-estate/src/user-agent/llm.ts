@@ -13,7 +13,7 @@ export interface LlmConfig {
   baseUrl?: string
 }
 
-/** `undefined` without a usable key; the `.env.example` placeholder does not count. */
+/** `undefined` without a usable key; a `your_…` placeholder does not count. */
 export function llmConfigFromEnv(env: NodeJS.ProcessEnv = process.env): LlmConfig | undefined {
   const apiKey = env.OPENAI_API_KEY
   if (!apiKey || apiKey.startsWith('your_')) return undefined

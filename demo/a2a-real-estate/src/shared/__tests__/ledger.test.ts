@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { INDY_BESU_DEV_ENDORSER_KEY, ledgerFromEnv } from '../ledger'
 
 describe('ledgerFromEnv', () => {
-  it('runs on Hedera testnet by default, with the operator from the environment', () => {
-    expect(ledgerFromEnv({ HEDERA_OPERATOR_ID: '0.0.1', HEDERA_OPERATOR_KEY: 'key' })).toEqual({
+  it('runs on Hedera testnet when chosen, with the operator from the environment', () => {
+    expect(
+      ledgerFromEnv({ CHAIN_NETWORK: 'hederaTestnet', HEDERA_OPERATOR_ID: '0.0.1', HEDERA_OPERATOR_KEY: 'key' })
+    ).toEqual({
       network: 'hederaTestnet',
       didMethod: 'hedera',
       hedera: { network: 'testnet', operatorId: '0.0.1', operatorKey: 'key' },
@@ -17,8 +19,9 @@ describe('ledgerFromEnv', () => {
     )
   })
 
-  it('runs on the local Indy Besu node with its defaults, endorsing with a trustee of its own', () => {
-    expect(ledgerFromEnv({ CHAIN_NETWORK: 'indybesu' })).toEqual({
+  it('runs on the local Indy Besu node by default, endorsing with a trustee of its own', () => {
+    // A Hedera operator in the environment does not switch the ledger: only CHAIN_NETWORK does.
+    expect(ledgerFromEnv({ HEDERA_OPERATOR_ID: '0.0.1', HEDERA_OPERATOR_KEY: 'key' })).toEqual({
       network: 'indybesu',
       didMethod: 'indybesu',
       indyBesu: {

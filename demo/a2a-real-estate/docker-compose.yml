@@ -1,13 +1,12 @@
 # The platform part of the A2A real estate demo: Keycloak with the demo's clients, Heka Identity
-# Service with its Postgres, and with the `indybesu` profile a local Indy Besu node. The demo's own
-# services (seed, publisher sites, agents) run on the host with yarn; see README.md.
+# Service with its Postgres, and a local Indy Besu node. The demo's own services (seed, publisher
+# sites, agents) run on the host with yarn; see README.md and docs/operations.md.
 #
-#   docker compose up -d --build                       # CHAIN_NETWORK=hederaTestnet
-#   docker compose --profile indybesu up -d --build    # CHAIN_NETWORK=indybesu
+#   docker compose up -d --build
 #
 # The Identity Service creates and resolves DIDs with the methods in IDENTITY_SERVICE_DID_METHODS:
-# `hedera,key` (the default) for Hedera testnet, `indybesu,key` for the local node, or
-# `hedera,indybesu,key` with the indybesu profile to serve both ledgers from one container.
+# `indybesu,key` (the default) for the local node, `hedera,key` for Hedera testnet, or
+# `hedera,indybesu,key` to serve both ledgers from one container.
 
 name: a2a-real-estate
 
@@ -99,11 +98,11 @@ services:
       OIDC_AUDIENCE: heka-identity-service
       # Off, as in the root Compose: the parties' roles then name their wallets and restrict nothing.
       ROLE_MODEL_ENABLED: 'false'
-      DID_METHODS: ${IDENTITY_SERVICE_DID_METHODS:-hedera,key}
+      DID_METHODS: ${IDENTITY_SERVICE_DID_METHODS:-indybesu,key}
       INDY_BESU_NODE_ADDRESS: http://indy-besu:8545
       HEDERA_NETWORK: testnet
-      # Empty: the service's built-in, shared testnet operator. Set your own account for anything beyond a
-      # quick try (heka-identity-service/docs/hedera.md).
+      # Only read with `hedera` in DID_METHODS. Set your own testnet account: when these are empty the service
+      # falls back to its built-in operator, which is shared (heka-identity-service/docs/hedera.md).
       HEDERA_OPERATOR_ID: ${HEDERA_OPERATOR_ID:-}
       HEDERA_OPERATOR_KEY: ${HEDERA_OPERATOR_KEY:-}
       # What a phone must reach: offers, requests and token status lists. Use the host's LAN address or a
@@ -131,9 +130,9 @@ services:
         condition: service_healthy
 
   # The local Indy Besu network of the root Compose (docker/indy-besu): one QBFT validator with RPC whose
-  # genesis pre-deploys the DID registry and makes well-known development accounts Trustees.
+  # genesis pre-deploys the DID registry and makes well-known development accounts Trustees. It starts with
+  # the stack and idles on Hedera runs.
   indy-besu:
-    profiles: [indybesu]
     image: hyperledger/besu:24.12.2
     restart: on-failure
     environment:

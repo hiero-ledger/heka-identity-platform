@@ -2,9 +2,11 @@
  * The ledger the demo's public DIDs live on, chosen per run with `CHAIN_NETWORK` (the variable and
  * values of the fintech demo):
  *
- * - `hederaTestnet` (default): `did:hedera` on Hedera testnet, through `@credo-ts/hedera`.
- * - `indybesu`: `did:indybesu` on a local single-node Indy Besu network (the `indybesu` profile of
- *   this demo's Compose file), through the copy of the Identity Service's module in src/vendor.
+ * - `indybesu` (default): `did:indybesu` on a local single-node Indy Besu network (the `indy-besu`
+ *   service of this demo's Compose file), through the copy of the Identity Service's module in
+ *   src/vendor.
+ * - `hederaTestnet`: `did:hedera` on Hedera testnet, through `@credo-ts/hedera`, paid by the
+ *   operator account in `HEDERA_OPERATOR_ID` and `HEDERA_OPERATOR_KEY`.
  *
  * The Identity Service writes the DIDs of its tenants on the same ledger (its `DID_METHODS` must
  * include the method); the demo's own agents write the publishers' DIDs and resolve everyone's.
@@ -14,6 +16,7 @@ import { DidsModule, JwkDidResolver, Module } from '@credo-ts/core'
 import { HederaDidRegistrar, HederaDidResolver, HederaModule } from '@credo-ts/hedera'
 
 import { IndyBesuDidRegistrar, IndyBesuDidResolver, IndyBesuModule } from '../vendor/indy-besu'
+import { chainNetworkName } from './chain-network'
 
 export type ChainNetwork = 'hederaTestnet' | 'indybesu'
 export type LedgerDidMethod = 'hedera' | 'indybesu'
@@ -46,7 +49,7 @@ export type Ledger = HederaLedger | IndyBesuLedger
 export const INDY_BESU_DEV_ENDORSER_KEY = '0xae6ae8e5ccbfb04590405997ee2d52d2b330726137b875053c36d94e974d162f'
 
 export function ledgerFromEnv(env: NodeJS.ProcessEnv = process.env): Ledger {
-  const network = env.CHAIN_NETWORK || 'hederaTestnet'
+  const network = chainNetworkName(env)
 
   if (network === 'hederaTestnet') {
     const operatorId = env.HEDERA_OPERATOR_ID
