@@ -143,24 +143,24 @@ The user's agent searches the registry, then reads the authoritative entry behin
 
 The engine ([`src/core/verify.ts`](../src/core/verify.ts)) runs 14 checks in order and stops at the first failure. Steps 3 to 9 are the [publisher profile](../profiles/did-linked-domains/v1/README.md), steps 10 to 14 the [registration attestation](../profiles/registration-vp/v1/README.md). Every refusal names its verdict and records each check that ran, which the chat shows in the verification card's evidence drawer and the audit log keeps.
 
-| #   | Check                       | What it establishes                                                                               | Verdict when it fails                                                   |
-| --- | --------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| 1   | `publisher-identifier`      | The identifier is `urn:air:<domain>:…`, so there is a publisher to bind.                          | `NO_PUBLISHER_MANIFEST`                                                 |
-| 2   | `publisher-manifest`        | A manifest's contributor is a DID of a method this agent resolves (`did:hedera`, `did:indybesu`). | `NO_PUBLISHER_MANIFEST`                                                 |
-| 3   | `did-resolution`            | The DID resolves now, is not deactivated, and the document is its own.                            | `PUBLISHER_NOT_LINKED`                                                  |
-| 4   | `linked-domain`             | The DID's `LinkedDomains` service names `https://<domain>` exactly.                               | `PUBLISHER_NOT_LINKED`                                                  |
-| 5   | `domain-linkage`            | The domain's DID Configuration holds a valid Domain Linkage Credential from the DID.              | `PUBLISHER_NOT_LINKED`; `UNAVAILABLE` if it cannot be fetched           |
-| 6   | `manifest-signature`        | The contributor signed the manifest under the profile.                                            | `SIGNATURE_INVALID`                                                     |
-| 7   | `release-coverage`          | The signed subject is this entry and this release, bound by digest.                               | `RELEASE_NOT_COVERED`                                                   |
-| 8   | `artifact-digest`           | The agent card's bytes match the signed digest.                                                   | `DIGEST_MISMATCH`; `UNAVAILABLE` if it cannot be fetched                |
-| 9   | `extension-digests`         | The listings extension is signed and matches its digest.                                          | `RELEASE_NOT_COVERED` if not signed; `DIGEST_MISMATCH`                  |
-| 10  | `attestation`               | The registration presentation is there and matches its signed digest.                             | `ATTESTATION_INVALID`; `DIGEST_MISMATCH`; `UNAVAILABLE`                 |
-| 11  | `registration-presentation` | Issuer signature, validity and key-binding JWT verify; the `vct` is the registration's.           | `ATTESTATION_INVALID`                                                   |
-| 12  | `holder-binding`            | Bound to the seller's key, presented for this entry (`aud`) and this release (`nonce`).           | `SUBJECT_MISMATCH`                                                      |
-| 13  | `trusted-issuer`            | The issuer is a registrar this agent trusts.                                                      | `UNTRUSTED_ISSUER`                                                      |
-| 14  | `registration-status`       | The registration's token status list entry is still 0, read now.                                  | `REVOKED`; `STATUS_UNAVAILABLE`; `ATTESTATION_INVALID` without a status |
+| #   | Check                       | What it establishes                                                                              | Verdict when it fails                                                   |
+| --- | --------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| 1   | `publisher-identifier`      | The identifier is `urn:air:<domain>:…`, so there is a publisher to bind.                         | `NO_PUBLISHER_MANIFEST`                                                 |
+| 2   | `publisher-manifest`        | A manifest's contributor is a DID of a method the profile covers (`did:hedera`, `did:indybesu`). | `NO_PUBLISHER_MANIFEST`                                                 |
+| 3   | `did-resolution`            | The DID resolves now, is not deactivated, and the document is its own.                           | `PUBLISHER_NOT_LINKED`                                                  |
+| 4   | `linked-domain`             | The DID's `LinkedDomains` service names `https://<domain>` exactly.                              | `PUBLISHER_NOT_LINKED`                                                  |
+| 5   | `domain-linkage`            | The domain's DID Configuration holds a valid Domain Linkage Credential from the DID.             | `PUBLISHER_NOT_LINKED`; `UNAVAILABLE` if it cannot be fetched           |
+| 6   | `manifest-signature`        | The contributor signed the manifest under the profile.                                           | `SIGNATURE_INVALID`                                                     |
+| 7   | `release-coverage`          | The signed subject is this entry and this release, bound by digest.                              | `RELEASE_NOT_COVERED`                                                   |
+| 8   | `artifact-digest`           | The agent card's bytes match the signed digest.                                                  | `DIGEST_MISMATCH`; `UNAVAILABLE` if it cannot be fetched                |
+| 9   | `extension-digests`         | The listings extension is signed and matches its digest.                                         | `RELEASE_NOT_COVERED` if not signed; `DIGEST_MISMATCH`                  |
+| 10  | `attestation`               | The registration presentation is there and matches its signed digest.                            | `ATTESTATION_INVALID`; `DIGEST_MISMATCH`; `UNAVAILABLE`                 |
+| 11  | `registration-presentation` | Issuer signature, validity and key-binding JWT verify; the `vct` is the registration's.          | `ATTESTATION_INVALID`                                                   |
+| 12  | `holder-binding`            | Bound to the seller's key, presented for this entry (`aud`) and this release (`nonce`).          | `SUBJECT_MISMATCH`                                                      |
+| 13  | `trusted-issuer`            | The issuer is a registrar this agent trusts.                                                     | `UNTRUSTED_ISSUER`                                                      |
+| 14  | `registration-status`       | The registration's token status list entry is still 0, read now.                                 | `REVOKED`; `STATUS_UNAVAILABLE`; `ATTESTATION_INVALID` without a status |
 
-`VERIFIED` is the twelfth verdict. When an entry has several manifests from supported DIDs, each is checked on its own; the entry is verified when one passes, and otherwise reports the manifest that got furthest. Nothing is cached: the agent verifies every entry for every chat, and verifies the picked seller once more before it negotiates, so a suspension or a changed card counts at once.
+`VERIFIED` is the twelfth verdict. When an entry has several manifests from supported DIDs, each is checked on its own; the entry is verified when one passes, and otherwise reports the manifest that got furthest. Nothing is cached, DID resolution included: the agent verifies every entry for every chat, and verifies the picked seller once more before it negotiates, so a suspension or a changed card counts at once.
 
 With the demo's seed, Maple Homes, Riverside Realty and City Lofts are `VERIFIED` and Sunset Estates is `REVOKED`. A verified seller's listings URL comes from the authenticated extension value, and the A2A client connects to the agent card whose bytes the digest matched, never to a URL from the registry.
 
@@ -270,7 +270,7 @@ Credo is pinned to 0.7.4, the version Heka Wallet uses.
 - **`request_uri` carries a deep link.** The extension defines `request_uri` as a URI from which the OID4VP request is retrieved, but its own example puts an `openid4vp://` authorization request URL there. The demo follows the example and passes Heka's deep link, which the QR code and Heka Wallet use as is.
 - **The registry is a stand-in.** It crawls the four known sites, scores by word overlap with each entry's discovery terms, and does not federate. It is deliberately trust-neutral.
 - **The sellers' sites are local.** The `.example` names resolve nowhere: one HTTPS server on port 8443 serves all four sites, and the demo's own fetch connects those names to it and trusts only the demo's certificate ([`src/shared/sites-fetch.ts`](../src/shared/sites-fetch.ts)). The published artifacts name the origins without a port, as a deployment would.
-- **The seller agents listen on plain HTTP** on localhost, at the URL their signed cards name, and do not authenticate clients.
+- **The seller agents speak plain HTTP** and do not authenticate clients. Their signed cards name `localhost`, but like the registry and the user's agent they listen on all interfaces; only the sites listen on `127.0.0.1` by default.
 - **Trust anchors come from the seed.** The user's agent trusts the registrar DID, and the seller agents trust the bank DID, that `yarn seed` created; a deployment would configure them.
 - **The listings document is not signed**, only its URL ([listings/v1](../extensions/listings/v1/README.md)).
 - **The audit log and the chat sessions are in memory**; restarting the user's agent clears them.

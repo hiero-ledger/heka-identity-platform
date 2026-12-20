@@ -22,12 +22,12 @@ So the relying party reports progress and outcome in-band, under this key, and t
 
 In the `metadata` of the task's status messages, from the agent that asked for the authorization:
 
-| Task state      | Members                                                                                               |
-| --------------- | ----------------------------------------------------------------------------------------------------- |
-| `auth-required` | `authorizationStatus`, next to `authorizationRequest` under the In-Task Authorization extension's key |
-| `working`       | `authorizationStatus`, each time the verifier's session changes state while the agent waits           |
-| `completed`     | `authorizationResult` with `outcome: "authorized"`, on the task that ran the authorization            |
-| `failed`        | `authorizationResult` with `outcome: "denied"`                                                        |
+| Task state      | Members                                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `auth-required` | `authorizationStatus`, next to `authorizationRequest` under the In-Task Authorization extension's key                                                        |
+| `working`       | `authorizationStatus`, when the verifier's session reaches `RequestUriRetrieved` and `ResponseVerified` while the agent waits; other states are not reported |
+| `completed`     | `authorizationResult` with `outcome: "authorized"`, on the task that ran the authorization                                                                   |
+| `failed`        | `authorizationResult` with `outcome: "denied"`                                                                                                               |
 
 ```json
 "metadata": {

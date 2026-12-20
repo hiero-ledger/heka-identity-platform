@@ -27,7 +27,7 @@ A seller agent's catalog entry describes the agent. The houses it sells change f
 
 ## Signing
 
-The publisher's trust manifest selects the extension in its signed subject, under the same key, with the digest AI Catalog's Extension Digest Verification defines: `sha256:` and the lowercase hex SHA-256 of the RFC 8785 (JCS) form of the extension's value.
+The publisher's trust manifest selects the extension in its signed subject, under the same key, with the digest AI Catalog's Extension Digest Verification defines: a hash of the RFC 8785 (JCS) form of the extension's value in AI Catalog's Digest Format (`sha256`, `sha384` or `sha512`; the demo publishes `sha256`).
 
 ```json
 "subject": {
@@ -47,8 +47,8 @@ A JSON object:
 
 | Member      | Requirement                                                           |
 | ----------- | --------------------------------------------------------------------- |
-| `seller`    | The seller's name, for display.                                       |
-| `updatedAt` | RFC 3339 timestamp of the document.                                   |
+| `seller`    | The seller's name, for display. Not checked.                          |
+| `updatedAt` | RFC 3339 timestamp of the document, for display. Not checked.         |
 | `listings`  | An array of listings. Listing ids MUST be unique within the document. |
 
 Each listing:

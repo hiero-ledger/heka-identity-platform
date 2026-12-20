@@ -61,7 +61,7 @@ Each check exits non-zero on any difference from what it expects.
 
 | Command                         | Needs                                                    | Checks                                                                                                           |
 | ------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `yarn check:platform`           | Compose                                                  | tokens, the Identity Service, the ledger, the DID methods                                                        |
+| `yarn check:platform`           | Compose                                                  | tokens, the Identity Service, the DID methods, and on Indy Besu the node                                         |
 | `yarn verify:live`              | seed, sites, registry                                    | searches the registry and verifies every seller from its own catalog: three `VERIFIED`, Sunset Estates `REVOKED` |
 | `yarn negotiate:live [listing]` | seed, seller agents                                      | a scripted buyer with the simulated holder closes `mh-101` at 168,000 USD (`mh-102`: 172,000, `rr-201`: 164,000) |
 | `yarn chat:live`                | everything, with `SIMULATED_HOLDER=true yarn user-agent` | the whole chat through the API: the verdicts, the three houses, the pick, the agreement at 168,000 USD           |
@@ -89,7 +89,7 @@ Every `did:hedera` write is a transaction paid by an operator account. Use an ac
 2. Recreate the Identity Service so it creates `did:hedera` DIDs: `docker compose up -d heka-identity-service`.
 3. Run `yarn check:platform`, `yarn seed` and the services as above.
 
-What it costs: the first seed creates and updates six DIDs and took about 4 testnet HBAR. The first start of the seller agents creates a DID per seller wallet for every method in `IDENTITY_SERVICE_DID_METHODS`, so with `hedera` in the list that is four more `did:hedera` DIDs. Later runs reuse all of them.
+What it costs: the first seed creates six DIDs, updates the four sellers' DIDs with their key and `LinkedDomains` service, and took about 4 testnet HBAR. The first start of the seller agents creates a DID per seller wallet for every method in `IDENTITY_SERVICE_DID_METHODS`, so with `hedera` in the list that is four more `did:hedera` DIDs. Later runs reuse all of them.
 
 The two ledgers keep separate seed states, keys and sites, so switching `CHAIN_NETWORK` back and forth needs no new seed. With `IDENTITY_SERVICE_DID_METHODS=hedera,indybesu,key`, one Identity Service serves both.
 
@@ -145,7 +145,7 @@ Without a key, the user's agent reads the task with its rules and speaks in temp
 | "no seed state for this CHAIN_NETWORK: run `yarn seed` first"                      | The user's agent and the live checks read the seed state of the current `CHAIN_NETWORK`. Seed that ledger, or switch back.                                                                                                                        |
 | `cannot listen on port …`                                                          | Another process holds the port, often an older run of the same service. Stop it; the demo exits rather than serve beside it.                                                                                                                      |
 | The chat finds no seller agents, or every seller is `UNAVAILABLE`                  | `yarn sites` is not running. The registry indexes what the sites serve, and crawls them again on a search more than 30 seconds after the last crawl.                                                                                              |
-| Every seller is `PUBLISHER_NOT_LINKED`                                             | The sites, the registry or the user's agent run with another `CHAIN_NETWORK` than the seed, or the Indy Besu node was recreated since the seed (see [Starting over](#starting-over)).                                                             |
+| Every seller is `PUBLISHER_NOT_LINKED`                                             | The sites or the user's agent run with another `CHAIN_NETWORK` than the seed, or the Indy Besu node was recreated since the seed (see [Starting over](#starting-over)).                                                                           |
 | A seller agent's task fails with "no presentation was received in time"            | Nobody presented within `AGENT_AUTH_TIMEOUT_MS` (three minutes by default). Pick the house again for a new request.                                                                                                                               |
 | The presentation is denied with `foreign-status-list`                              | The credential was issued for another Identity Service address than `IDENTITY_SERVICE_URL`; see [With Heka Wallet on a phone](#with-heka-wallet-on-a-phone).                                                                                      |
 | Heka Wallet shows a network error when claiming the offer or answering the request | The offer or request names `localhost` or an address the phone cannot reach; set the endpoints above, recreate the Identity Service and run `yarn seed` again for a new offer.                                                                    |
@@ -156,6 +156,6 @@ Without a key, the user's agent reads the task with its rules and speaks in temp
 
 ## Starting over
 
-- **The seed of one ledger:** `yarn seed --reset` issues new DIDs and credentials for the current `CHAIN_NETWORK` and removes that ledger's keys and sites. On Hedera this costs the first seed's HBAR again. Restart the seller agents and the user's agent afterwards: they read the trust anchors from the seed state.
+- **The seed of one ledger:** `yarn seed --reset` issues new DIDs and credentials for the current `CHAIN_NETWORK` and removes that ledger's keys and sites. On Hedera this costs the first seed's HBAR again. The running services pick up the new seed by themselves: the sites serve the files as they are on disk, the registry crawls again, and the agents read the trust anchors from the seed state at each decision.
 - **The platform:** `docker compose stop` and `start` keep everything. `docker compose down` removes the containers, and with them the local Indy Besu node's chain, which has no volume: every `did:indybesu` is gone, so run `yarn seed --reset` on Indy Besu afterwards. `docker compose down -v` also removes the Identity Service's database and with it every Heka wallet: run `yarn seed --reset` for each ledger you use.
 - **The chat:** restarting the user's agent clears the chat sessions and the audit log.

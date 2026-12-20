@@ -35,7 +35,7 @@ In the manifest's `attestations` array (AI Catalog Attestation Object):
 
 - `type`: exactly this identifier.
 - `uri`: an `https` URL of the presentation; the demo publishes it at `/.well-known/attestations/registration.vp` on the publisher origin.
-- `digest`: MUST be present, `sha256:<lowercase hex>` of the exact bytes served at `uri`. The manifest's signature covers it, so the publisher endorses exactly this presentation.
+- `digest`: MUST be present, in AI Catalog's Digest Format (`sha256`, `sha384` or `sha512`, a colon and the lowercase hex digest) over the exact bytes served at `uri`; the demo publishes `sha256`. The manifest's signature covers it, so the publisher endorses exactly this presentation.
 - `size`: OPTIONAL; the number of bytes. A consumer refuses a larger response.
 - `description`: OPTIONAL, for people.
 

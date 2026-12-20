@@ -7,7 +7,7 @@ import { Agent, ConsoleLogger, Kms, LogLevel } from '@credo-ts/core'
 import { AskarModule } from '@credo-ts/askar'
 import { agentDependencies } from '@credo-ts/node'
 import { askarNodeJS } from '@openwallet-foundation/askar-nodejs'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { assertionKey, DidDocumentJson } from '../../core/did-document'
 import { PUBLISHER_PROFILE, REGISTRATION_VCT } from '../../core/profiles'
@@ -141,6 +141,17 @@ describe('resolveDid', () => {
 
   it('rejects a DID it cannot resolve', async () => {
     await expect(verifierDependencies(agent).resolveDid('did:indybesu:testnet:0x0000')).rejects.toThrow()
+  })
+
+  it('resolves past Credo’s DID cache, so a changed or deactivated DID counts at once', async () => {
+    const { did } = await createDidKey()
+    const resolve = vi.spyOn(agent.dids, 'resolve')
+    try {
+      await verifierDependencies(agent).resolveDid(did)
+      expect(resolve).toHaveBeenCalledWith(did, { useCache: false })
+    } finally {
+      resolve.mockRestore()
+    }
   })
 })
 

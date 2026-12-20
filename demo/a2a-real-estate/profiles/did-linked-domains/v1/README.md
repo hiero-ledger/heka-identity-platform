@@ -55,8 +55,8 @@ The same profile key MAY sign the Domain Linkage Credential and the manifest.
 A consumer verifies a manifest under this profile against the entry it came with, in this order, and refuses at the first failure. Comparisons are exact and case-sensitive unless a step says otherwise.
 
 1. Read the publisher domain from the entry's identifier. An identifier without one has no publisher to bind.
-2. Select the manifests whose `contributor` is a DID of a method the consumer resolves. Each is verified on its own; array order means nothing, and a manifest that fails does not make the entry fail if another one passes (ARD §4.5.1: third-party manifests never count against the publisher).
-3. Resolve the contributor DID now. Refuse when it does not resolve, when the resolution metadata says it is deactivated, or when the document's `id` is not the DID.
+2. Select the manifests whose `contributor` is a DID of a method this profile is used with. Each is verified on its own; array order means nothing, and a manifest that fails does not make the entry fail if another one passes (ARD §4.5.1: third-party manifests never count against the publisher).
+3. Resolve the contributor DID now, not from a cache. Refuse when it does not resolve (a DID of a method the consumer has no resolver for included), when the DID document metadata says it is deactivated, or when the document's `id` is not the DID.
 4. Find the publisher origin among the DID document's `LinkedDomains` origins (requirement 1). A subdomain, another scheme or a port does not match.
 5. Fetch `/.well-known/did-configuration.json` from the publisher origin and look for a valid Domain Linkage Credential of the DID (requirement 2): signature with a profile key, `nbf` and `exp` against the current time. A 404 or 410 means the domain does not confirm the DID; any other failure to fetch means the link cannot be confirmed, and the consumer refuses as well.
 6. Verify the signature object (requirement 3): `signer`, `profile`, the times (`issuedAt` not in the future, `expiresAt` not reached), the protected header, and the JWS with the key `kid` names.

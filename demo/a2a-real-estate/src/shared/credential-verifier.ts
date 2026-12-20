@@ -38,11 +38,17 @@ export function createVerifierAgent(label = 'user-agent-verifier', ledger: Ledge
   }) as unknown as VerifierAgent
 }
 
-/** Adapt a running agent into the dependencies the engine expects. Revocation is never cached. */
+/**
+ * Adapt a running agent into the dependencies the engine expects. Nothing is served from a cache:
+ * the publisher profile verifies against the DID document as it resolves now, and revocation is
+ * read now.
+ */
 export function verifierDependencies(agent: VerifierAgent): VerifierDependencies {
   return {
     async resolveDid(did: string) {
-      const result = await agent.dids.resolve(did)
+      // Credo caches resolutions for five minutes by default (did:hedera allows it, Indy Besu does
+      // not), which would hide a rotated key, a removed LinkedDomains service or a deactivation.
+      const result = await agent.dids.resolve(did, { useCache: false })
       if (!result.didDocument) {
         throw new Error(
           result.didResolutionMetadata?.message ?? result.didResolutionMetadata?.error ?? 'no DID document'
