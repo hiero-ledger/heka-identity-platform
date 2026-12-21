@@ -186,6 +186,12 @@ const translation = {
     "AddCredential": "Ajouter un certificat",
     "EmptyList": "Votre portefeuille est vide.",
     "LoadFailed": "Certains certificats n'ont pas pu être chargés.",
+    "LoadFailedCount_one": "{{count}} certificat n'a pas pu être chargé.",
+    "LoadFailedCount_other": "{{count}} certificats n'ont pas pu être chargés.",
+    "Unreadable": "Certificat illisible",
+    "UnreadableHelp_one": "Ce portefeuille ne peut plus le lire. Supprimez-le ou demandez-en un nouveau à l'émetteur.",
+    "UnreadableHelp_other": "Ce portefeuille ne peut plus les lire. Supprimez-les ou demandez-en de nouveaux aux émetteurs.",
+    "ReceivedOn": "reçu le {{date}}",
     "AddFirstCredential": "Ajoutez votre premier certificat",
     "UnknownIssuer": "Émetteur inconnu",
     "UnknownVerifier": "Vérificateur inconnu"

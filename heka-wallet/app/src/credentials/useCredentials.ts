@@ -4,7 +4,7 @@ import { AnonCredsCredentialMetadataKey } from '@credo-ts/anoncreds'
 import { DidCommCredentialExchangeRecord, DidCommCredentialState } from '@credo-ts/didcomm'
 import { usePrevious } from '@heka-wallet/shared'
 import { isEqual } from 'lodash'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useMdocRecords, useSdJwtVcRecords, useW3cCredentialRecords } from '../contexts'
 import { useHekaAgent } from '../utils/agent'
@@ -23,10 +23,13 @@ function compareCredentialRecordsByMostRecent(first: CredentialRecord, second: C
 
 interface CredentialsState {
   credentials: Credential[]
+  // Stored records that failed to map, e.g. one the current libraries can no longer decode; they don't set `error`
+  unreadableRecords: CredentialRecord[]
   isLoading: boolean
   error?: unknown
   // True when only a provider failed: the credentials that did load are current and usable
   isPartial: boolean
+  reload: () => void
 }
 
 export const useCredentials = (maxCount?: number): CredentialsState => {
@@ -62,12 +65,20 @@ export const useCredentials = (maxCount?: number): CredentialsState => {
   }, [credentialExchangeRecords, previousDidCommCredentialExchangeRecords])
 
   const [credentials, setCredentials] = useState<Credential[]>([])
+  const [unreadableRecords, setUnreadableRecords] = useState<CredentialRecord[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<unknown>()
 
+  // Each call, even one that can't load yet because the agent changed or shut down, makes earlier loads outdated:
+  // a load that overlapped an agent shutdown or finished after a newer one must not overwrite the state
+  const latestLoad = useRef(0)
+
   const loadCredentials = useCallback(async () => {
+    const load = ++latestLoad.current
     if (!agent?.isInitialized || isW3cCredentialsLoading || isSdJwtCredentialsLoading || isMdocCredentialsLoading)
       return
+
+    const isLatestLoad = () => load === latestLoad.current
 
     setIsLoading(true)
     setError(undefined)
@@ -103,13 +114,34 @@ export const useCredentials = (maxCount?: number): CredentialsState => {
         credentialRecords = credentialRecords.slice(0, maxCount)
       }
 
-      const credentialsData = await Promise.all(credentialRecords.map((record) => mapCredentialRecord(record, agent)))
+      const results = await Promise.allSettled(credentialRecords.map((record) => mapCredentialRecord(record, agent)))
+      if (!isLatestLoad()) return
+
+      const credentialsData: Credential[] = []
+      const unreadableRecordsData: CredentialRecord[] = []
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') {
+          credentialsData.push(result.value)
+          return
+        }
+
+        const record = credentialRecords[index]
+        agent.config.logger.error('Failed to load a credential', {
+          credentialRecordId: record.id,
+          recordType: record.type,
+          error: formatError(result.reason),
+        })
+        unreadableRecordsData.push(record)
+      })
+
       setCredentials(credentialsData)
+      setUnreadableRecords(unreadableRecordsData)
     } catch (e) {
+      if (!isLatestLoad()) return
       agent.config.logger.error('Failed to load credentials', { error: formatError(e) })
       setError(e)
     } finally {
-      setIsLoading(false)
+      if (isLatestLoad()) setIsLoading(false)
     }
   }, [
     agent,
@@ -131,5 +163,12 @@ export const useCredentials = (maxCount?: number): CredentialsState => {
 
   // A provider that failed to load contributes no records, so its error is reported with the partial list
   const providerError = w3cError ?? sdJwtError ?? mdocError
-  return { credentials, isLoading, error: error ?? providerError, isPartial: !error && !!providerError }
+  return {
+    credentials,
+    unreadableRecords,
+    isLoading,
+    error: error ?? providerError,
+    isPartial: !error && !!providerError,
+    reload: loadCredentials,
+  }
 }
