@@ -20,6 +20,7 @@ export interface DisplayMetadata {
   description?: string
   background_color?: string
   text_color?: string
+  logo?: { uri: string; alt_text?: string }
 }
 
 /**

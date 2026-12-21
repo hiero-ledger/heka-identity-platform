@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 
 import type {
   AgreementDraftEvent,
@@ -6,8 +6,17 @@ import type {
   AuthorizationEvent,
   NegotiationEvent,
 } from '../../../src/user-agent/chat/events'
-import { authorizationProgress, qrPath, timeOf, type Tone, usd } from '../format'
-import { Badge, Card, Facts } from './common'
+import {
+  authorizationProgress,
+  claimLabel,
+  countdown,
+  localDateOf,
+  qrPath,
+  sharedClaimsText,
+  type Tone,
+  usd,
+} from '../format'
+import { Badge, Card, Facts, Typing } from './common'
 
 const NEGOTIATION_STATE: Record<NegotiationEvent['state'], [string, Tone]> = {
   running: ['Negotiating', 'pending'],
@@ -24,11 +33,11 @@ export function NegotiationCard(props: { event: NegotiationEvent; onCancel: () =
   return (
     <Card
       title={`${event.continuation ? 'Price negotiation, continued' : 'Price negotiation'}: ${event.listing.title}`}
-      subtitle={`${event.seller} · ${event.listing.id} · asking ${usd(event.listing.askingPrice)} · over A2A`}
+      subtitle={`${event.seller} · ${event.listing.id} · asking ${usd(event.listing.askingPrice)}`}
       aside={<Badge tone={tone}>{label}</Badge>}
       className="negotiation"
     >
-      {event.continuation && !event.steps.length && event.state === 'running' && (
+      {event.continuation && !event.steps.length && event.state === 'running' && !event.typing && (
         <p className="muted">Waiting for the mortgage pre-approval…</p>
       )}
       <ol className="timeline">
@@ -42,6 +51,14 @@ export function NegotiationCard(props: { event: NegotiationEvent; onCancel: () =
             </span>
           </li>
         ))}
+        {event.state === 'running' && event.typing && (
+          <li className={`step step-${event.typing} step-typing`}>
+            <span className="step-who">{event.typing === 'buyer' ? 'Your agent' : 'Seller agent'}</span>
+            <span className="step-text">
+              <Typing label="writing" />
+            </span>
+          </li>
+        )}
       </ol>
       {event.state === 'running' && (
         <div className="actions">
@@ -62,6 +79,16 @@ function QrCode({ value }: { value: string }) {
       <path d={path} fill="#111" shapeRendering="crispEdges" />
     </svg>
   )
+}
+
+/** Minutes and seconds until `until`, ticking while the request waits. */
+function Countdown({ until }: { until: string }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <>in {countdown(until, now)}</>
 }
 
 const AWAITING: AuthorizationEvent['state'][] = ['requested', 'wallet-fetched']
@@ -86,16 +113,24 @@ export function AuthorizationCard(props: {
         {showQr && (
           <figure className={waiting ? 'qr-figure' : 'qr-figure qr-used'}>
             <QrCode value={event.request} />
-            <figcaption>Scan with Heka Wallet</figcaption>
+            <figcaption>Scan with your wallet</figcaption>
           </figure>
         )}
         <div className="authorization-details">
           {requested?.purpose && <p className="purpose">{requested.purpose}</p>}
           <Facts
             items={[
-              ['Credential', <span className="mono">{requested?.credentialType ?? 'not stated'}</span>],
-              ['Claims to disclose', requested?.claims.length ? requested.claims.join(', ') : 'not stated'],
-              ...(event.expiresAt ? [['Expires', timeOf(event.expiresAt)] as [string, string]] : []),
+              [
+                'Credential',
+                event.credentialName ?? <span className="mono">{requested?.credentialType ?? 'not stated'}</span>,
+              ],
+              [
+                'Claims to disclose',
+                requested?.claims.length ? requested.claims.map(claimLabel).join(', ') : 'not stated',
+              ],
+              ...(event.expiresAt && waiting
+                ? [['Expires', <Countdown until={event.expiresAt} />] as [string, ReactNode]]
+                : []),
             ]}
           />
           <ol className="progress">
@@ -109,14 +144,7 @@ export function AuthorizationCard(props: {
             <p className="simulated-label">Presented by the simulated holder (development), not by a wallet</p>
           )}
           {event.source === 'wallet' && <p className="muted">Presented from a wallet</p>}
-          {claims && (
-            <p className="disclosed">
-              Disclosed:{' '}
-              {Object.entries(claims)
-                .map(([name, value]) => `${name} ${String(value)}`)
-                .join(', ')}
-            </p>
-          )}
+          {claims && <p className="disclosed">Shared: {sharedClaimsText(claims, requested?.claims)}</p>}
           {event.result?.outcome === 'denied' && event.result.reason && (
             <p className="denied-reason">{event.result.reason}</p>
           )}
@@ -141,7 +169,7 @@ export function AgreementCard(props: { event: AgreementEvent; onPrepare: () => v
         items={[
           ['Seller', agreement.seller],
           ['Mortgage pre-approved by', agreement.lender ?? 'not disclosed'],
-          ['Agreed at', timeOf(agreement.agreedAt)],
+          ['Agreed on', localDateOf(agreement.agreedAt)],
         ]}
       />
       <div className="actions">
@@ -166,7 +194,7 @@ export function AgreementDraftCard({ event }: { event: AgreementDraftEvent }) {
           ['Price', usd(agreement.price)],
           ['Seller', agreement.seller],
           ['Mortgage pre-approved by', agreement.lender ?? 'not disclosed'],
-          ['Agreed at', new Date(agreement.agreedAt).toLocaleString('en-GB')],
+          ['Agreed on', localDateOf(agreement.agreedAt)],
         ]}
       />
     </Card>

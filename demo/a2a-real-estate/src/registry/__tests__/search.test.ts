@@ -40,8 +40,10 @@ describe('search', () => {
       'urn:air:maple-homes.example:house-sales:agent',
       'urn:air:city-lofts.example:house-sales:agent',
     ])
+    // Both have every term; "houses" among Maple Homes' tags puts it a little higher.
+    expect(results.map((result) => result.score)).toEqual([97, 96])
     expect(results[0]).toMatchObject({
-      score: 100,
+      score: 97,
       source: SOURCE,
       version: '1.0.0',
       updatedAt: '2026-12-20T12:00:00.000Z',
@@ -94,9 +96,17 @@ describe('search', () => {
 })
 
 describe('relevance', () => {
-  it('scores the share of meaningful query terms an entry covers, plurals included', () => {
-    expect(relevance(entry('a.example'), 'houses for sale')).toBe(100)
-    expect(relevance(entry('a.example'), 'house boat')).toBe(50)
+  it('scores the share of meaningful query terms an entry has, plurals included', () => {
+    expect(relevance(entry('a.example'), 'houses for sale')).toBe(97)
+    expect(relevance(entry('a.example'), 'house boat')).toBe(47)
     expect(relevance(entry('a.example'), 'find the')).toBe(0)
+  })
+
+  it('scores an entry with every term 90 to 100, by how prominently it has them', () => {
+    const named = entry('a.example', { displayName: 'House sales agent' })
+    const sampled = entry('b.example', { description: 'Sells lofts.', tags: [] })
+    expect(relevance(named, 'house for sale')).toBe(98)
+    expect(relevance(sampled, 'house for sale')).toBe(94)
+    expect(relevance(entry('c.example', { displayName: 'Agent', description: '', tags: [] }), 'sale')).toBe(91)
   })
 })

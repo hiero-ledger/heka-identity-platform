@@ -17,7 +17,7 @@
  * Usage: yarn seed [--check | --reset]
  */
 
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 
 import * as dotenv from 'dotenv'
@@ -84,6 +84,12 @@ async function ensureIssuerDids(
   console.log(`  ${BANK.name}: ${state.bankDid}`)
 }
 
+/** The credential's icon, embedded in the issuer metadata: a wallet needs no other host to show it. */
+function mortgageLogo() {
+  const png = readFileSync(resolve(__dirname, '..', 'assets', 'mortgage-pre-approval.png'))
+  return { uri: `data:image/png;base64,${png.toString('base64')}`, alt_text: 'A house with an approval check mark' }
+}
+
 async function ensureIssuers(registrar: IdentityServiceClient, bank: IdentityServiceClient, state: SeedState) {
   const registrarResult = await registrar.ensureIssuer(
     state.registrarDid as string,
@@ -110,6 +116,7 @@ async function ensureIssuers(registrar: IdentityServiceClient, bank: IdentitySer
             description: `Issued by ${BANK.name}`,
             background_color: '#1f3b73',
             text_color: '#ffffff',
+            logo: mortgageLogo(),
           },
         ],
       },
@@ -211,7 +218,9 @@ async function publishSite(publishers: PublisherAgent, state: SeedState, seller:
   // ARD §5.1: consumers read both names; the same document is published at both.
   writeSite(seller, `${origin}/.well-known/ai-catalog.json`, catalog)
   writeSite(seller, `${origin}/.well-known/ard.json`, catalog)
-  console.log(`  ${origin}  card ${entry.digest?.slice(0, 19)}…  ${seller.listings.length} listings`)
+  console.log(
+    `  ${origin}  card ${entry.digest?.slice(0, 19)}…  ${seller.listings.length} listing${seller.listings.length === 1 ? '' : 's'}`
+  )
 }
 
 async function suspendRegistrations(registrar: IdentityServiceClient, state: SeedState) {

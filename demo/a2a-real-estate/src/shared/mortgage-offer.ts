@@ -2,8 +2,8 @@
  * The buyer's mortgage pre-approval, offered by the bank. The seed prints the offer for Heka Wallet;
  * the simulated holder claims its own. Heka gives each issued credential its own status list entry.
  *
- * Every claim is selectively disclosable: the seller agent asks for whether the mortgage is
- * pre-approved, by whom and until when, and the amount stays with the buyer.
+ * Every claim is selectively disclosable: the seller agent asks by whom the mortgage is pre-approved
+ * and until when, and the amount stays with the buyer.
  */
 
 import { BANK, MORTGAGE_VCT } from './cast'

@@ -15,11 +15,7 @@ const digest = (disclosure: string) => createHash('sha256').update(disclosure, '
 
 /** What readPresentedCredential returns for a mortgage pre-approval, with a real compact token. */
 function presentedMortgage(): PresentedCredential {
-  const disclosures = [
-    b64(['salt-pre', 'pre_approved', true]),
-    b64(['salt-lender', 'lender', 'Harbor Bank']),
-    b64(['salt-valid', 'valid_until', '2027-06-21']),
-  ]
+  const disclosures = [b64(['salt-lender', 'lender', 'Harbor Bank']), b64(['salt-valid', 'valid_until', '2027-06-21'])]
   const status = { status_list: { idx: 3, uri: STATUS_LIST_URL } }
   const payload = {
     vct: MORTGAGE_VCT,
@@ -37,7 +33,7 @@ function presentedMortgage(): PresentedCredential {
     vct: MORTGAGE_VCT,
     issuer: BANK_DID,
     holder: HOLDER,
-    claims: { ...payload, pre_approved: true, lender: 'Harbor Bank', valid_until: '2027-06-21' },
+    claims: { ...payload, lender: 'Harbor Bank', valid_until: '2027-06-21' },
     status,
     vpToken: `${issuerJwt}~${disclosures.join('~')}~${kbJwt}`,
     verifiedAt: '2026-09-28T10:00:00.000Z',
@@ -56,7 +52,7 @@ describe('requestedFromDcql', () => {
     expect(requestedFromDcql(mortgageDcqlQuery(), 'Show a pre-approved mortgage')).toEqual({
       purpose: 'Show a pre-approved mortgage',
       credentialType: MORTGAGE_VCT,
-      claims: ['pre_approved', 'lender', 'valid_until'],
+      claims: ['lender', 'valid_until'],
     })
   })
 })
@@ -68,14 +64,14 @@ describe('authorizedResult', () => {
     expect(result).toMatchObject({
       sessionId: 'session-1',
       outcome: 'authorized',
-      claims: { pre_approved: true, lender: 'Harbor Bank', valid_until: '2027-06-21' },
+      claims: { lender: 'Harbor Bank', valid_until: '2027-06-21' },
       issuer: BANK_DID,
       holder: HOLDER,
       credentialType: MORTGAGE_VCT,
       status: LIVE,
       verifiedAt: '2026-09-28T10:00:00.000Z',
     })
-    expect(Object.keys(result.claims ?? {})).toEqual(['pre_approved', 'lender', 'valid_until'])
+    expect(Object.keys(result.claims ?? {})).toEqual(['lender', 'valid_until'])
     expect(result.vpToken?.startsWith('ey')).toBe(true)
   })
 })

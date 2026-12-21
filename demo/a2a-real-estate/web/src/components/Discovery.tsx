@@ -1,6 +1,14 @@
 import type { CriteriaEvent, SearchEvent, VerificationEvent } from '../../../src/user-agent/chat/events'
 import type { AgentConfig } from '../api'
-import { checkLabel, evidenceFacts, usd, verdictLabel, verificationReason, verificationTone } from '../format'
+import {
+  checkDetail,
+  checkLabel,
+  evidenceFacts,
+  usd,
+  verdictLabel,
+  verificationReason,
+  verificationTone,
+} from '../format'
 import { Badge, Card, Facts } from './common'
 
 export function CriteriaCard({ event }: { event: CriteriaEvent }) {
@@ -47,10 +55,6 @@ export function SearchCard({ event }: { event: SearchEvent }) {
       ) : (
         <p className="muted">No results.</p>
       )}
-      <p className="note">
-        Relevance only. ARD: a score MUST NOT be interpreted as a trust, compliance, or safety judgment. Your agent
-        verifies each entry itself.
-      </p>
     </Card>
   )
 }
@@ -81,7 +85,7 @@ export function VerificationCard({ event, config }: { event: VerificationEvent; 
                     {check.passed ? '✓' : '✗'}
                   </span>
                   <span className="check-name">{checkLabel(check.check)}</span>
-                  <span className="check-detail">{check.detail}</span>
+                  <span className="check-detail">{checkDetail(check, evidence, config?.registrar)}</span>
                 </li>
               ))}
             </ul>

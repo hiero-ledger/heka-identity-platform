@@ -29,9 +29,10 @@ import { LISTINGS_EXTENSION } from '../../core/profiles'
 import { AiCatalogEntry, Verdict, VerificationEvidence, VerificationResult } from '../../core/types'
 import { urnPublisherDomain, verifyEntry, VerifierOptions } from '../../core/verify'
 import { SearchResult } from '../../registry/search'
-import { BANK } from '../../shared/cast'
+import { BANK, MORTGAGE_VCT } from '../../shared/cast'
 import { ListingsExtension, parseListingsDocument } from '../../shared/listings'
 import { BuyerTerms } from '../../shared/negotiation'
+import { pause } from '../../shared/pace'
 import { Criteria, matchListing, MISSING_CRITERIA, readCriteria, validCriteria } from '../criteria'
 import { Narration, Narrator } from '../narrator'
 import { AuthorizationUpdate, NegotiateOptions, NegotiationOutcome, NegotiationRun } from '../negotiator'
@@ -72,6 +73,13 @@ export interface ChatDependencies {
   /** Present from the simulated holder; set only when SIMULATED_HOLDER=true. */
   presentSimulated?(request: string): Promise<void>
   audit: AuditLog
+  /**
+   * For recordings: each message shows the agent typing for this long before its text, and the
+   * search and each verification stay pending at least this long. 0 by default.
+   */
+  paceMs?: number
+  /** How the pace waits; tests count the waits instead of sleeping. */
+  pause?(ms: number): Promise<void>
   now?(): Date
   newId?(): string
 }
@@ -143,11 +151,39 @@ export function buyerTerms(criteria: Criteria): BuyerTerms {
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
 
+/**
+ * The name of a requested credential, when it is the buyer's mortgage pre-approval: the buyer's agent
+ * knows the credential its user holds, so the card can name it. Nothing for a type it does not know.
+ */
+function buyersCredential(type: string | undefined): Pick<AuthorizationEvent, 'credentialName'> {
+  return type === MORTGAGE_VCT ? { credentialName: BANK.credentialName } : {}
+}
+
+/**
+ * Whose answer a running negotiation waits for, so the timeline can show that side typing: the
+ * seller agent after each move of the buyer's agent and while it is still working, the buyer's agent
+ * after a counter. Nobody while the QR card waits for the user or after a refused presentation, and
+ * nobody once the exchange ended.
+ */
+function nextSpeaker(negotiation: Negotiation): NegotiationEvent['typing'] {
+  if (negotiation.event.state !== 'running') return undefined
+  const authorization = negotiation.authorization?.state
+  if (authorization && authorization !== 'verified' && authorization !== 'authorized') return undefined
+  const last = negotiation.steps[negotiation.steps.length - 1]
+  if (!last) return 'buyer'
+  if (last.from === 'buyer') return last.move === 'walk-away' ? undefined : 'seller'
+  if (last.move === 'counter') return 'buyer'
+  // `auth-required` past the QR card: the wallet has answered, and the seller agent goes on.
+  return last.taskState === 'working' || last.taskState === 'auth-required' ? 'seller' : undefined
+}
+
 export class ChatSession {
   private folded: ChatEvent[] = []
   private readonly listeners = new Set<(event: ChatEvent) => void>()
   private readonly now: () => Date
   private readonly newId: () => string
+  private readonly paceMs: number
+  private readonly pause: (ms: number) => Promise<void>
 
   /** A message is being worked on (criteria, search, verification, listings). */
   private working = false
@@ -169,6 +205,8 @@ export class ChatSession {
   public constructor(private readonly deps: ChatDependencies) {
     this.now = deps.now ?? (() => new Date())
     this.newId = deps.newId ?? randomUUID
+    this.paceMs = deps.paceMs ?? 0
+    this.pause = deps.pause ?? pause
   }
 
   /** Every event so far, folded: an event replaced in place appears once, where it first appeared. */
@@ -367,6 +405,7 @@ export class ChatSession {
 
   private async discover(criteria: Criteria): Promise<void> {
     const searching = await this.say({ kind: 'searching' }, true)
+    const started = this.now().getTime()
     let results: SearchResult[]
     try {
       results = await this.deps.search(SELLER_AGENT_QUERY)
@@ -375,6 +414,7 @@ export class ChatSession {
       this.emitError(`The registry at ${this.deps.registry} could not be searched: ${(error as Error).message}`)
       return
     }
+    await this.paced(started)
     this.settle(searching)
     this.emit({
       id: 'search',
@@ -453,6 +493,7 @@ export class ChatSession {
     const publisher = urnPublisherDomain(result.identifier)
     let name = result.displayName ?? publisher ?? result.identifier
     this.emit({ id, at: '', kind: 'verification', identifier: result.identifier, seller: name, state: 'pending' })
+    const started = this.now().getTime()
 
     let verdict: Verdict | 'UNAVAILABLE'
     let evidence: VerificationEvidence
@@ -504,6 +545,7 @@ export class ChatSession {
     }
 
     const record = this.deps.audit.record('verification', name, verdict, evidence)
+    await this.paced(started)
     this.emit({
       id,
       at: '',
@@ -716,6 +758,7 @@ export class ChatSession {
       state: update.state,
       expiresAt: update.expiresAt,
       requested: update.requested,
+      ...buyersCredential(update.requested?.credentialType),
       result: update.result,
       source: previous?.source,
     }
@@ -728,6 +771,9 @@ export class ChatSession {
         state: 'running',
         continuation: true,
       }
+      this.emitNegotiation(negotiation)
+    } else if (update.state !== previous.state) {
+      // Who the timeline waits for follows the request: the seller agent once the wallet has answered.
       this.emitNegotiation(negotiation)
     }
 
@@ -764,7 +810,11 @@ export class ChatSession {
   }
 
   private emitNegotiation(negotiation: Negotiation): void {
-    negotiation.event = { ...negotiation.event, steps: negotiation.steps.slice(negotiation.segmentStart) }
+    negotiation.event = {
+      ...negotiation.event,
+      steps: negotiation.steps.slice(negotiation.segmentStart),
+      typing: nextSpeaker(negotiation),
+    }
     this.emit(negotiation.event)
   }
 
@@ -870,14 +920,28 @@ export class ChatSession {
   }
 
   private async say(narration: Narration, pending = false): Promise<AgentMessageEvent> {
-    const text = await this.deps.narrator.say(narration)
-    const event: AgentMessageEvent = { id: `agent-${this.newId()}`, at: '', kind: 'agent-message', text }
+    const id = `agent-${this.newId()}`
+    let text: string
+    if (this.paceMs) {
+      // The message is written, not printed: the typing indicator first, its text in its place.
+      this.emit({ id, at: '', kind: 'agent-message', text: '', typing: true })
+      ;[text] = await Promise.all([this.deps.narrator.say(narration), this.pause(this.paceMs)])
+    } else {
+      text = await this.deps.narrator.say(narration)
+    }
+    const event: AgentMessageEvent = { id, at: '', kind: 'agent-message', text }
     if (pending) {
       event.pending = true
       this.pending = event
     }
     this.emit(event)
     return event
+  }
+
+  /** With a chat pace, the rest of it since `started`: work that took longer is not held further. */
+  private async paced(started: number): Promise<void> {
+    const rest = this.paceMs - (this.now().getTime() - started)
+    if (rest > 0) await this.pause(rest)
   }
 
   /** The announced work is done: the message stays, without the working indicator. */

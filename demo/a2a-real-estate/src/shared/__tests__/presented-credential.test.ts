@@ -20,7 +20,7 @@ const BANK_DID = 'did:hedera:testnet:bank_0.0.1'
 const STATUS_LIST_URL = 'http://localhost:3000/token-status-lists/list-1'
 const STATUS = { status_list: { idx: 3, uri: STATUS_LIST_URL } }
 const NOW = new Date('2026-12-20T12:00:00Z')
-const DISCLOSED = { pre_approved: true, lender: 'Harbor Bank', valid_until: '2027-06-21' }
+const DISCLOSED = { lender: 'Harbor Bank', valid_until: '2027-06-21' }
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const digest = (disclosure: string) => createHash('sha256').update(disclosure, 'ascii').digest('base64url')
@@ -49,7 +49,7 @@ const session = (
 ): VerificationSessionRecord => ({
   id: 'session-1',
   state: 'ResponseVerified',
-  sharedAttributes: { pre_approved: 'ignored' },
+  sharedAttributes: { lender: 'ignored' },
   authorizationResponsePayload: { vp_token: vpToken },
   ...over,
 })
@@ -59,7 +59,6 @@ const policy = (over: Partial<PresentationPolicy> = {}): PresentationPolicy => (
   requiredVct: MORTGAGE_VCT,
   statusListOrigin: 'http://localhost:3000',
   credentialLabel: 'Mortgage Pre-Approval',
-  requiredClaims: { pre_approved: true },
   validUntilClaim: 'valid_until',
   now: NOW,
   ...over,
@@ -76,18 +75,14 @@ const thrown = (call: () => unknown) => {
 }
 
 describe('mortgageDcqlQuery', () => {
-  it('asks for the bank’s credential, pre-approved, with the lender and validity, and not the amount', () => {
+  it('asks for the bank’s credential with the lender and validity, and not the amount', () => {
     const [credential] = mortgageDcqlQuery().credentials
     expect(credential).toMatchObject({
       id: MORTGAGE_QUERY_ID,
       format: 'dc+sd-jwt',
       meta: { vct_values: [MORTGAGE_VCT] },
     })
-    expect(credential.claims).toEqual([
-      { path: ['pre_approved'], values: [true] },
-      { path: ['lender'] },
-      { path: ['valid_until'] },
-    ])
+    expect(credential.claims).toEqual([{ path: ['lender'] }, { path: ['valid_until'] }])
   })
 })
 
@@ -101,7 +96,7 @@ describe('readPresentedCredential', () => {
       holder: 'did:key:z6MkHolder#key-1',
       status: STATUS,
     })
-    expect(presented.claims.pre_approved).toBe(true)
+    expect(presented.claims.lender).toBe('Harbor Bank')
   })
 
   it('accepts the Presentation Exchange forms too: a string, or an array of one', () => {
@@ -156,15 +151,10 @@ describe('assertPresentedCredentialValid', () => {
     expect(error.message).toMatch(/did:hedera:testnet:other_0\.0\.9/)
   })
 
-  it('refuses a pre-approval that is not granted, or not disclosed, comparing values exactly', () => {
-    for (const pre_approved of [false, 'true', undefined]) {
-      const disclosed = { ...DISCLOSED, pre_approved }
-      if (pre_approved === undefined) delete (disclosed as Record<string, unknown>).pre_approved
-      const presented = readPresentedCredential(session({}, token({}, disclosed)))
-      const error = thrown(() => assertPresentedCredentialValid(presented, policy()))
-      expect(error.reason).toBe('wrong-claim')
-      expect(error.message).toMatch(/"pre_approved"/)
-    }
+  it('takes the type for the pre-approval: no disclosed claim has to say so', () => {
+    const presented = readPresentedCredential(session())
+    expect(presented.claims).not.toHaveProperty('pre_approved')
+    expect(assertPresentedCredentialValid(presented, policy())).toMatchObject({ revoked: false })
   })
 
   it('accepts a pre-approval on its last valid day and refuses one past it', () => {
@@ -276,7 +266,7 @@ describe('against a real presentation', () => {
     policy({ trustedIssuers: [presented.issuer], statusListOrigin: 'http://localhost:3100', ...over })
 
   it('accepts the captured pre-approval from the lender that issued it', () => {
-    expect(presented.claims).toMatchObject({ pre_approved: true, lender: 'Harbor Bank' })
+    expect(presented.claims).toMatchObject({ lender: 'Harbor Bank' })
     expect(assertPresentedCredentialValid(presented, capturedPolicy())).toMatchObject({ revoked: false })
   })
 

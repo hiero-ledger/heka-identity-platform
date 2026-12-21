@@ -42,7 +42,7 @@ In the `metadata` of the task's status messages, from the agent that asked for t
       "requested": {
         "purpose": "Show a pre-approved mortgage before the price negotiation",
         "credentialType": "urn:heka:real-estate:mortgage-pre-approval:v1",
-        "claims": ["pre_approved", "lender", "valid_until"]
+        "claims": ["lender", "valid_until"]
       }
     }
   }

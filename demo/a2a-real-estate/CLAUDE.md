@@ -22,8 +22,9 @@ rather than working around it.
 2. **No verdict may depend on registry-held data.** Only what the publisher signed counts, and
    every signed reference (agent card, attestation, DID Configuration) is fetched and checked
    against its digest or signature, so an entry from a registry verifies like the publisher's own.
-3. **Relevance is never trust.** Keep the ARD wording ("MUST NOT be interpreted as a trust,
-   compliance, or safety judgment") next to any score.
+3. **Relevance is never trust.** A registry's score only ranks results (ARD: it "MUST NOT be
+   interpreted as a trust, compliance, or safety judgment"): the agent verifies every entry
+   whatever its score, and no verdict reads it.
 4. **Revocation is checked on the credential that was presented.** For SD-JWT VCs Heka's verifier
    checks the token status list; it does not constrain the issuer or the type, so the relying party
    checks those and requires a status pointer at the issuer's service. A new protocol path that

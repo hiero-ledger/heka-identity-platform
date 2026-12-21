@@ -19,6 +19,7 @@ import * as dotenv from 'dotenv'
 import { agentUrl, Seller, SELLERS } from '../shared/cast'
 import { identityServiceFor } from '../shared/identity-service'
 import { listenOrExit } from '../shared/listen'
+import { milliseconds } from '../shared/pace'
 import { sellerAgentCard } from '../shared/seller-card'
 import { SellerAgentExecutor } from './executor'
 
@@ -26,10 +27,13 @@ dotenv.config()
 
 /** Long enough for a human to pick up a phone, scan and consent. */
 const AUTHORIZATION_TIMEOUT_MS = Number(process.env.AGENT_AUTH_TIMEOUT_MS ?? 180_000)
+/** For recordings: each seller agent waits this long before it answers, so the exchange can be followed. */
+const PACE_MS = milliseconds('NEGOTIATION_PACE_MS')
 
 async function startSellerAgent(seller: Seller): Promise<void> {
   const executor = new SellerAgentExecutor(seller, identityServiceFor(seller.party), {
     authorizationTimeoutMs: AUTHORIZATION_TIMEOUT_MS,
+    paceMs: PACE_MS,
   })
   await executor.initialize()
 
@@ -56,6 +60,7 @@ async function main() {
   // One after another: a first start prepares the seller's Heka wallet, which writes DIDs to the
   // ledger, and the Identity Service's Indy Besu writes through one endorser do not run concurrently.
   for (const seller of SELLERS) await startSellerAgent(seller)
+  if (PACE_MS) console.log(`[seller-agent] negotiation paced: ${PACE_MS} ms before each answer`)
 }
 
 main().catch((error) => {

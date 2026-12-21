@@ -4,7 +4,8 @@
 
 import qrcode from 'qrcode-generator'
 
-import type { VerificationEvidence } from '../../src/core/types'
+import { LISTINGS_EXTENSION } from '../../src/core/profiles'
+import type { EvidenceCheck, VerificationEvidence } from '../../src/core/types'
 import type { AuthorizationEvent, VerificationEvent } from '../../src/user-agent/chat/events'
 
 export const usd = (amount: number) => `${amount.toLocaleString('en-US')} USD`
@@ -30,7 +31,7 @@ export function verificationTone(event: VerificationEvent): Tone {
 
 /** One line under the verdict: who registered the seller, or why it was refused. */
 export function verificationReason(event: VerificationEvent, registrar?: { name: string; did?: string }): string {
-  if (event.state === 'pending') return 'Reading the publisher’s entry and verifying its attestation…'
+  if (event.state === 'pending') return 'Reading the publisher’s entry and verifying it…'
   const evidence = event.evidence
   if (event.verdict === 'VERIFIED') {
     const by = registrar && evidence?.issuer === registrar.did ? registrar.name : (evidence?.issuer ?? 'the registrar')
@@ -45,6 +46,26 @@ export function verificationReason(event: VerificationEvent, registrar?: { name:
 /** "linked-domain" → "Linked domain". */
 export function checkLabel(check: string): string {
   return verdictLabel(check.replace(/-/g, '_')).replace(/\bDid\b/, 'DID')
+}
+
+/**
+ * A passed check's detail with names a viewer knows: the engine reports the registrar by its DID
+ * and an extension by its identifier, the page knows the registrar's name and what the listings
+ * extension is.
+ */
+export function checkDetail(
+  check: EvidenceCheck,
+  evidence: VerificationEvidence,
+  registrar?: { name: string; did?: string }
+): string {
+  if (!check.passed) return check.detail
+  if (check.check === 'trusted-issuer' && registrar?.did && evidence.issuer === registrar.did) {
+    return `${registrar.name} (${registrar.did}) is a trusted registrar`
+  }
+  if (check.check === 'extension-digests' && evidence.extensions?.[LISTINGS_EXTENSION] === 'verified') {
+    return 'the listings URL is signed'
+  }
+  return check.detail
 }
 
 /** The evidence drawer's facts, in the order a reviewer reads them; absent facts are left out. */
@@ -122,9 +143,49 @@ export function qrPath(text: string, quietZone = 4): { size: number; path: strin
   return { size: count + 2 * quietZone, path: parts.join('') }
 }
 
-/** A local time for the cards, "12:03:00". */
-export function timeOf(iso: string | undefined): string {
-  if (!iso) return ''
+/** A claim's name for people: "valid_until" → "valid until". */
+export function claimLabel(name: string): string {
+  return name.replace(/_/g, ' ')
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+
+/** A calendar date, "21 Jun 2027"; the date is the claim's own, not shifted to a time zone. */
+export function dateOf(date: string): string {
+  const parsed = new Date(`${date}T00:00:00Z`)
+  if (!DATE_ONLY.test(date) || Number.isNaN(parsed.getTime())) return date
+  return parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
+/** A disclosed value for people: true → "yes", a date → "21 Jun 2027". */
+export function claimValue(value: unknown): string {
+  if (value === true) return 'yes'
+  if (value === false) return 'no'
+  if (typeof value === 'string' && DATE_ONLY.test(value)) return dateOf(value)
+  return String(value)
+}
+
+/**
+ * "pre-approved yes · lender Harbor Bank · valid until 21 Jun 2027", in the order of `order` (the
+ * request's claims), so the card reads like what was asked; other claims follow as they came.
+ */
+export function sharedClaimsText(claims: Record<string, unknown>, order: string[] = []): string {
+  const rank = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length)
+  return Object.entries(claims)
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([name, value]) => `${claimLabel(name)} ${claimValue(value)}`)
+    .join(' · ')
+}
+
+/** Time left until `iso`, "2:58" (minutes and seconds), never below "0:00". */
+export function countdown(iso: string, now: number): string {
+  const left = Math.max(0, Math.ceil((new Date(iso).getTime() - now) / 1000))
+  return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+}
+
+/** The local date of a moment, for the cards: "21 Dec 2026". */
+export function localDateOf(iso: string): string {
   const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleTimeString('en-GB', { hour12: false })
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }

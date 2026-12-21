@@ -4,7 +4,7 @@ import { AuditLog } from '../../core/audit'
 import { LISTINGS_EXTENSION } from '../../core/profiles'
 import { Verdict } from '../../core/types'
 import { SearchResult } from '../../registry/search'
-import { cardUrl, entryIdentifier, listingsUrl, sellerByKey, sellerOrigin } from '../../shared/cast'
+import { cardUrl, entryIdentifier, listingsUrl, MORTGAGE_VCT, sellerByKey, sellerOrigin } from '../../shared/cast'
 import { Agreement, DEMO_BUYER_TERMS } from '../../shared/negotiation'
 import { fetchAuthoritativeEntry } from '../../shared/publisher-catalog'
 import { ChatEvent } from '../chat/events'
@@ -20,7 +20,7 @@ const DEMO_TASK =
 const REQUEST = 'openid4vp://?client_id=did%3Akey%3Az6MkVerifier&request_uri=http%3A%2F%2Flocalhost%3A3100%2Fr%2F1'
 const REQUESTED = {
   purpose: 'Show a pre-approved mortgage',
-  credentialType: 'urn:heka:mortgage',
+  credentialType: MORTGAGE_VCT,
   claims: ['pre_approved', 'lender'],
 }
 
@@ -169,17 +169,18 @@ describe('ChatSession', () => {
       readBy: 'rules',
     })
     expect(one('search')).toMatchObject({ query: SELLER_AGENT_QUERY, registry: REGISTRY })
-    expect(one('search').results.map((result) => result.publisher)).toEqual([
-      'maple-homes.example',
-      'riverside-realty.example',
-      'city-lofts.example',
-      'sunset-estates.example',
+    // In the registry's order, by relevance: the suspended seller's entry ranks second, and is refused.
+    expect(one('search').results.map((result) => [result.publisher, result.score])).toEqual([
+      ['maple-homes.example', 98],
+      ['sunset-estates.example', 96],
+      ['riverside-realty.example', 95],
+      ['city-lofts.example', 94],
     ])
     expect(all('verification').map((event) => [event.state, event.verdict])).toEqual([
       ['done', Verdict.Verified],
-      ['done', Verdict.Verified],
-      ['done', Verdict.Verified],
       ['done', Verdict.Revoked],
+      ['done', Verdict.Verified],
+      ['done', Verdict.Verified],
     ])
     expect(all('agent-message').every((event) => !event.pending)).toBe(true)
 
@@ -228,6 +229,8 @@ describe('ChatSession', () => {
     expect(order.indexOf(one('authorization').id)).toBeLessThan(order.indexOf(continued.id))
     expect(order.indexOf(continued.id)).toBeLessThan(order.indexOf(one('agreement').id))
     expect(one('authorization')).toMatchObject({ state: 'authorized', source: 'simulated' })
+    // The buyer's agent names its user's credential.
+    expect(one('authorization')).toMatchObject({ credentialName: 'Mortgage Pre-Approval' })
     expect(one('agreement')).toMatchObject({ negotiationId, actionable: true, agreement: { price: 168_000 } })
     expect(said()).toContain(
       'Agreed: the Two-storey family house from Maple Homes Ltd at 168,000 USD. Shall I prepare the agreement, or negotiate another house?'
@@ -246,9 +249,9 @@ describe('ChatSession', () => {
         .reverse()
     ).toEqual([
       'verification: VERIFIED',
-      'verification: VERIFIED',
-      'verification: VERIFIED',
       'verification: REVOKED',
+      'verification: VERIFIED',
+      'verification: VERIFIED',
       // Maple Homes again, as the user picks its house.
       'verification: VERIFIED',
       'authorization: authorization requested',
@@ -321,7 +324,9 @@ describe('ChatSession', () => {
       const sunset = all('verification').find((event) => event.identifier === SUNSET)
       expect(sunset).toMatchObject({ verdict: Verdict.Revoked, state: 'done' })
       expect(sunset?.evidence?.failureDetail).toBe('the registrar has suspended this registration')
-      expect(sunset?.auditId).toBe(audit.list({ type: 'verification' })[0].id)
+      expect(audit.list({ type: 'verification' }).find((event) => event.id === sunset?.auditId)).toMatchObject({
+        outcome: Verdict.Revoked,
+      })
 
       const listings = one('listings')
       const shown = JSON.stringify(listings)
@@ -573,6 +578,82 @@ describe('ChatSession', () => {
     await session.message('Try again, please.')
     expect(search).toHaveBeenCalledTimes(2)
     expect(one('listings')?.pickable).toBe(true)
+  })
+
+  it('paces the chat for recordings: the agent types before each message, and the cards stay pending', async () => {
+    const pauses: number[] = []
+    const streamed: ChatEvent[] = []
+    const { session, all } = await chat({
+      paceMs: 900,
+      pause: async (ms) => {
+        pauses.push(ms)
+      },
+    })
+    session.subscribe((event) => streamed.push(event))
+
+    await session.message(DEMO_TASK)
+    const messages = all('agent-message')
+    expect(messages).toHaveLength(4)
+    for (const message of messages) {
+      // First the typing indicator without text, then the text in its place.
+      const views = streamed.filter((event) => event.id === message.id)
+      expect(views[0]).toMatchObject({ typing: true, text: '' })
+      expect(views.slice(1).every((view) => view.kind === 'agent-message' && !view.typing && view.text)).toBe(true)
+    }
+    expect(messages.every((message) => !message.typing && message.text)).toBe(true)
+    // Four messages typed, the search and four verifications held pending (the clock stands still here).
+    expect(pauses).toEqual(Array(9).fill(900))
+  })
+
+  it('holds a card pending only for what is left of the pace', async () => {
+    const pauses: number[] = []
+    let clock = NOW.getTime()
+    const { session } = await chat({
+      paceMs: 900,
+      pause: async (ms) => {
+        pauses.push(ms)
+      },
+      // Every look at the clock is 400 ms later: the search and each verification took that long.
+      now: () => new Date((clock += 400)),
+    })
+
+    await session.message(DEMO_TASK)
+    // The four messages are typed for the whole pace; the search and the verifications wait the rest.
+    expect([...pauses].sort((a, b) => a - b)).toEqual([...Array(5).fill(500), ...Array(4).fill(900)])
+  })
+
+  it('shows whose answer the negotiation waits for', async () => {
+    const { session, negotiations, all, last } = await chat()
+    await session.message(DEMO_TASK)
+    const picked = session.pick(MAPLE, 'mh-101')
+    const run = await negotiations.started(1)
+    const { onStep, onAuthorization } = run.options
+    const typing = async (expected: string | undefined) =>
+      vi.waitFor(() => expect(last('negotiation').typing).toBe(expected))
+
+    // The buyer's agent opens.
+    await typing('buyer')
+    onStep({ from: 'buyer', text: 'We would like to buy and offer 140,000 USD.', move: 'open', amount: 140_000 })
+    await typing('seller')
+    onStep({ from: 'seller', text: 'Present a Mortgage Pre-Approval.', taskState: 'auth-required' })
+    const base = { request: REQUEST, clientId: 'did:key:z6MkVerifier', requested: REQUESTED }
+    // Nobody while the QR card waits for the user.
+    onAuthorization({ ...base, state: 'requested' })
+    await vi.waitFor(() => expect(all('negotiation')).toHaveLength(2))
+    await typing(undefined)
+    expect(all('negotiation')[0]).toMatchObject({ state: 'continued', typing: undefined })
+    onAuthorization({ ...base, state: 'wallet-fetched' })
+    await typing(undefined)
+    // The wallet answered: the seller agent goes on.
+    onAuthorization({ ...base, state: 'verified' })
+    await typing('seller')
+    onStep({ from: 'seller', text: 'Our final price is 168,000 USD.', move: 'counter', amount: 168_000, final: true })
+    await typing('buyer')
+    onStep({ from: 'buyer', text: 'We accept 168,000 USD.', move: 'accept', amount: 168_000 })
+    await typing('seller')
+    run.settle({ kind: 'agreed', agreement: agreement('mh-101', 168_000) })
+    await picked
+    expect(last('negotiation')).toMatchObject({ state: 'agreed', typing: undefined })
   })
 
   it('is busy while it works, and offers the simulated holder only when it is on', async () => {

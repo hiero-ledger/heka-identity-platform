@@ -32,6 +32,17 @@ export function Badge(props: { tone: Tone; children: ReactNode }) {
   )
 }
 
+/** Three pulsing dots: an agent writing its next message, or working on what it announced. */
+export function Typing(props: { label: string }) {
+  return (
+    <span className="typing" aria-label={props.label}>
+      <span />
+      <span />
+      <span />
+    </span>
+  )
+}
+
 /** Label and value pairs; values may be long identifiers, which wrap. */
 export function Facts(props: { items: Array<[string, ReactNode]> }) {
   return (

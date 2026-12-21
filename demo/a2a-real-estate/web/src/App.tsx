@@ -7,10 +7,6 @@ import { ListingsCard } from './components/ListingsCard'
 import { AgentMessage, ErrorMessage, UserMessage } from './components/Messages'
 import { AgreementCard, AgreementDraftCard, AuthorizationCard, NegotiationCard } from './components/Negotiation'
 
-const EXAMPLE_TASK =
-  'Find a house currently for sale with 2 floors, at least 75 square meters each. ' +
-  'Negotiate the price: target budget 150K$, max acceptable price 175K$.'
-
 /** How close to the bottom counts as following the chat. */
 const FOLLOW_PX = 160
 
@@ -121,12 +117,7 @@ export function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <div>
-          <h1>Your agent</h1>
-          <p className="trust-anchor" title={config?.registrar.did}>
-            Trusts registrations from <strong>{config?.registrar.name ?? '…'}</strong>
-          </p>
-        </div>
+        <h1>Buyer’s agent</h1>
         <div className="header-side">
           {config?.simulatedHolder && <span className="chip chip-dev">Simulated holder on (development)</span>}
           {sessionId && !connected && <span className="chip">Reconnecting…</span>}
@@ -147,14 +138,11 @@ export function App() {
         <div className="chat-column">
           {events.length === 0 ? (
             <div className="empty">
-              <h2>What should your agent do?</h2>
+              <h2>What house are you looking for?</h2>
               <p className="muted">
-                It searches a discovery registry for real estate seller agents, verifies each one, and negotiates the
-                price of the house you pick.
+                I search a discovery registry for real estate seller agents, verify each one, and negotiate the price of
+                the house you pick.
               </p>
-              <button type="button" className="example" onClick={() => setDraft(EXAMPLE_TASK)}>
-                {EXAMPLE_TASK}
-              </button>
             </div>
           ) : (
             events.map((event) => (
@@ -173,7 +161,7 @@ export function App() {
             <textarea
               value={draft}
               rows={2}
-              placeholder="Describe the house you are looking for and your budget"
+              aria-label="Your message"
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={onKeyDown}
             />

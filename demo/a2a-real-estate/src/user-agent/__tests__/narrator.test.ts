@@ -24,7 +24,7 @@ describe('templates', () => {
     expect(template({ kind: 'ask-criteria', missing: ['how many floors'] })).toBe('To start, tell me how many floors.')
     expect(template({ kind: 'verifying', results: 4, registrar: 'Real Estate Registry' })).toBe(
       'The registry returned 4 seller agents. Its scores are relevance, not trust, so I am verifying each ' +
-        "entry's attestation myself, against the registrar I trust: Real Estate Registry."
+        'entry myself, against the registrar I trust: Real Estate Registry.'
     )
     expect(template({ kind: 'pick', houses: 1, sellers: 1 })).toBe(
       '1 house from 1 verified seller matches your criteria. Pick one, and I will negotiate its price.'

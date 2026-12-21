@@ -24,7 +24,7 @@ export interface PresentedCredential {
   vct: string
   issuer: string
   holder?: string
-  /** Disclosed and non-selectively-disclosable claims together (pre_approved, lender, status, …). */
+  /** Disclosed and non-selectively-disclosable claims together (lender, valid_until, status, …). */
   claims: Record<string, unknown>
   status?: TokenStatusClaim
   /** The compact SD-JWT presentation as verified by Heka: the holder's own signature over the claims. */
@@ -39,11 +39,6 @@ export interface PresentationPolicy {
   statusListOrigin: string
   /** Human label used in refusal messages, e.g. "Mortgage Pre-Approval". */
   credentialLabel: string
-  /**
-   * Claims that must be disclosed with exactly this value, e.g. `{ pre_approved: true }`. The type
-   * says what kind of credential it is; only the disclosed claim says what it grants.
-   */
-  requiredClaims: Record<string, unknown>
   /** A disclosed date claim (YYYY-MM-DD) that must not be before `now`, e.g. `valid_until`. */
   validUntilClaim?: string
   now: Date
@@ -92,8 +87,11 @@ const malformed = (detail: string) =>
 /** The id of the one credential query the seller agents send; a DCQL response is keyed by it. */
 export const MORTGAGE_QUERY_ID = 'mortgage_pre_approval'
 
-/** The claims a seller agent asks the buyer to disclose; the loan amount is not one of them. */
-export const MORTGAGE_DISCLOSED_CLAIMS = ['pre_approved', 'lender', 'valid_until'] as const
+/**
+ * The claims a seller agent asks the buyer to disclose: who pre-approved the mortgage and until
+ * when. The type already says it is a pre-approval, and the loan amount stays with the buyer.
+ */
+export const MORTGAGE_DISCLOSED_CLAIMS = ['lender', 'valid_until'] as const
 
 /** The DCQL query for the buyer's mortgage pre-approval (OID4VP 1.0). */
 export function mortgageDcqlQuery() {
@@ -103,9 +101,9 @@ export function mortgageDcqlQuery() {
         id: MORTGAGE_QUERY_ID,
         format: 'dc+sd-jwt' as const,
         meta: { vct_values: [MORTGAGE_VCT] },
-        claims: [{ path: ['pre_approved'], values: [true] }, { path: ['lender'] }, { path: ['valid_until'] }] as [
-          { path: string[]; values?: unknown[] },
-          ...Array<{ path: string[]; values?: unknown[] }>,
+        claims: MORTGAGE_DISCLOSED_CLAIMS.map((claim) => ({ path: [claim] })) as [
+          { path: string[] },
+          ...Array<{ path: string[] }>,
         ],
       },
     ],
@@ -194,14 +192,6 @@ export function assertPresentedCredentialValid(
       `credential issued by ${presented.issuer || '(none)'}, which this relying party does not trust`
     )
   }
-  for (const [name, expected] of Object.entries(policy.requiredClaims)) {
-    if (presented.claims[name] !== expected) {
-      throw new PresentationRefused(
-        'wrong-claim',
-        `credential claim "${name}" is ${JSON.stringify(presented.claims[name] ?? null)}, expected ${JSON.stringify(expected)}`
-      )
-    }
-  }
   if (policy.validUntilClaim) {
     const validUntil = presented.claims[policy.validUntilClaim]
     // A date claim holds through the end of its day; compare as calendar dates in UTC.
@@ -250,8 +240,8 @@ export function refusalForFailedSession(
 
 /**
  * A seller agent's decision on a mortgage pre-approval Heka verified: the lender it trusts, the
- * type, `pre_approved: true`, a `valid_until` not in the past, and the status pointer, judged on
- * the presented token. A refusal carries what was presented, when it was read.
+ * type (a pre-approval, so no claim has to say so), a `valid_until` not in the past, and the status
+ * pointer, judged on the presented token. A refusal carries what was presented, when it was read.
  */
 export function evaluateMortgagePresentation(
   session: VerificationSessionRecord,
@@ -275,7 +265,6 @@ export function evaluateMortgagePresentation(
       requiredVct: MORTGAGE_VCT,
       statusListOrigin: deps.statusListOrigin,
       credentialLabel: BANK.credentialName,
-      requiredClaims: { pre_approved: true },
       validUntilClaim: 'valid_until',
       now: deps.now,
     })

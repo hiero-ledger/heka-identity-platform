@@ -16,7 +16,7 @@ Heka Identity Platform issues and verifies the credentials. The parties' DIDs li
 
 A seller that fails any check is refused with its reason, and its houses are never shown.
 
-**Who is on the other side?** The seller's agent negotiates only with a buyer whose mortgage is pre-approved. It asks for the pre-approval in the middle of the A2A task, and the buyer presents it from Heka Wallet, disclosing that the mortgage is pre-approved, by which bank and until when. The amount stays undisclosed.
+**Who is on the other side?** The seller's agent negotiates only with a buyer whose mortgage is pre-approved. It asks for the pre-approval in the middle of the A2A task, and the buyer presents it from Heka Wallet, disclosing which bank pre-approved the mortgage and until when. The amount stays undisclosed.
 
 ## The scenario
 
@@ -58,7 +58,7 @@ yarn web:build
 yarn user-agent                  # http://localhost:4000
 ```
 
-Scan the mortgage offer `yarn seed` printed with Heka Wallet, open http://localhost:4000, start with the example task, and scan the QR code when the seller's agent asks. Without a phone, run `SIMULATED_HOLDER=true yarn user-agent`: the QR card then offers a development holder, labelled as simulated wherever it appears.
+Scan the mortgage offer `yarn seed` printed with Heka Wallet, open http://localhost:4000, type the task of [the scenario](#the-scenario), and scan the QR code when the seller's agent asks. Without a phone, run `SIMULATED_HOLDER=true yarn user-agent`: the QR card then offers a development holder, labelled as simulated wherever it appears.
 
 [docs/operations.md](docs/operations.md) covers Hedera testnet, the phone's network settings, running beside the repository's root stack, the live checks and the failures seen so far.
 

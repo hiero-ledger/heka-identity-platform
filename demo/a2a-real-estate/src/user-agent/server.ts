@@ -21,6 +21,7 @@ import { loadState } from '../seed/state'
 import { REGISTRAR } from '../shared/cast'
 import { createVerifierAgent, verifierDependencies, VerifierAgent } from '../shared/credential-verifier'
 import { listenOrExit } from '../shared/listen'
+import { milliseconds } from '../shared/pace'
 import { fetchAuthoritativeEntry } from '../shared/publisher-catalog'
 import { SimulatedWallet } from '../shared/simulated-wallet'
 import { demoFetch } from '../shared/sites-fetch'
@@ -66,6 +67,10 @@ async function main() {
   const state = loadState()
   if (!state.registrarDid) throw new Error('no seed state for this CHAIN_NETWORK: run `yarn seed` first')
   const simulatedHolder = flag('SIMULATED_HOLDER')
+  // For recordings: the agent writes each message and works on each card at least this long, and
+  // waits this long before each answer to a seller agent, so people watching can follow.
+  const chatPaceMs = milliseconds('CHAT_PACE_MS')
+  const negotiationPaceMs = milliseconds('NEGOTIATION_PACE_MS')
 
   const llmConfig = llmConfigFromEnv()
   const llm: Llm | undefined = llmConfig ? await createLlm(llmConfig) : undefined
@@ -114,11 +119,12 @@ async function main() {
     fetchEntry: (publisher, identifier, version) => fetchAuthoritativeEntry(publisher, identifier, version, fetchFn),
     verifierOptions,
     fetchListings,
-    negotiate,
+    negotiate: (options) => negotiate({ ...options, paceMs: negotiationPaceMs }),
     narrator,
     readCriteria: llm ? (text) => readCriteriaWithLlm(llm, text) : undefined,
     presentSimulated,
     audit,
+    paceMs: chatPaceMs,
   }
 
   const sessions = new Map<string, ChatSession>()
@@ -242,6 +248,8 @@ async function main() {
     console.log(`[user-agent] trusted registrar: ${REGISTRAR.name}, ${state.registrarDid}`)
     console.log(`[user-agent] registry: ${REGISTRY_URL}`)
     console.log(`[user-agent] language model: ${llmConfig ? llmConfig.model : 'none (templates and rules)'}`)
+    if (chatPaceMs) console.log(`[user-agent] chat paced: ${chatPaceMs} ms for each message and card`)
+    if (negotiationPaceMs) console.log(`[user-agent] negotiation paced: ${negotiationPaceMs} ms before each answer`)
     if (simulatedHolder)
       console.log('[user-agent] simulated holder ON: presentations from it are labelled as simulated')
     if (!existsSync(WEB_DIST)) console.log('[user-agent] the chat page is not built: run `yarn web:build`')

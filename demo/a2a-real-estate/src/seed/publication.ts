@@ -34,7 +34,7 @@ export function unsignedEntry(seller: Seller, did: string, card: Buffer, updated
   return {
     identifier: entryIdentifier(seller),
     displayName: `${seller.name} sales agent`,
-    description: `Sells houses listed by ${seller.name} and negotiates their price.`,
+    description: seller.agentDescription,
     type: 'application/a2a-agent-card+json',
     url: cardUrl(seller),
     digest: sha256Digest(card),
@@ -42,7 +42,7 @@ export function unsignedEntry(seller: Seller, did: string, card: Buffer, updated
     updatedAt: updatedAt.toISOString(),
     tags: seller.tags,
     capabilities: ['house-listings', 'price-negotiation'],
-    representativeQueries: ['find a house for sale', 'two-storey houses for sale', 'negotiate the price of a house'],
+    representativeQueries: seller.representativeQueries,
     // Display metadata, outside what the manifest signs; who the seller is comes from the manifest.
     publisher: { identifier: did, displayName: seller.legalName, identityType: 'did' },
     extensions: { [LISTINGS_EXTENSION]: listings },

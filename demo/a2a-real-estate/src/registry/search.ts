@@ -2,9 +2,10 @@
  * Search over the registry's index, in ARD v1.0's shape (§5.3.2): a `query` with `text` (required)
  * and `filter` (optional), ranked results with a relevance `score` and the registry as `source`.
  *
- * The score is lexical overlap with the entry's discovery terms, standing in for a semantic
- * index. ARD: it "MUST NOT be interpreted by orchestrators as a cryptographic trust, compliance,
- * or safety rating"; the stand-in neither verifies trust manifests nor ranks by them.
+ * The score is lexical, standing in for a semantic index: the share of the query's terms an entry
+ * has, and how prominently it has them (see `relevance`). ARD: it "MUST NOT be interpreted by
+ * orchestrators as a cryptographic trust, compliance, or safety rating"; the stand-in neither
+ * verifies trust manifests nor ranks by them.
  *
  * Results carry what ARD requires and what helps to choose among them, and leave out the rest,
  * trust manifests included: the identifier and version name the authoritative entry, which the
@@ -84,24 +85,38 @@ function parseFilter(filter: unknown): Array<[FilterKey, unknown[]]> {
   })
 }
 
+/** Singular and plural meet: "houses" finds "house", "sale" finds "sales". */
+const stem = (term: string) => term.replace(/s$/, '')
+
+/**
+ * What one occurrence of a query term in each field says about the entry: its name says most, a
+ * sample query least.
+ */
+const FIELD_WEIGHTS: Array<[weight: number, field: (entry: AiCatalogEntry) => string[]]> = [
+  [0.5, (entry) => (entry.displayName ? [entry.displayName] : [])],
+  [0.3, (entry) => (entry.description ? [entry.description] : [])],
+  [0.2, (entry) => entry.tags ?? []],
+  [0.15, (entry) => entry.capabilities ?? []],
+  [0.1, (entry) => entry.representativeQueries ?? []],
+]
+
+/**
+ * 0 to 100: the share of the query's terms the entry has, scaled by how prominently it has them.
+ * An entry with every term scores 90 to 100, by the weighted occurrences of each term (capped at 1).
+ */
 export function relevance(entry: AiCatalogEntry, text: string): number {
-  const wanted = [...new Set(terms(text))]
+  const wanted = [...new Set(terms(text).map(stem))]
   if (!wanted.length) return 0
-  const haystack = new Set(
-    terms(
-      [
-        entry.displayName,
-        entry.description,
-        ...(entry.tags ?? []),
-        ...(entry.capabilities ?? []),
-        ...(entry.representativeQueries ?? []),
-      ]
-        .filter(Boolean)
-        .join(' ')
+  const fields = FIELD_WEIGHTS.map(([weight, field]) => [weight, field(entry).flatMap(terms).map(stem)] as const)
+  const strengths = wanted.map((term) =>
+    Math.min(
+      1,
+      fields.reduce((sum, [weight, words]) => sum + weight * words.filter((word) => word === term).length, 0)
     )
   )
-  const hits = wanted.filter((term) => haystack.has(term) || haystack.has(term.replace(/s$/, ''))).length
-  return Math.round((hits / wanted.length) * 100)
+  const coverage = strengths.filter((strength) => strength > 0).length / wanted.length
+  const prominence = strengths.reduce((sum, strength) => sum + strength, 0) / wanted.length
+  return Math.round(100 * coverage * (0.9 + 0.1 * prominence))
 }
 
 function result(entry: AiCatalogEntry, score: number, source: string): SearchResult {

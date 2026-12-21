@@ -1,4 +1,5 @@
 import type { AgentMessageEvent, ErrorEvent, UserMessageEvent } from '../../../src/user-agent/chat/events'
+import { Typing } from './common'
 
 export function UserMessage({ event }: { event: UserMessageEvent }) {
   return (
@@ -14,16 +15,16 @@ export function AgentMessage({ event }: { event: AgentMessageEvent }) {
       <span className="avatar" aria-hidden>
         A
       </span>
-      <p>
-        {event.text}
-        {event.pending && (
-          <span className="typing" aria-label="working">
-            <span />
-            <span />
-            <span />
-          </span>
-        )}
-      </p>
+      {event.typing ? (
+        <p className="typing-bubble">
+          <Typing label="writing" />
+        </p>
+      ) : (
+        <p>
+          {event.text}
+          {event.pending && <Typing label="working" />}
+        </p>
+      )}
     </div>
   )
 }

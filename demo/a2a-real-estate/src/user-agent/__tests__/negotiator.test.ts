@@ -26,7 +26,7 @@ import {
 } from '../../shared/oid4vp-extension'
 import { NegotiationStep } from '../chat/events'
 import { A2ANegotiationClient } from '../a2a-client'
-import { AuthorizationUpdate, negotiate, NegotiateOptions } from '../negotiator'
+import { AuthorizationUpdate, negotiate, NegotiateOptions, raiseText } from '../negotiator'
 
 const REQUEST = 'openid4vp://?client_id=did%3Akey%3Az6MkVerifier&request_uri=http%3A%2F%2Flocalhost%3A3100%2Fr%2F1'
 const REQUESTED = { purpose: 'Show a pre-approved mortgage', credentialType: 'urn:heka:mortgage', claims: ['lender'] }
@@ -234,6 +234,15 @@ describe('negotiate', () => {
       agreement: expect.objectContaining({ price: 168_000, listingId: 'mh-101' }),
     })
 
+    // What the timeline says for the buyer's agent, in a person's words; the numbers are the moves'.
+    expect(steps.filter((step) => step.from === 'buyer').map((step) => step.text)).toEqual([
+      'Hello! My client would like to buy the Two-storey family house (mh-101) and offers 140,000 USD.',
+      "That is above my client's budget. We can offer 148,000 USD.",
+      'We are getting closer. My client can go up to 156,000 USD.',
+      'That works for my client. We accept 168,000 USD.',
+    ])
+    expect(raiseText(3, 164_000)).toBe('My client can stretch to 164,000 USD.')
+
     // The open carries the chat's context; follow-ups name the seller's task.
     expect(seller.contexts).toEqual(['ctx-1', 'ctx-1', 'ctx-1', 'ctx-1'])
     const counters = steps.filter((step) => step.move === 'counter')
@@ -244,6 +253,22 @@ describe('negotiate', () => {
     ])
     expect(steps[0]).toMatchObject({ from: 'buyer', move: 'open', amount: 140_000 })
     expect(steps.at(-1)).toMatchObject({ from: 'seller', taskState: 'completed', amount: 168_000 })
+  })
+
+  it('waits the pace before each answer, and reaches the same deal', async () => {
+    const seller = new FakeSeller('mh-101', mh101)
+    const at: Array<{ step: NegotiationStep; time: number }> = []
+    const { negotiation } = run(seller, { paceMs: 40, onStep: (step) => at.push({ step, time: Date.now() }) })
+    const outcome = await negotiation.outcome
+
+    expect(outcome).toMatchObject({ kind: 'agreed', agreement: { price: 168_000 } })
+    const answers = at.filter(({ step }) => step.move === 'offer' || step.move === 'accept')
+    expect(answers).toHaveLength(3)
+    for (const answer of answers) {
+      const counter = at[at.indexOf(answer) - 1]
+      expect(counter.step.move).toBe('counter')
+      expect(answer.time - counter.time).toBeGreaterThanOrEqual(35)
+    }
   })
 
   it('follows the QR request from requested to authorized, with the result on completion', async () => {

@@ -41,6 +41,9 @@ export interface Seller {
   /** The registrar suspends this seller's registration after issuing it. */
   suspended?: boolean
   tags: string[]
+  /** How the seller describes its agent in its catalog entry, in its own words: what a registry searches. */
+  agentDescription: string
+  representativeQueries: string[]
   listings: Listing[]
 }
 
@@ -64,6 +67,12 @@ export const SELLERS: Seller[] = [
     registeredSince: '2019-04-01',
     agentPort: 10003,
     tags: ['real-estate', 'houses'],
+    agentDescription: 'Sells family houses listed by Maple Homes and negotiates their price.',
+    representativeQueries: [
+      'find a house for sale',
+      'family houses for sale with a garden',
+      'negotiate the price of a house',
+    ],
     listings: [
       house(
         'mh-101',
@@ -94,6 +103,8 @@ export const SELLERS: Seller[] = [
     registeredSince: '2016-09-15',
     agentPort: 10004,
     tags: ['real-estate', 'houses'],
+    agentDescription: 'Sells townhouses and homes by the river listed by Riverside Realty, and negotiates their price.',
+    representativeQueries: ['townhouse for sale', 'homes near the river', 'negotiate a house price'],
     listings: [
       house(
         'rr-201',
@@ -131,6 +142,8 @@ export const SELLERS: Seller[] = [
     registeredSince: '2021-02-10',
     agentPort: 10005,
     tags: ['real-estate', 'apartments'],
+    agentDescription: 'Sells lofts and apartments in the city centre listed by City Lofts, and negotiates their price.',
+    representativeQueries: ['loft apartment for sale', 'studio near the station', 'negotiate an apartment price'],
     listings: [
       house(
         'cl-301',
@@ -154,6 +167,8 @@ export const SELLERS: Seller[] = [
     agentPort: 10006,
     suspended: true,
     tags: ['real-estate', 'houses'],
+    agentDescription: 'Sells hillside homes with a view listed by Sunset Estates, and negotiates their price.',
+    representativeQueries: ['house with a view for sale', 'hillside homes', 'negotiate the price of a house'],
     listings: [
       house('se-401', 'Hillside house', '9 Summit Drive', [85, 80], 179_000, 'Two floors with views over the valley.'),
     ],

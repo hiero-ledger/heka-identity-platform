@@ -24,11 +24,15 @@ export interface UserMessageEvent extends EventBase {
   text: string
 }
 
-/** The agent's narration; `pending` while it is working on what it announced. */
+/**
+ * The agent's narration; `pending` while it is working on what it announced. With a chat pace, the
+ * message first appears `typing`, without text, and its text replaces it in place.
+ */
 export interface AgentMessageEvent extends EventBase {
   kind: 'agent-message'
   text: string
   pending?: boolean
+  typing?: boolean
 }
 
 export interface CriteriaEvent extends EventBase {
@@ -109,6 +113,8 @@ export interface NegotiationEvent extends EventBase {
   steps: NegotiationStep[]
   /** True on the card that continues after the QR card. */
   continuation?: boolean
+  /** Whose answer the running timeline waits for; absent while the QR card waits for the user. */
+  typing?: 'buyer' | 'seller'
 }
 
 /** The QR card: the seller agent's request, and how far the wallet has got with it. */
@@ -121,6 +127,8 @@ export interface AuthorizationEvent extends EventBase {
   state: 'requested' | 'wallet-fetched' | 'verified' | 'authorized' | 'denied' | 'expired' | 'failed'
   expiresAt?: string
   requested?: InTaskOpenId4VpRequested
+  /** The requested credential's name, when this agent knows the type (the buyer's own credential). */
+  credentialName?: string
   /** Set once decided. */
   result?: InTaskOpenId4VpAuthorizationResult
   /** `simulated` only when the development holder presented; it is labelled as such everywhere. */

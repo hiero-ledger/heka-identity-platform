@@ -42,6 +42,7 @@ Every Node process reads the same `.env`, and `CHAIN_NETWORK` picks the ledger f
   - Credo: `holder.ts`, `credential-verifier.ts` (cryptography for the engine), `simulated-wallet.ts`.
   - The relying party of the mortgage: `presented-credential.ts`, `authorization-result.ts`.
   - A2A: `a2a.ts`, `oid4vp-extension.ts`.
+  - Recordings: `pace.ts` (the agents' optional pace).
 - [`src/seed.ts`](../src/seed.ts), [`src/seed/`](../src/seed): `publication.ts` builds what a seller publishes; `state.ts` keeps the seed state per ledger.
 - [`src/seller-agent/`](../src/seller-agent): `executor.ts` (the A2A agent), `terms.ts` (the sellers' private floors), `index.ts`.
 - [`src/user-agent/`](../src/user-agent): `server.ts` (HTTP API and server-sent events), `chat/session.ts` (the chat flow), `chat/events.ts` (the event protocol the page renders), `criteria.ts`, `negotiator.ts`, `narrator.ts`, `llm.ts`, `a2a-client.ts`, `registry-client.ts`.
@@ -175,23 +176,23 @@ For the example task (two floors of at least 75 m², target 150,000 USD, limit 1
 A seller agent negotiates only with a buyer who shows a mortgage pre-approval, asked for with the [OID4VP In-Task Authorization extension](https://github.com/a2aproject/experimental-ext-oid4vp-auth) of A2A ([`src/seller-agent/executor.ts`](../src/seller-agent/executor.ts)).
 
 1. The buyer's agent opens a task with an `open` move and declares the extension in the `A2A-Extensions` header. A client that does not declare it is rejected at once, rather than left waiting for a presentation it could never ask for.
-2. The seller agent creates a verification session in its own Heka wallet with a DCQL query (OID4VP 1.0) for the bank's `vct`, asking to disclose `pre_approved` (which must be `true`), `lender` and `valid_until`. The loan amount is never asked for.
+2. The seller agent creates a verification session in its own Heka wallet with a DCQL query (OID4VP 1.0) for the bank's `vct`, asking to disclose `lender` and `valid_until`. The type says it is a pre-approval, so no claim has to; the loan amount is never asked for.
 3. The task moves to `auth-required`. The status message carries `authorizationRequest` (`client_id`, `request_uri`) under the extension's key, and what is asked under the demo's [authorization progress key](../extensions/authorization-progress/v1/README.md). The chat shows it as a QR code.
 4. Heka Wallet fetches the request and presents. Heka's verifier checks the issuer signature, the key binding and the nonce, and the credential's token status list: a revoked credential ends the session in `Error`. The seller agent follows the session over Heka's WebSocket notifications, and asks Heka directly every few seconds in case a notification is lost.
 5. Heka does not decide whose credentials this seller accepts. On `ResponseVerified` the seller agent decides, against the presented token itself ([`src/shared/presented-credential.ts`](../src/shared/presented-credential.ts)). Each refusal has its own reason:
 
-   | Refusal               | Decided by       | When                                                                      |
-   | --------------------- | ---------------- | ------------------------------------------------------------------------- |
-   | `revoked`             | Heka's verifier  | the credential's token status list entry is set                           |
-   | `status-unavailable`  | Heka's verifier  | the status list could not be read                                         |
-   | `not-verified`        | Heka's verifier  | the presentation was rejected for another reason, or never verified       |
-   | `malformed`           | the seller agent | not exactly one decodable presentation                                    |
-   | `wrong-type`          | the seller agent | the `vct` is not the mortgage pre-approval                                |
-   | `untrusted-issuer`    | the seller agent | the issuer is not the bank this seller trusts                             |
-   | `wrong-claim`         | the seller agent | `pre_approved` is not disclosed as `true`, or `valid_until` is not a date |
-   | `expired`             | the seller agent | `valid_until` has passed                                                  |
-   | `no-status`           | the seller agent | the credential has no status pointer, so it could never be revoked        |
-   | `foreign-status-list` | the seller agent | the status list is not on the Identity Service the seller verifies with   |
+   | Refusal               | Decided by       | When                                                                    |
+   | --------------------- | ---------------- | ----------------------------------------------------------------------- |
+   | `revoked`             | Heka's verifier  | the credential's token status list entry is set                         |
+   | `status-unavailable`  | Heka's verifier  | the status list could not be read                                       |
+   | `not-verified`        | Heka's verifier  | the presentation was rejected for another reason, or never verified     |
+   | `malformed`           | the seller agent | not exactly one decodable presentation                                  |
+   | `wrong-type`          | the seller agent | the `vct` is not the mortgage pre-approval                              |
+   | `untrusted-issuer`    | the seller agent | the issuer is not the bank this seller trusts                           |
+   | `wrong-claim`         | the seller agent | `valid_until` is not disclosed as a date                                |
+   | `expired`             | the seller agent | `valid_until` has passed                                                |
+   | `no-status`           | the seller agent | the credential has no status pointer, so it could never be revoked      |
+   | `foreign-status-list` | the seller agent | the status list is not on the Identity Service the seller verifies with |
 
    Nobody presenting before the agent's own deadline (`AGENT_AUTH_TIMEOUT_MS`, three minutes by default) is a denial as well.
 
@@ -258,7 +259,7 @@ Credo is pinned to 0.7.4, the version Heka Wallet uses.
 - **The seller holds its own key.** The Identity Service cannot sign arbitrary bytes, so the publisher DIDs live in the demo's own Credo store. Each seller agent still has a Heka wallet, as the verifier of buyers' presentations.
 - **The registration is presented, not just linked.** The registrar's credential is bound to the seller's key and presented for one entry and one release (`aud`, `nonce`), so it cannot be copied into another seller's entry or replayed for an older card ([registration-vp/v1](../profiles/registration-vp/v1/README.md)).
 - **Suspension is a status list entry.** The registrar revokes through Heka's token status lists; consumers read the list at every verification.
-- **Minimal disclosure.** The seller agent asks with DCQL whether the mortgage is pre-approved, by whom and until when. The amount stays with the buyer.
+- **Minimal disclosure.** The seller agent asks with DCQL for the bank's pre-approval, disclosing only by whom and until when. The amount stays with the buyer.
 - **In-band progress under its own key.** The extension's key carries only what the extension defines; the demo's additions travel under [`authorization-progress/v1`](../extensions/authorization-progress/v1/README.md), so the client never fetches the request itself.
 - **A deterministic flow.** The trust decisions, the filter and the prices are code; a language model only reads the task and phrases messages, so a run can be repeated and a model cannot talk the agent into anything.
 - **Identifiers are versioned paths in this repository.** AI Catalog asks for an absolute URI under the author's control for an independently defined profile and recommends a versioned HTTPS URL to a readable definition; the profile documents sit at those paths.
@@ -268,7 +269,7 @@ Credo is pinned to 0.7.4, the version Heka Wallet uses.
 - **An A2A context id works as a bearer secret.** A seller agent remembers an authorization per `contextId` and does not authenticate its clients, so whoever knows an authorized context id skips the mortgage check. The ids are random and the demo has one buyer; a deployment would bind the authorization to an authenticated client.
 - **Wallet preparation in parallel can hang the Identity Service.** Concurrent first preparations of new Heka wallets left some hanging, holding a PostgreSQL advisory lock until the Identity Service restarted. The seller agents therefore start one after another.
 - **`request_uri` carries a deep link.** The extension defines `request_uri` as a URI from which the OID4VP request is retrieved, but its own example puts an `openid4vp://` authorization request URL there. The demo follows the example and passes Heka's deep link, which the QR code and Heka Wallet use as is.
-- **The registry is a stand-in.** It crawls the four known sites, scores by word overlap with each entry's discovery terms, and does not federate. It is deliberately trust-neutral.
+- **The registry is a stand-in.** It crawls the four known sites, scores each entry by the share of the query's words it has and how prominently it has them (its name counts most, then its description, tags, capabilities and sample queries; each seller describes its agent in its own words), and does not federate. It is deliberately trust-neutral.
 - **The sellers' sites are local.** The `.example` names resolve nowhere: one HTTPS server on port 8443 serves all four sites, and the demo's own fetch connects those names to it and trusts only the demo's certificate ([`src/shared/sites-fetch.ts`](../src/shared/sites-fetch.ts)). The published artifacts name the origins without a port, as a deployment would.
 - **The seller agents speak plain HTTP** and do not authenticate clients. Their signed cards name `localhost`, but like the registry and the user's agent they listen on all interfaces; only the sites listen on `127.0.0.1` by default.
 - **Trust anchors come from the seed.** The user's agent trusts the registrar DID, and the seller agents trust the bank DID, that `yarn seed` created; a deployment would configure them.

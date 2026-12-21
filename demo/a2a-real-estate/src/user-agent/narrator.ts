@@ -78,7 +78,7 @@ export function template(narration: Narration): string {
     case 'verifying':
       return (
         `The registry returned ${plural(narration.results, 'seller agent')}. Its scores are relevance, not trust, ` +
-        `so I am verifying each entry's attestation myself, against the registrar I trust: ${narration.registrar}.`
+        `so I am verifying each entry myself, against the registrar I trust: ${narration.registrar}.`
       )
     case 'verified':
       return (
@@ -108,7 +108,7 @@ export function template(narration: Narration): string {
     case 'authorization':
       return (
         `${narration.seller} asks for proof of a pre-approved mortgage before it negotiates. ` +
-        `Scan the QR code with Heka Wallet and share your ${narration.credential}.`
+        `Scan the QR code with your wallet and share your ${narration.credential}.`
       )
     case 'agreed':
       return (

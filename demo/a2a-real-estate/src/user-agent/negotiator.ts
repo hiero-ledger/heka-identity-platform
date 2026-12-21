@@ -37,6 +37,7 @@ import {
   InTaskOpenId4VpMessageMetadata,
   InTaskOpenId4VpRequested,
 } from '../shared/oid4vp-extension'
+import { pause } from '../shared/pace'
 import { a2aClient, A2ANegotiationClient } from './a2a-client'
 import { AuthorizationEvent, NegotiationStep } from './chat/events'
 
@@ -82,6 +83,11 @@ export interface NegotiateOptions {
   client?: (card: AgentCard) => Promise<A2ANegotiationClient>
   /** A bound on the exchange, well above the rounds any listing takes. */
   maxTurns?: number
+  /**
+   * Milliseconds to wait before answering each counter, so that people watching (a recording) can
+   * follow the exchange row by row. 0 by default; the moves are the same either way.
+   */
+  paceMs?: number
 }
 
 export interface NegotiationRun {
@@ -123,6 +129,13 @@ export function buyerTurn(move: NegotiationMove, text: string, task: A2ATask): S
     referenceTaskIds: [],
   }
   return { tenant: '', message, configuration: undefined, metadata: undefined }
+}
+
+/** A raise in words, as a buyer's agent would put it; the numbers are the move's. */
+export function raiseText(raise: number, amount: number): string {
+  if (raise === 1) return `That is above my client's budget. We can offer ${usd(amount)}.`
+  if (raise === 2) return `We are getting closer. My client can go up to ${usd(amount)}.`
+  return `My client can stretch to ${usd(amount)}.`
 }
 
 export function negotiate(options: NegotiateOptions): NegotiationRun {
@@ -247,7 +260,8 @@ export function negotiate(options: NegotiateOptions): NegotiationRun {
   async function run(): Promise<NegotiationOutcome> {
     const { listing, terms } = options
     let offer = Math.min(terms.opening, terms.limit)
-    const opening = `We would like to buy ${listing.id} and offer ${usd(offer)}.`
+    const opening = `Hello! My client would like to buy the ${listing.title} (${listing.id}) and offers ${usd(offer)}.`
+    let raises = 0
     let request = buyerTurn({ move: 'open', listingId: listing.id, amount: offer, currency: 'USD' }, opening, task)
 
     try {
@@ -266,6 +280,10 @@ export function negotiate(options: NegotiateOptions): NegotiationRun {
           return { kind: 'failed', reason: end.text || `the task ended ${end.state}` }
         }
 
+        if (options.paceMs) {
+          await pause(options.paceMs)
+          if (cancelRequested) return { kind: 'cancelled' }
+        }
         const decision = buyerRespond(terms, offer, end.counter)
         if (decision.kind === 'walk-away') {
           options.onStep({ from: 'buyer', text: `Walks away: ${decision.reason}.`, move: 'walk-away' })
@@ -274,7 +292,9 @@ export function negotiate(options: NegotiateOptions): NegotiationRun {
         }
         if (decision.kind === 'offer') offer = decision.amount
         const text =
-          decision.kind === 'accept' ? `We accept ${usd(decision.amount)}.` : `We can offer ${usd(decision.amount)}.`
+          decision.kind === 'accept'
+            ? `That works for my client. We accept ${usd(decision.amount)}.`
+            : raiseText(++raises, offer)
         options.onStep({ from: 'buyer', text, move: decision.kind, amount: decision.amount })
         request = buyerTurn({ move: decision.kind, amount: decision.amount, currency: 'USD' }, text, task)
       }

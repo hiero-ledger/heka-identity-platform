@@ -10,7 +10,7 @@ import { IdentityServiceClient } from '../../shared/identity-service'
 import { NEGOTIATION_MEDIA_TYPE, NegotiationMove, parseMove } from '../../shared/negotiation'
 import { AUTHORIZATION_PROGRESS_KEY, IN_TASK_OID4VP_EXTENSION_URI } from '../../shared/oid4vp-extension'
 import { MORTGAGE_QUERY_ID, mortgageDcqlQuery } from '../../shared/presented-credential'
-import { SellerAgentExecutor } from '../executor'
+import { counterText, SellerAgentExecutor } from '../executor'
 
 const { BANK_DID } = vi.hoisted(() => ({ BANK_DID: 'did:hedera:testnet:bank_0.0.1' }))
 
@@ -29,7 +29,7 @@ const digest = (disclosure: string) => createHash('sha256').update(disclosure, '
 
 /** A compact SD-JWT presentation of the bank's credential, shaped as Heka verifies it, minus the signatures. */
 function mortgagePresentation(issuer = BANK_DID): string {
-  const disclosed = { pre_approved: true, lender: 'Harbor Bank', valid_until: '2099-12-31' }
+  const disclosed = { lender: 'Harbor Bank', valid_until: '2099-12-31' }
   const disclosures = Object.entries(disclosed).map(([name, value]) => b64([`salt-${name}`, name, value]))
   const payload = {
     vct: MORTGAGE_VCT,
@@ -118,12 +118,13 @@ class Execution {
  * The executor behind a stand-in for the SDK's request handler: it keeps the tasks as the task store
  * would and hands follow-up turns the task in its current state.
  */
-async function sellerAgent(options: Parameters<typeof identityService>[0] = {}) {
+async function sellerAgent(options: Parameters<typeof identityService>[0] = {}, paceMs?: number) {
   const { service, createVerificationSession } = identityService(options)
   const executor = new SellerAgentExecutor(MAPLE_HOMES, service, {
     authorizationTimeoutMs: 2_000,
     pollIntervalMs: 2,
     notifications: false,
+    paceMs,
   })
   await executor.initialize()
   const tasks = new Map<string, Task>()
@@ -228,7 +229,7 @@ describe('SellerAgentExecutor', () => {
           requested: {
             purpose: 'Show a pre-approved mortgage before the price negotiation',
             credentialType: MORTGAGE_VCT,
-            claims: ['pre_approved', 'lender', 'valid_until'],
+            claims: ['lender', 'valid_until'],
           },
         },
       },
@@ -238,7 +239,7 @@ describe('SellerAgentExecutor', () => {
     })
     expect(opened.last).toMatchObject({
       state: 'input-required',
-      text: 'We can do 182,000 USD.',
+      text: 'We cannot accept 140,000 USD, but we can come down to 182,000 USD.',
       counter: counter(182_000, 1),
     })
 
@@ -250,7 +251,7 @@ describe('SellerAgentExecutor', () => {
     const third = await agent.send(offer(156_000), { taskId })
     expect(third.last).toMatchObject({
       state: 'input-required',
-      text: 'Our final price is 168,000 USD.',
+      text: 'This is as low as we can go: 168,000 USD is our final price.',
       counter: counter(168_000, 3, true),
     })
 
@@ -276,10 +277,43 @@ describe('SellerAgentExecutor', () => {
           sessionId: 'session-1',
           outcome: 'authorized',
           issuer: BANK_DID,
-          claims: { pre_approved: true, lender: 'Harbor Bank', valid_until: '2099-12-31' },
+          claims: { lender: 'Harbor Bank', valid_until: '2099-12-31' },
         }),
       },
     })
+  })
+
+  it('words its counters as a seller would: the first answers the offer, the final says it is final', () => {
+    const counter = (amount: number, round: number, final = false) => ({
+      kind: 'counter' as const,
+      amount,
+      round,
+      final,
+    })
+    expect(counterText(counter(182_000, 1), 140_000)).toBe(
+      'We cannot accept 140,000 USD, but we can come down to 182,000 USD.'
+    )
+    expect(counterText(counter(175_000, 2), 148_000)).toBe('We can meet you partway at 175,000 USD.')
+    expect(counterText(counter(170_000, 3), 156_000)).toBe('We can come down a little more, to 170,000 USD.')
+    expect(counterText(counter(168_000, 4, true), 160_000)).toBe(
+      'This is as low as we can go: 168,000 USD is our final price.'
+    )
+  })
+
+  it('waits the pace before each answer, with the same moves', async () => {
+    const agent = await sellerAgent({}, 40)
+
+    // Before its first message, and again before the counter that follows the accepted pre-approval.
+    let started = Date.now()
+    const opened = await agent.send(open('mh-101', 140_000))
+    expect(Date.now() - started).toBeGreaterThanOrEqual(75)
+    expect(opened.states).toEqual(['working', 'auth-required', 'working', 'working', 'input-required'])
+    expect(opened.last.counter).toEqual(counter(182_000, 1))
+
+    started = Date.now()
+    const second = await agent.send(offer(148_000), { taskId: opened.taskId })
+    expect(Date.now() - started).toBeGreaterThanOrEqual(35)
+    expect(second.last.counter).toEqual(counter(175_000, 2))
   })
 
   it('skips the authorization for a second task in a context a presentation authorized', async () => {

@@ -54,6 +54,7 @@ import {
   InTaskOpenId4VpAuthorizationStatus,
   InTaskOpenId4VpMessageMetadata,
 } from '../shared/oid4vp-extension'
+import { pause } from '../shared/pace'
 import {
   evaluateMortgagePresentation,
   mortgageDcqlQuery,
@@ -128,6 +129,11 @@ export interface ExecutorOptions {
    * then sees every state change, a little later.
    */
   notifications?: boolean
+  /**
+   * Milliseconds to wait before each answer to the buyer's agent, so that people watching (a
+   * recording) can follow the exchange row by row. 0 by default; the moves are the same either way.
+   */
+  paceMs?: number
 }
 
 /** A negotiation that reached a counter: what the next turn is answered against. */
@@ -381,6 +387,7 @@ export class SellerAgentExecutor implements AgentExecutor {
       return
     }
     const { listing, terms } = found
+    await pause(this.options.paceMs ?? 0)
 
     let authorization: InTaskOpenId4VpAuthorizationResult | undefined
     let lender = this.authorizedContexts.get(turn.contextId)?.lender
@@ -396,14 +403,18 @@ export class SellerAgentExecutor implements AgentExecutor {
       }
       turn.say(
         TaskState.TASK_STATE_WORKING,
-        `${listing.title} (${listing.id}) is listed at ${usd(listing.askingPrice)}. ` +
-          `${this.seller.name} negotiates with buyers who show a mortgage pre-approval.`
+        `Thank you for your interest. The house is listed at ${usd(listing.askingPrice)}, and we negotiate with ` +
+          'buyers who have a mortgage pre-approval.'
       )
       authorization = await this.authorize(turn)
       lender = typeof authorization.claims?.lender === 'string' ? authorization.claims.lender : undefined
       this.authorizedContexts.set(turn.contextId, { lender })
       this.log(`context ${turn.contextId.slice(0, 8)} authorized`)
-      turn.say(TaskState.TASK_STATE_WORKING, `Mortgage pre-approval${lender ? ` from ${lender}` : ''} accepted.`)
+      turn.say(
+        TaskState.TASK_STATE_WORKING,
+        `Thank you, your pre-approval${lender ? ` from ${lender}` : ''} checks out.`
+      )
+      await pause(this.options.paceMs ?? 0)
     }
 
     const negotiation: Negotiation = {
@@ -414,7 +425,7 @@ export class SellerAgentExecutor implements AgentExecutor {
       lender,
       authorization,
     }
-    this.respond(turn, negotiation, sellerRespond(terms, negotiation.position, move.amount))
+    this.respond(turn, negotiation, sellerRespond(terms, negotiation.position, move.amount), move.amount)
   }
 
   /** A follow-up turn: the buyer's `offer` or `accept` against the last counter. */
@@ -436,6 +447,7 @@ export class SellerAgentExecutor implements AgentExecutor {
       return
     }
 
+    await pause(this.options.paceMs ?? 0)
     const { move, problem } = readMove(message)
     const counter = usd(negotiation.position.counter)
     if (!move) {
@@ -443,7 +455,7 @@ export class SellerAgentExecutor implements AgentExecutor {
       return
     }
     if (move.move === 'offer') {
-      this.respond(turn, negotiation, sellerRespond(negotiation.terms, negotiation.position, move.amount))
+      this.respond(turn, negotiation, sellerRespond(negotiation.terms, negotiation.position, move.amount), move.amount)
       return
     }
     if (move.move === 'accept') {
@@ -466,15 +478,14 @@ export class SellerAgentExecutor implements AgentExecutor {
     )
   }
 
-  private respond(turn: Turn, negotiation: Negotiation, decision: SellerDecision): void {
+  private respond(turn: Turn, negotiation: Negotiation, decision: SellerDecision, offer: number): void {
     if (decision.kind === 'deal') {
       this.conclude(turn, negotiation, decision.price)
       return
     }
     negotiation.position = { counter: decision.amount, round: decision.round }
     negotiation.final = decision.final
-    const text = decision.final ? `Our final price is ${usd(decision.amount)}.` : `We can do ${usd(decision.amount)}.`
-    turn.say(TaskState.TASK_STATE_INPUT_REQUIRED, text, { parts: [counterPart(negotiation)] })
+    turn.say(TaskState.TASK_STATE_INPUT_REQUIRED, counterText(decision, offer), { parts: [counterPart(negotiation)] })
     // After the publish: a cancelled task must not leave a negotiation behind.
     this.negotiations.set(turn.taskId, negotiation)
   }
@@ -506,7 +517,7 @@ export class SellerAgentExecutor implements AgentExecutor {
     })
     turn.say(
       TaskState.TASK_STATE_COMPLETED,
-      `Agreed: ${listing.title} (${listing.id}) at ${usd(price)}. The agreement is attached.`,
+      `Great, we have a deal at ${usd(price)}. The agreement is attached.`,
       negotiation.authorization
         ? { metadata: progressMetadata({ authorizationResult: negotiation.authorization }) }
         : {}
@@ -522,7 +533,7 @@ export class SellerAgentExecutor implements AgentExecutor {
       requested: MORTGAGE_REQUESTED,
     })
 
-    turn.say(TaskState.TASK_STATE_AUTH_REQUIRED, `Present a ${BANK.credentialName} to negotiate the price.`, {
+    turn.say(TaskState.TASK_STATE_AUTH_REQUIRED, `Please share your ${BANK.credentialName} first.`, {
       metadata: authorizationRequestMetadata(request, statusOf('RequestCreated')),
     })
 
@@ -679,6 +690,18 @@ function readMove(message: Message): { move?: NegotiationMove; problem?: string 
   }
   const move = parseMove(values[0])
   return move ? { move } : { problem: 'the negotiation move is not valid (amounts are whole USD)' }
+}
+
+/**
+ * A counter in words, as a person selling would put it: the first one answers the buyer's opening,
+ * later ones come down, and the final one says it is final. The numbers are the move's.
+ */
+export function counterText(decision: Extract<SellerDecision, { kind: 'counter' }>, offer: number): string {
+  const amount = usd(decision.amount)
+  if (decision.final) return `This is as low as we can go: ${amount} is our final price.`
+  if (decision.round === 1) return `We cannot accept ${usd(offer)}, but we can come down to ${amount}.`
+  if (decision.round === 2) return `We can meet you partway at ${amount}.`
+  return `We can come down a little more, to ${amount}.`
 }
 
 /** The counter as the data part of an `input-required` message: what the buyer's agent answers. */

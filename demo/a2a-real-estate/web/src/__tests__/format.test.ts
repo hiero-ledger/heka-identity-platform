@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest'
 
 import type { VerificationEvent } from '../../../src/user-agent/chat/events'
+import { LISTINGS_EXTENSION } from '../../../src/core/profiles'
 import {
   authorizationProgress,
+  checkDetail,
   checkLabel,
+  claimLabel,
+  claimValue,
+  countdown,
+  dateOf,
+  localDateOf,
   evidenceFacts,
   floorsText,
   qrPath,
   verdictLabel,
+  sharedClaimsText,
   verificationReason,
 } from '../format'
 
@@ -86,6 +94,54 @@ describe('page helpers', () => {
       { label: 'Requested', status: 'done' },
       { label: 'Denied', status: 'failed' },
     ])
+  })
+
+  it('name the registrar and the listings URL in the evidence, and keep every other detail as is', () => {
+    const evidence = {
+      entryIdentifier: 'urn:air:x.example:a:agent',
+      issuer: REGISTRAR.did,
+      extensions: { [LISTINGS_EXTENSION]: 'verified' as const },
+      checks: [],
+    }
+    const passed = (check: 'trusted-issuer' | 'extension-digests' | 'artifact-digest', detail: string) => ({
+      check,
+      passed: true,
+      detail,
+    })
+    expect(checkDetail(passed('trusted-issuer', `${REGISTRAR.did} is a trusted registrar`), evidence, REGISTRAR)).toBe(
+      `Real Estate Registry (${REGISTRAR.did}) is a trusted registrar`
+    )
+    expect(checkDetail(passed('extension-digests', `signed: ${LISTINGS_EXTENSION}`), evidence, REGISTRAR)).toBe(
+      'the listings URL is signed'
+    )
+    // Another issuer, a failed check, any other check: the engine's own words.
+    const other = { ...evidence, issuer: 'did:indybesu:testnet:0xother' }
+    expect(checkDetail(passed('trusted-issuer', 'x is a trusted registrar'), other, REGISTRAR)).toBe(
+      'x is a trusted registrar'
+    )
+    expect(checkDetail({ check: 'trusted-issuer', passed: false, detail: 'not trusted' }, evidence, REGISTRAR)).toBe(
+      'not trusted'
+    )
+    expect(checkDetail(passed('artifact-digest', 'the agent card matches'), evidence, REGISTRAR)).toBe(
+      'the agent card matches'
+    )
+  })
+
+  it('word disclosed claims, dates and the time left for people', () => {
+    expect(claimLabel('valid_until')).toBe('valid until')
+    expect(claimLabel('some_claim')).toBe('some claim')
+    expect(claimValue(true)).toBe('yes')
+    expect(claimValue('2027-06-21')).toBe('21 Jun 2027')
+    expect(dateOf('not a date')).toBe('not a date')
+    // In the request's order, whatever order the disclosures came in.
+    const disclosed = { valid_until: '2027-06-21', lender: 'Harbor Bank' }
+    expect(sharedClaimsText(disclosed, ['lender', 'valid_until'])).toBe('lender Harbor Bank · valid until 21 Jun 2027')
+    const now = Date.parse('2026-12-21T10:00:00Z')
+    expect(countdown('2026-12-21T10:02:58Z', now)).toBe('2:58')
+    expect(countdown('2026-12-21T09:59:00Z', now)).toBe('0:00')
+    // The local date, without the time: just after midnight and just before it are the same day.
+    expect(localDateOf(new Date(2026, 11, 21, 0, 4).toISOString())).toBe('21 Dec 2026')
+    expect(localDateOf(new Date(2026, 11, 21, 23, 59).toISOString())).toBe('21 Dec 2026')
   })
 
   it('draw the QR code of a request as one path with a quiet zone', () => {
