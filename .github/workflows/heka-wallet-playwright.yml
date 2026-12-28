@@ -1,0 +1,345 @@
+name: Heka Wallet mobile tests (Playwright + Appium)
+
+# The Playwright tests in test-mobile/ on an Android emulator. The APK is built once; then each spec
+# file runs in its own job, with its own emulator and, if it needs one, its own backend (Postgres,
+# Keycloak, identity-service). The spec files are independent, so the jobs run in parallel.
+on:
+  push:
+    branches:
+      - feature/qaa-mobile-test
+    paths:
+      - 'test-mobile/**'
+      - 'heka-wallet/**'
+      - '.github/workflows/heka-wallet-playwright.yml'
+      - '!**/*.md'
+  workflow_dispatch:
+
+# This allows a subsequently queued workflow run to interrupt previous runs
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Android emulator settings, shared by the AVD cache key and both emulator steps. The same image
+  # as the local test emulator (API 35, google_apis, x86_64).
+  EMULATOR_API_LEVEL: 35
+  EMULATOR_TARGET: google_apis
+  EMULATOR_ARCH: x86_64
+  APPIUM_VERSION: 3.8.0
+  UIAUTOMATOR2_DRIVER_VERSION: 8.7.0
+
+jobs:
+  build-apk:
+    name: Build the wallet APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ./heka-wallet
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Prepare Github Runner
+        uses: pandaswhocode/initialize-github-job@74303607c68fe88ff9b7bfc05c40ca948fa04b13 # v1.5.0
+        with:
+          checkout: 'true'
+          checkout-token: '${{ secrets.GITHUB_TOKEN }}'
+          setup-java: 'true'
+          java-version: '17'
+          java-distribution: 'zulu'
+          java-cache: 'gradle'
+          setup-node: 'true'
+          node-version: '22'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      # A production JS bundle (--dev false) inside a debug APK, so the test jobs need no Metro. A
+      # development bundle (the repository's bundle:android:debug script) crashes without Metro:
+      # "Cannot create devtools websocket connections in embedded environments".
+      - name: Bundle the JS
+        working-directory: ./heka-wallet/app
+        env:
+          ENVFILE: .env.example
+        run: >-
+          npx react-native bundle --platform android --dev false --entry-file index.js
+          --bundle-output android/app/src/main/assets/index.android.bundle
+          --assets-dest android/app/src/main/res
+
+      # .env.example is the configuration the tests are written for (external auth off, the public
+      # Paradym mediator).
+      # VisionCamera_enableCodeScanner puts the QR scanner into the APK. Without it the wallet gets the
+      # scanner from Google Play, which the emulator image does not have, and no QR code is ever read.
+      - name: Build the debug APK
+        working-directory: ./heka-wallet/app/android
+        env:
+          ENVFILE: .env.example
+        run: >-
+          ./gradlew assembleDebug --no-daemon
+          -PreactNativeArchitectures=${{ env.EMULATOR_ARCH }}
+          -PVisionCamera_enableCodeScanner=true
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heka-wallet-apk
+          path: heka-wallet/app/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  test:
+    name: ${{ matrix.spec }}
+    needs: build-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - spec: onboarding-pin
+            backend: false
+          - spec: settings
+            backend: false
+          - spec: issuance
+            backend: true
+          - spec: credentials
+            backend: true
+          - spec: credential-texts
+            backend: true
+          - spec: presentation
+            backend: true
+          - spec: notifications
+            backend: true
+          - spec: chats
+            backend: true
+          - spec: links
+            backend: true
+          - spec: auto-lock
+            backend: false
+          - spec: biometrics
+            backend: false
+          # Scans QR codes: the emulator's camera shows its 3D room instead of nothing.
+          - spec: scan
+            backend: true
+            camera: virtualscene
+    defaults:
+      run:
+        working-directory: ./test-mobile
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Prepare Github Runner
+        uses: pandaswhocode/initialize-github-job@74303607c68fe88ff9b7bfc05c40ca948fa04b13 # v1.5.0
+        with:
+          checkout: 'true'
+          checkout-token: '${{ secrets.GITHUB_TOKEN }}'
+          setup-node: 'true'
+          node-version: '22'
+
+      # Docker images and the emulator together outgrow the runner's free disk.
+      - name: Free disk space
+        if: matrix.backend
+        working-directory: .
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"
+          df -h /
+
+      # Builds and starts in the background while the next steps run; "Wait for the backend" checks
+      # it is up. compose-up.exit records the exit status, so a failed build fails the wait at once.
+      # Without the Keycloak login theme, whose build Maven Central rate-limits on GitHub's runners.
+      # Up to 3 tries, for the other downloads.
+      - name: Start the backend (Postgres, Keycloak, identity-service)
+        if: matrix.backend
+        working-directory: .
+        run: |
+          cp .env.example .env
+          mkdir -p heka-wallet/e2e-output
+          nohup bash -c '
+            for attempt in 1 2 3; do
+              echo "docker compose up, try $attempt"
+              docker compose -f docker-compose.yml -f test-mobile/ci/docker-compose.no-theme.yml \
+                --profile keycloak up -d --build postgres keycloak heka-identity-service
+              status=$?
+              [ "$status" = 0 ] && break
+              sleep 20
+            done
+            echo $status > heka-wallet/e2e-output/compose-up.exit
+          ' > heka-wallet/e2e-output/compose-up.log 2>&1 &
+
+      - name: Download the APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: heka-wallet-apk
+          path: ${{ runner.temp }}/apk
+
+      - name: Install the test dependencies
+        run: npm ci
+
+      - name: Install Appium and the UiAutomator2 driver
+        run: |
+          npm install -g "appium@${APPIUM_VERSION}"
+          appium driver install --source=npm "appium-uiautomator2-driver@${UIAUTOMATOR2_DRIVER_VERSION}"
+          appium driver list --installed
+
+      - name: Wait for the backend
+        if: matrix.backend
+        working-directory: ./heka-wallet
+        run: |
+          bash scripts/e2e-wait-backend.sh
+          docker compose -f ../docker-compose.yml --profile keycloak ps
+
+      # The emulator action downloads the emulator and the system image itself, without retries; a
+      # broken download ("Premature EOF") fails the job. Installed here with retries, the action
+      # finds them up to date.
+      - name: Install the Android emulator and system image
+        working-directory: .
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          image="system-images;android-${EMULATOR_API_LEVEL};${EMULATOR_TARGET};${EMULATOR_ARCH}"
+          for attempt in 1 2 3; do
+            if yes | "$sdkmanager" --install emulator platform-tools "platforms;android-${EMULATOR_API_LEVEL}" "$image" > /dev/null; then
+              break
+            fi
+            [ "$attempt" = 3 ] && exit 1
+            echo "sdkmanager failed, try $attempt of 3"
+            sleep 20
+          done
+
+      - name: Enable KVM
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Cache AVD
+        id: avd-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ env.EMULATOR_API_LEVEL }}-${{ env.EMULATOR_TARGET }}-${{ env.EMULATOR_ARCH }}
+
+      - name: Create AVD snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.EMULATOR_API_LEVEL }}
+          target: ${{ env.EMULATOR_TARGET }}
+          arch: ${{ env.EMULATOR_ARCH }}
+          profile: pixel_6
+          disk-size: 6000M
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching."
+
+      - name: Run ${{ matrix.spec }}.spec.ts
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          CI_SPEC: ${{ matrix.spec }}
+          EMULATOR_SERIAL: emulator-5554
+        with:
+          api-level: ${{ env.EMULATOR_API_LEVEL }}
+          target: ${{ env.EMULATOR_TARGET }}
+          arch: ${{ env.EMULATOR_ARCH }}
+          profile: pixel_6
+          disk-size: 6000M
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back ${{ matrix.camera || 'none' }}
+          disable-animations: true
+          working-directory: ./test-mobile
+          script: bash scripts/ci-run.sh ${{ matrix.spec }} ${{ runner.temp }}/apk/app-debug.apk
+
+      - name: Collect backend logs
+        if: always() && matrix.backend
+        working-directory: .
+        run: |
+          mkdir -p heka-wallet/e2e-output
+          docker compose --profile keycloak ps -a > heka-wallet/e2e-output/compose-ps.txt 2>&1 || true
+          docker compose --profile keycloak logs --no-color > heka-wallet/e2e-output/backend.log 2>&1 || true
+
+      # HTML and JUnit reports, failure screenshots and page sources, the Appium log, backend logs.
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-${{ matrix.spec }}
+          path: |
+            test-mobile/playwright-report/
+            test-mobile/test-results/
+            test-mobile/ci-logs/
+            heka-wallet/e2e-output/
+          if-no-files-found: ignore
+
+      - name: Upload the blob report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blob-${{ matrix.spec }}
+          path: test-mobile/blob-report/
+          if-no-files-found: ignore
+          retention-days: 1
+
+  report:
+    name: Merged report
+    needs: test
+    if: ${{ !cancelled() && needs.test.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ./test-mobile
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Prepare Github Runner
+        uses: pandaswhocode/initialize-github-job@74303607c68fe88ff9b7bfc05c40ca948fa04b13 # v1.5.0
+        with:
+          checkout: 'true'
+          checkout-token: '${{ secrets.GITHUB_TOKEN }}'
+          setup-node: 'true'
+          node-version: '22'
+
+      - name: Install the test dependencies
+        run: npm ci
+
+      - name: Download the blob reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: blob-*
+          merge-multiple: true
+          path: test-mobile/all-blob-reports
+
+      - name: Merge the reports
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: merged-report.json
+        run: npx playwright merge-reports --reporter html,json ./all-blob-reports
+
+      - name: Write the job summary
+        run: node scripts/ci-summary.mjs merged-report.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the merged HTML report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: test-mobile/playwright-report/

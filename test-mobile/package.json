@@ -1,0 +1,20 @@
+{
+  "name": "heka-test-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Heka Wallet mobile tests: Playwright + webdriverio + Appium",
+  "scripts": {
+    "test": "playwright test",
+    "test:android": "playwright test --project android",
+    "report": "playwright show-report playwright-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.0",
+    "@types/node": "22.13.0",
+    "@types/qrcode": "1.5.5",
+    "qrcode": "1.5.4",
+    "typescript": "5.9.3",
+    "webdriverio": "9.32.0"
+  }
+}

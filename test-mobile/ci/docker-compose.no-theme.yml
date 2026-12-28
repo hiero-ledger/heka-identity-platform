@@ -1,0 +1,9 @@
+# CI override of the root docker-compose.yml: skips the build of the Keycloak login theme. It
+# downloads from Maven Central, which rate-limits GitHub's runners (429). The tests get their token
+# with client credentials and never open the login page, so they don't need the theme.
+services:
+  keycloak-theme-builder:
+    build: !reset null
+    image: busybox:1.37
+    working_dir: /
+    command: ['true']
